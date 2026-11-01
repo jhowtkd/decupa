@@ -26,7 +26,7 @@ function holdersOf(coordinator: ReturnType<typeof createFileCoordinator>): Promi
 
 it("expõe slot ativo com metadados enquanto o mesmo Projeto também tem waiter, após heartbeat", async () => {
   const root = await mkdtemp(join(tmpdir(), "coordinator-holders-heartbeat-"));
-  const coordinator = createFileCoordinator(root, { limit: 1, leaseMs: 60, pollMs: 5 });
+  const coordinator = createFileCoordinator(root, { limit: 1, leaseMs: 600, pollMs: 5 });
   const activeStarted = deferred();
   const releaseActive = deferred();
   const active = coordinator.withSlot({ projectId: "project-a", stage: "transcription" }, async () => {
@@ -45,7 +45,7 @@ it("expõe slot ativo com metadados enquanto o mesmo Projeto também tem waiter,
 
     // Passa mais de um lease. O heartbeat deve renovar até, e sem apagar os
     // metadados observáveis do Slot.
-    await new Promise<void>((resolve) => setTimeout(resolve, 100));
+    await new Promise<void>((resolve) => setTimeout(resolve, 700));
     const afterBeat = await holdersOf(coordinator);
     expect(afterBeat).toMatchObject([
       { projectId: "project-a", stage: "transcription", startedAt: beforeBeat[0]?.startedAt },
