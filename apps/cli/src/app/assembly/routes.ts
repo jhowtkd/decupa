@@ -1,8 +1,14 @@
+import { recoverInterruptedPreparation } from "./preparation-recovery.ts";
+import { projectRuntimeContext } from "../resource-ledger.ts";
+import { servePackage } from "./package.ts";
+import { detectDeliveryCapabilities, type DeliveryCapabilities } from "./delivery-capabilities.ts";
+import { SpaceCapacityError } from "../space.ts";
 import { autoFillerTargets, type FillerSnaps } from "./fillers.ts";
 import { planFillerSnaps } from "./filler-snaps.ts";
 import { assemblyFillerSnapshot, type FillerObserveDeps } from "./filler-observe.ts";
 import { commitFillerChange, parseFillerTargets } from "./filler-routes.ts";
 import { publishAtomic } from "@decupa/cache";
+import { createOperationMetrics } from "@decupa/bench";
 import { loadRecipe } from "../templates/store.ts";
 import { deliverApproved, readDelivery } from "./delivery.ts";
 import { brollCandidates, brollIndex, candidateSupport } from "./broll.ts";
@@ -11,16 +17,17 @@ import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, mkdtemp, open, readFile, realpath, rename, rm, stat, unlink } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { extractAudio, hashFile, probe, readPcm } from "@decupa/media";
 import { isCancelledError } from "@decupa/queue";
-import { alignText } from "@decupa/transcript";
+import { SpeechWorkerInterruptedError, validateAlignmentCoverage } from "@decupa/transcript";
 import { serveMedia } from "../../http/media.ts";
+import { ensurePreviewPlayback } from "./preview-playback.ts";
 import { applyCanvasPolicy, canvasForSource } from "./canvas.ts";
 import { parseSourceTimecode } from "./timecode.ts";
 import type { Executor, IngestSpeech } from "../pipeline.ts";
-import { analyzeSource } from "./analysis.ts";
+import { analyzeSourceWithMetrics } from "./analysis-metrics.ts";
 import { holdPreparation, isPreparationActive, runPreparation } from "./preparation.ts";
 import { describeSource, type VisualClient } from "./model.ts";
 import { ensurePlayback, ensureThumbnail, verifySourceIdentity } from "./media.ts";
@@ -34,18 +41,19 @@ import {
 } from "./rhythm.ts";
 import { renderAssembly } from "./render.ts";
 import { buildTemplateReport } from "./template-report.ts";
+import { revisionSubtitles } from "./subtitles-revision.ts";
 import { peaksPath } from "./waveform.ts";
 import {
   applyEdit, applyFillerEdit, applyHistorySnapshot, applyProposalWithFillers, proposalProject, approveFinal, recordPreview,
 } from "./revisions.ts";
 import { compileScenes, proposeScenes, rescaleSupport, validateProposal } from "./scenes.ts";
 import { selectLocalFiles, type SelectResult } from "./select.ts";
-import { createProject, loadProject, mergeAnalyses, readHistorySnapshot, saveProject, writeHistorySnapshot } from "./store.ts";
-import type { Assembly, Project, Source } from "./types.ts";
-import { editLabel, popUndo, recordUndo, undoTop } from "./undo.ts";
+import { drainProjectWrites, createProject, loadProject, mergeAnalyses, readHistorySnapshot, saveProject, writeHistorySnapshot } from "./store.ts";
+import type { Assembly, Project, Source, UndoStep } from "./types.ts";
+import { editLabel, popRedo, popUndo, recordUndo, redoTop, undoTop } from "./undo.ts";
 import type { AlignmentOutcome } from "./words.ts";
-import { parseEditAction, settleCorrection, snapWordCuts } from "./words.ts";
-import type { FileCoordinator } from "@decupa/coordinator";
+import { parseEditAction, sceneOrderChanged, settleCorrection, snapWordCuts } from "./words.ts";
+import { createFileCoordinator, type FileCoordinator } from "@decupa/coordinator";
 import { handleReservationRequest, requireEditReservation } from "../edit-reservation.ts";
 import type { IncomingMessage as ReservationRequest } from "node:http";
 import type { MediaRuntime } from "../media-runtime.ts";
@@ -78,6 +86,8 @@ export type AssemblyOperation = {
 export type AssemblyDeps = FillerObserveDeps & {
   page?: () => Promise<string>;
   pageCss?: string;
+  /** Só no shell studio (DECUPA_EDITOR_UI=studio); a legacy não serve /studio.css. */
+  studioCss?: string;
   pageJs?: string;
   projectPathJs?: string;
   editReservationUiJs?: string;
@@ -104,6 +114,7 @@ export type AssemblyDeps = FillerObserveDeps & {
   media?: Pick<MediaRuntime, "getMedia">;
   /** Em equipe, o seletor do sistema não aponta para a máquina do editor. */
   teamMode?: boolean;
+  deliveryCapabilities?: () => Promise<DeliveryCapabilities>;
 };
 
 /**
@@ -351,19 +362,22 @@ export async function publishCorrection(
 }
 
 /**
- * Alinha uma correção pendente em background: recorta o áudio, roda o
- * sidecar com --text-file (sem ASR), refina os cortes com snapCut e publica
- * via CAS. Nunca derruba o servidor; o pending permite retomada.
+ * Alinha uma correção pendente no worker residente sob a fila pesada.
+ * O mesmo WAV serve ao alinhamento sem ASR e ao snap; publica via CAS.
+ * Nunca derruba o servidor; o pending permite retomada.
  */
 async function alignCorrectionJob(
   dir: string,
   correctionId: string,
   expectedRevision: number,
+  deps: AssemblyDeps,
+  signal?: AbortSignal,
 ): Promise<void> {
   const key = alignKey(dir, correctionId);
   if (alignActive.has(key)) return;
   alignActive.add(key);
   try {
+    signal?.throwIfAborted();
     const current = await loadProject(dir);
     const correction = current.corrections.find((item) => item.id === correctionId);
     if (!correction || correction.status !== "pending") return;
@@ -374,30 +388,12 @@ async function alignCorrectionJob(
       });
       return;
     }
-    let transcript;
-    try {
-      transcript = await alignText({
-        input: source.path,
-        text: correction.text,
-        startSeconds: correction.start,
-        endSeconds: correction.end,
-      });
-    } catch (err) {
-      await publishCorrection(dir, expectedRevision, correctionId, {
-        error: err instanceof Error ? err.message : String(err),
-      });
-      return;
-    }
-    const words: {
-      text: string; start: number; end: number;
-      confidence: number | null; cutStart?: number; cutEnd?: number;
-    }[] = transcript.tokens.map((token) => ({
-      text: token.text,
-      start: token.startMs / 1000,
-      end: token.endMs / 1000,
-      confidence: token.confidence,
-    }));
-    try {
+    const speech = deps.speech;
+    // Sem worker neste processo, GET /project tenta de novo quando ele voltar.
+    if (!speech) return;
+    const coordinator = speech.coordinator ?? deps.coordinator
+      ?? createFileCoordinator(join(dir, ".decupa", "coordinator"));
+    const words = await coordinator.withSlot({ stage: "speech", priority: "interactive", signal }, async () => {
       const clipDir = await mkdtemp(join(tmpdir(), "decupa-snap-"));
       try {
         const wav = join(clipDir, "clip.wav");
@@ -407,23 +403,51 @@ async function alignCorrectionJob(
           startSeconds: correction.start,
           durationSeconds: correction.end - correction.start,
         });
-        const pcm = await readPcm({ input: wav });
-        const cuts = snapWordCuts(
-          pcm,
-          words.map((word) => ({ start: word.start - correction.start, end: word.end - correction.start })),
-        );
-        for (const [i, word] of words.entries()) {
-          word.cutStart = cuts[i]!.start + correction.start;
-          word.cutEnd = cuts[i]!.end + correction.start;
+        signal?.throwIfAborted();
+        const aligned = await speech.worker({
+          operation: "align",
+          taskId: `align:${key}`,
+          signal,
+          wav,
+          text: correction.text,
+          language: "pt",
+        });
+        signal?.throwIfAborted();
+        validateAlignmentCoverage(correction.text, aligned.words, aligned.unaligned);
+        const shiftMs = Math.round(correction.start * 1000);
+        const words: {
+          text: string; start: number; end: number;
+          confidence: number | null; cutStart?: number; cutEnd?: number;
+        }[] = aligned.words.map((word) => ({
+          text: word.text,
+          start: (Math.round(word.startMs) + shiftMs) / 1000,
+          end: (Math.round(word.endMs) + shiftMs) / 1000,
+          confidence: word.confidence,
+        }));
+        try {
+          const pcm = await readPcm({ input: wav });
+          const cuts = snapWordCuts(
+            pcm,
+            words.map((word) => ({ start: word.start - correction.start, end: word.end - correction.start })),
+          );
+          for (const [i, word] of words.entries()) {
+            word.cutStart = cuts[i]!.start + correction.start;
+            word.cutEnd = cuts[i]!.end + correction.start;
+          }
+        } catch {
+          // Sem refino acústico, valem as fronteiras do alinhamento.
         }
+        return words;
       } finally {
         await rm(clipDir, { recursive: true, force: true });
       }
-    } catch {
-      // Sem refino acústico, valem as fronteiras do alinhamento.
-    }
+    });
+    signal?.throwIfAborted();
     await publishCorrection(dir, expectedRevision, correctionId, { words });
   } catch (err) {
+    // Encerrar/cancelar o processo não é falha do texto corrigido. O finally
+    // libera o id para o próximo GET retomar o pending (ICE-2 #02).
+    if (signal?.aborted || err instanceof SpeechWorkerInterruptedError || isCancelledError(err)) return;
     await publishCorrection(dir, expectedRevision, correctionId, {
       error: err instanceof Error ? err.message : String(err),
     }).catch(() => undefined);
@@ -465,6 +489,7 @@ export async function sourceFromMedia(
 
 export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
   let operation: AssemblyOperation = null;
+  let activityStartedAt: number | null = null;
   let fillerSnaps: FillerSnaps = {};
   let opGen = 0;
   let cancelled = false;
@@ -476,6 +501,10 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
   // /cancel ou por outra operação, deixa de valer.
   let preparationSignal: AbortSignal | null = null;
   const livePreviews = new Set<AbortController>();
+  const runtimeLifetime = new AbortController();
+  const playbackPreparations = new Set<Promise<string>>();
+  const backgroundWork = new Set<Promise<unknown>>();
+  let previewPlaybackState: { key: string; failed: boolean } | undefined;
   const templateProposalPath=join(dir,"template-proposal.json");
   const speechProposalPath=join(dir,"speech-proposal.json");
   const supportSwapPath=join(dir,"support-swap.json");
@@ -494,14 +523,37 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
     }
   }
 
+  const packageDownloads = new Set<Promise<void>>();
+  const capabilities = (deps.deliveryCapabilities ? deps.deliveryCapabilities() : detectDeliveryCapabilities({ env: projectRuntimeContext(dir).env }))
+    .then(value => deps.teamMode ? { ...value, primary: "package" as const } : value);
+
+  // Retém análise, preparo e alinhamento em segundo plano até suas escritas terminarem.
+  // O início lazy impede que uma requisição em fechamento dispare trabalho novo.
+  function runBackground(work: () => Promise<unknown>): void {
+    if (runtimeLifetime.signal.aborted) return;
+    const pending = work();
+    backgroundWork.add(pending);
+    const settled = (): void => { backgroundWork.delete(pending); };
+    void pending.then(settled, settled);
+  }
+
   function snapshot() {
     return { operation };
   }
 
+  function alignmentActive(): boolean {
+    return [...alignActive].some(key => key.startsWith(`${dir}\0`));
+  }
+
+  function hasCancellableOperation(): boolean {
+    return Boolean(controller && !controller.signal.aborted && operation
+      && ["queued", "analyzing", "preparing", "rendering", "proposing"].includes(operation.stage))
+      || Boolean(preparationSignal && !preparationSignal.aborted)
+      || [...livePreviews].some(preview => !preview.signal.aborted);
+  }
+
   function hasActiveOperation(): boolean {
-    return (operation !== null && ["queued", "analyzing", "preparing", "rendering", "proposing"].includes(operation.stage))
-      || (preparationSignal !== null && !preparationSignal.aborted)
-      || [...alignActive].some((key) => key.startsWith(`${dir}\0`));
+    return hasCancellableOperation() || alignmentActive();
   }
 
   async function sendSnapshot(res: ServerResponse, body: Record<string, unknown>, status?: number, includeStale = false): Promise<void> {
@@ -527,6 +579,7 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
     livePreviews.clear();
     controller = new AbortController();
     const gen = ++opGen;
+    activityStartedAt = (deps.now ?? Date.now)();
     operation = { stage, sourceId };
     return { gen, signal: controller.signal };
   }
@@ -538,6 +591,7 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
     const own = new AbortController();
     livePreviews.add(own);
     const gen = ++opGen;
+    activityStartedAt = (deps.now ?? Date.now)();
     operation = { stage: "rendering" };
     return { gen, signal: own.signal, settle: () => { livePreviews.delete(own); } };
   }
@@ -577,69 +631,73 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
     wantVisual: boolean,
     current?: { gen: number; signal: AbortSignal },
   ): Promise<Project> {
-    const visualClient = wantVisual ? (await deps.resolveOperationDeps?.())?.describeClient ?? deps.describeClient : deps.describeClient;
-    const { gen, signal } = current ?? begin("analyzing");
-    let done = 0;
-    for (const sourceId of sourceIds) {
-      if (!stillCurrent(gen)) break;
-      const source = project.assembly.sources.find((item) => item.id === sourceId);
-      if (!source) throw new HttpError(404, `fonte não cadastrada: ${sourceId}`);
-      operation = {
-        stage: "analyzing",
-        sourceId,
-        progress: `${done + 1}/${sourceIds.length}`,
-      };
-      try {
-        const analysis = await analyzeSource(source, dir, deps.exec, {
-          signal,
-          speech: deps.speech,
-          heavyCoordinator: deps.coordinator,
-          onStage: (stage) => {
-            if (!stillCurrent(gen)) return;
-            operation = stage === "queued"
-              ? { stage: "queued", sourceId }
-              : { stage: "analyzing", sourceId, progress: `${done + 1}/${sourceIds.length}` };
-          },
-        });
-        if (wantVisual && source.role !== "speech" && visualClient && source.hasVideo && !signal.aborted) {
-          try {
-            analysis.visual = await describeSource(source, dir, signal, {
-              client: visualClient,
-              exec: deps.exec,
-              coordinator: deps.coordinator,
-              onQueued: () => { if (stillCurrent(gen)) operation = { stage: "queued", sourceId }; },
-              onStarted: () => { if (stillCurrent(gen)) operation = { stage: "analyzing", sourceId }; },
-            });
-            analysis.visualCoverage = visualCoverage(analysis.visual, source.durationSeconds);
-          } catch (err) {
-            analysis.status = "partial";
-            analysis.error = err instanceof Error ? err.message : String(err);
-          }
-        }
+    const metrics = createOperationMetrics({ dir: join(dir, ".decupa", "metrics"), metadata: { operation: "analyze-sources" } });
+    try {
+      const visualClient = wantVisual ? (await deps.resolveOperationDeps?.())?.describeClient ?? deps.describeClient : deps.describeClient;
+      const { gen, signal } = current ?? begin("analyzing");
+      let done = 0;
+      for (const sourceId of sourceIds) {
+        if (!stillCurrent(gen)) break;
+        const source = project.assembly.sources.find((item) => item.id === sourceId);
+        if (!source) throw new HttpError(404, `fonte não cadastrada: ${sourceId}`);
+        operation = {
+          stage: "analyzing",
+          sourceId,
+          progress: `${done + 1}/${sourceIds.length}`,
+        };
         try {
-          await saveProject(dir, project.revision, (current) => {
-            // A análise é um overlay: adicionar outra Mídia pode avançar a
-            // revisão enquanto o trabalho roda. Só descarte o resultado se a
-            // própria fonte tiver sido removida ou trocado de conteúdo.
-            const currentSource = current.assembly.sources.find((item) => item.id === source.id);
-            if (!currentSource || currentSource.sha256 !== source.sha256) return current;
-            return { ...current, analyses: mergeAnalyses(current.analyses, [analysis]) };
-          });
+          const analysis = await analyzeSourceWithMetrics(source, dir, deps.exec, {
+            signal,
+            speech: deps.speech,
+            heavyCoordinator: deps.coordinator,
+            onStage: (stage) => {
+              if (!stillCurrent(gen)) return;
+              operation = stage === "queued"
+                ? { stage: "queued", sourceId }
+                : { stage: "analyzing", sourceId, progress: `${done + 1}/${sourceIds.length}` };
+            },
+          }, metrics);
+          if (wantVisual && source.role !== "speech" && visualClient && source.hasVideo && !signal.aborted) {
+            try {
+              analysis.visual = await describeSource(source, dir, signal, {
+                onCacheMetric: metric => metrics.emit("cache", metric),
+                client: visualClient,
+                exec: deps.exec,
+                coordinator: deps.coordinator,
+                onQueued: () => { if (stillCurrent(gen)) operation = { stage: "queued", sourceId }; },
+                onStarted: () => { if (stillCurrent(gen)) operation = { stage: "analyzing", sourceId }; },
+              });
+              analysis.visualCoverage = visualCoverage(analysis.visual, source.durationSeconds);
+            } catch (err) {
+              analysis.status = "partial";
+              analysis.error = err instanceof Error ? err.message : String(err);
+            }
+          }
+          try {
+            await saveProject(dir, project.revision, (current) => {
+              // A análise é um overlay: adicionar outra Mídia pode avançar a
+              // revisão enquanto o trabalho roda. Só descarte o resultado se a
+              // própria fonte tiver sido removida ou trocado de conteúdo.
+              const currentSource = current.assembly.sources.find((item) => item.id === source.id);
+              if (!currentSource || currentSource.sha256 !== source.sha256) return current;
+              return { ...current, analyses: mergeAnalyses(current.analyses, [analysis]) };
+            });
+          } catch (err) {
+            if (err instanceof HttpError) throw err;
+            const message = err instanceof Error ? err.message : String(err);
+            if (/revisão desatualizada/.test(message)) throw new HttpError(409, message);
+            throw err;
+          }
+          done += 1;
         } catch (err) {
-          if (err instanceof HttpError) throw err;
-          const message = err instanceof Error ? err.message : String(err);
-          if (/revisão desatualizada/.test(message)) throw new HttpError(409, message);
+          if (isCancelledError(err) || signal.aborted) break;
           throw err;
         }
-        done += 1;
-      } catch (err) {
-        if (isCancelledError(err) || signal.aborted) break;
-        throw err;
+        if (!stillCurrent(gen)) break;
       }
-      if (!stillCurrent(gen)) break;
-    }
-    if (stillCurrent(gen)) operation = { stage: "ready", progress: `${done}/${sourceIds.length}` };
-    return loadProject(dir);
+      if (stillCurrent(gen)) operation = { stage: "ready", progress: `${done}/${sourceIds.length}` };
+      return await loadProject(dir);
+    } finally { await metrics.close(); }
   }
 
   async function mutate(
@@ -706,6 +764,11 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
     if (url.pathname === "/page.css" && deps.pageCss !== undefined) {
       res.writeHead(200, { "content-type": "text/css; charset=utf-8" });
       res.end(deps.pageCss);
+      return true;
+    }
+    if (url.pathname === "/studio.css" && deps.studioCss !== undefined) {
+      res.writeHead(200, { "content-type": "text/css; charset=utf-8" });
+      res.end(deps.studioCss);
       return true;
     }
     if (url.pathname === "/project-path.js" && deps.projectPathJs !== undefined) {
@@ -783,44 +846,23 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
       };
 
       if (parts.length === 1 && req.method === "GET") {
-        let project = await loadProject(dir);
-        if (project.preparation?.status === "running" && !isPreparationActive(dir)) {
-          try {
-            await saveProject(dir, project.revision, (current) => {
-              if (current.preparation?.status === "running") {
-                return {
-                  ...current,
-                  preparation: {
-                    ...current.preparation,
-                    status: "interrupted",
-                    error: "preparação interrompida: servidor reiniciado; clique em Retomar",
-                  },
-                };
-              }
-              return current;
-            });
-            project = await loadProject(dir);
-          } catch {
-            // Se falhou o salvamento atômico, devolve o que tem
-          }
-        }
+        const project = await recoverInterruptedPreparation(dir, await loadProject(dir));
         for (const correction of project.corrections) {
           if (correction.status === "pending" && !alignActive.has(alignKey(dir, correction.id))) {
-            void alignCorrectionJob(dir, correction.id, project.revision);
+            runBackground(() => alignCorrectionJob(dir, correction.id, project.revision, deps, runtimeLifetime.signal));
           }
         }
-        // Desfazer só aparece com a foto do topo da pilha legível; histórico
-        // ausente ou corrompido vira "sem desfazer", nunca 500.
-        let undoRevision: number | null = null;
-        const undoStep = undoTop(project);
-        if (undoStep) {
-          undoRevision = await readHistorySnapshot(dir, undoStep.revision).then(() => undoStep.revision, () => null);
-        }
+        // Desfazer e Refazer só aparecem com a foto do topo legível; histórico
+        // ausente ou corrompido vira "sem desfazer"/"sem refazer", nunca 500.
+        const readable = async (step: UndoStep | null): Promise<number | null> =>
+          step ? readHistorySnapshot(dir, step.revision).then(() => step.revision, () => null) : null;
+        const undoRevision = await readable(undoTop(project));
+        const redoRevision = await readable(redoTop(project));
         const fps=project.assembly.fps.num/project.assembly.fps.den;
         const listed=brollCandidates(project),index=brollIndex(project,listed);
         const candidates=listed.map(candidate=>({...candidate,entries:candidateSupport(project,candidate,0,Math.round(candidate.end*fps)-Math.round(candidate.start*fps),index)}));
         await sendSnapshot(res, {
-          project, undoRevision,
+          project, undoRevision, redoRevision,
           templateProposal:await readTemplateProposal(),
           speechProposal: await readSpeechProposal(),
           supportSwap: await readSupportSwap(),
@@ -868,11 +910,11 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
           ...snapshot(),
         }, 202);
         if (analysisOperation) {
-          void analyzeSources(project, [source.id], false, analysisOperation).catch((error: unknown) => {
+          runBackground(() => analyzeSources(project, [source.id], false, analysisOperation).catch((error: unknown) => {
             if (stillCurrent(analysisOperation!.gen)) {
               operation = { stage: "error", sourceId: source.id, error: error instanceof Error ? error.message : String(error) };
             }
-          });
+          }));
         }
         return true;
       }
@@ -883,12 +925,15 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         const source = project.assembly.sources.find((item) => item.id === sourceId);
         if (!source) throw new HttpError(404, "fonte não cadastrada");
         if (url.searchParams.get("view") === "playback") {
+          const metrics = createOperationMetrics({ dir: join(dir, ".decupa", "metrics"), metadata: { operation: "playback" } });
+          let closing: Promise<void> | undefined;
           try {
-            const { videoPath } = await ensurePlayback(source, dir, deps.exec, { detectHardware: true });
+            const { videoPath } = await ensurePlayback(source, dir, deps.exec, { detectHardware: true,
+              onCacheMetric: metric => metrics.emit("cache", metric) }).finally(() => { closing = metrics.close(); });
             await serveMedia(req, res, videoPath);
           } catch (err) {
             throw mediaError(err);
-          }
+          } finally { await (closing ?? metrics.close()); }
           return true;
         }
         try {
@@ -934,41 +979,115 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
       }
 
       if (parts[1] === "resolve-status" && req.method === "GET") {
-        const project=await loadProject(dir); await sendSnapshot(res,{delivery:await readDelivery(dir,project.revision)}); return true;
+        const project=await loadProject(dir); await sendSnapshot(res,{delivery:await readDelivery(dir,project.revision), capabilities: await capabilities}); return true;
       }
       if (parts[1] === "resolve-drp" && req.method === "GET") {
-        const project=await loadProject(dir); const delivery=await readDelivery(dir,project.revision);
-        if (!delivery?.drpPath) throw new HttpError(404,"DRP não registrado");
+        // Sem revisão (legacy): o DRP da revisão atual. Com revisão (studio): o
+        // daquela revisão, a que a tela mostra, e nunca o de outra.
+        if (parts.length > 3 || (parts[2] !== undefined && !/^\d+$/.test(parts[2]))) throw new HttpError(404, "saída desconhecida");
+        const revision = parts[2] !== undefined ? Number(parts[2]) : (await loadProject(dir)).revision;
+        const delivery = await readDelivery(dir, revision);
+        if (!delivery?.drpPath || delivery.revision !== revision) throw new HttpError(404, "DRP não registrado");
+        // Só sai o que está na pasta da entrega daquela revisão (onde a ponte grava o .drp).
+        const drp = relative(resolve(dir, "deliveries", String(revision)), resolve(delivery.drpPath));
+        if (!drp || drp.startsWith("..") || isAbsolute(drp)) throw new HttpError(404, "DRP não registrado");
         await serveMedia(req,res,delivery.drpPath,"application/octet-stream");return true;
+      }
+      if (parts[1] === "preview" && req.method === "GET") {
+        const project = await loadProject(dir);
+        const artifact = project.previewArtifact;
+        if (!artifact || String(artifact.revision) !== parts[2]) throw new HttpError(404, "prévia não registrada");
+        const path = join(dir, artifact.relativePath);
+        if (isAbsolute(artifact.relativePath) || relative(dir, path).startsWith("..")) throw new HttpError(404, "prévia inválida");
+        // Falha de uma otimização não bloqueia a referência nem repete FFmpeg a cada Range.
+        const key = `${project.revision}:${artifact.revision}:${artifact.sha256}`;
+        if (previewPlaybackState?.key !== key) previewPlaybackState = { key, failed: false };
+        const playback = previewPlaybackState;
+        const signal = AbortSignal.any([requestSignal(), runtimeLifetime.signal]);
+        const metrics = createOperationMetrics({ dir: join(dir, ".decupa", "metrics"), metadata: { operation: "preview-playback" } });
+        const preparing = (async () => {
+          signal.throwIfAborted();
+          if (playback.failed) {
+            metrics.emit("preview-playback-fallback", { reason: "previous-conversion-error" });
+            return path;
+          }
+          try {
+            return await ensurePreviewPlayback(path, deps.exec, {
+              coordinator: deps.coordinator, cacheDir: join(dir, `rev-${artifact.revision}`), sha256: artifact.sha256,
+              signal, onCacheMetric: metric => metrics.emit("cache", metric),
+            });
+          } catch (error) {
+            signal.throwIfAborted();
+            if (isCancelledError(error)) throw error;
+            playback.failed = true;
+            return path;
+          }
+        })().finally(() => metrics.close());
+        playbackPreparations.add(preparing);
+        try {
+          const servedPath = await preparing;
+          // A medição termina com o preparo; streaming/Range não prolonga o journal.
+          await serveMedia(req, res, servedPath);
+        }
+        catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new HttpError(404, "prévia ausente: gere novamente"); throw mediaError(error); }
+        finally { playbackPreparations.delete(preparing); }
+        return true;
       }
       if (parts[1] === "output" && req.method === "GET") {
         const revision = parts[2] ?? "";
         const kind = parts[3] ?? "";
-        const file = kind === "otio" ? "timeline.otio"
-          : kind === "mp4" ? "reference.mp4"
-          : kind === "instrucoes" ? "importar-no-resolve.txt"
-          : kind === "vtt" ? "legendas.vtt"
-          : kind === "srt" ? "legendas.srt"
-          : kind === "verificacao" ? "verificacao.json" : "";
-        if (!file) throw new HttpError(404, "saída desconhecida");
-        const type = kind === "otio" || kind === "verificacao" ? "application/json"
-          : kind === "instrucoes" ? "text/plain; charset=utf-8"
-          : kind === "vtt" ? "text/vtt; charset=utf-8"
-          : kind === "srt" ? "application/x-subrip; charset=utf-8" : "video/mp4";
-        const candidates = [join(dir, "exports", revision, file)];
-        if (kind === "mp4") candidates.push(join(dir, `rev-${revision}`, "reference.mp4"));
-        let served = false;
-        for (const path of candidates) {
-          try {
-            await serveMedia(req, res, path, type);
-            served = true;
-            break;
-          } catch (err) {
-            const code = (err as NodeJS.ErrnoException).code;
-            if (code !== "ENOENT") throw err;
+        if (!/^\d+$/.test(revision) || parts.length !== 4) throw new HttpError(404, "saída desconhecida");
+        try {
+          if (kind === "package") {
+            const downloading = servePackage(req, res, dir, revision); packageDownloads.add(downloading);
+            try { await downloading; } finally { packageDownloads.delete(downloading); }
+            return true;
           }
+          const file = kind === "otio" ? "timeline.otio"
+            : kind === "mp4" ? "reference.mp4"
+            : kind === "instrucoes" ? "importar-no-resolve.txt"
+            : kind === "manifest" ? "manifest.json"
+            : kind === "handoff" ? "handoff.json"
+            : kind === "vtt" ? "legendas.vtt"
+            : kind === "srt" ? "legendas.srt"
+            : kind === "verificacao" ? "verificacao.json" : "";
+          if (!file) throw new HttpError(404, "saída desconhecida");
+          const type = ["otio", "verificacao", "manifest", "handoff"].includes(kind) ? "application/json"
+            : kind === "instrucoes" ? "text/plain; charset=utf-8"
+            : kind === "vtt" ? "text/vtt; charset=utf-8"
+            : kind === "srt" ? "application/x-subrip; charset=utf-8" : "video/mp4";
+          await serveMedia(req, res, join(dir, "exports", revision, file), type);
+        } catch (error) {
+          if ((error as { status?: number }).status === 409) throw new HttpError(409, (error as Error).message);
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new HttpError(404, "saída não registrada");
+          throw error;
         }
-        if (!served) throw new HttpError(404, "saída não registrada");
+        return true;
+      }
+
+      // Legenda da revisão para a prévia: o mesmo registro que a exportação
+      // grava (vtt/srt idênticos); json traz o registro e os cues para a faixa.
+      if (parts[1] === "subtitles" && req.method === "GET") {
+        const revision = parts[2] ?? "";
+        const kind = parts[3] ?? "";
+        if (!/^\d+$/.test(revision) || parts.length !== 4 || !["vtt", "srt", "json"].includes(kind)) {
+          throw new HttpError(404, "legenda desconhecida");
+        }
+        const found = await revisionSubtitles(dir, await loadProject(dir), Number(revision));
+        if (!found.ok) throw new HttpError(404, found.motivo);
+        const { legendas, subtitles } = found;
+        if (kind === "json") {
+          sendJson(res, { revision: Number(revision), origem: found.origem, legendas, cues: subtitles?.cues ?? [] });
+          return true;
+        }
+        if (!subtitles) throw new HttpError(404, legendas.status === "indisponivel" ? legendas.motivo : "legenda indisponível");
+        const text = kind === "vtt" ? subtitles.vtt : subtitles.srt;
+        res.writeHead(200, {
+          "content-type": kind === "vtt" ? "text/vtt; charset=utf-8" : "application/x-subrip; charset=utf-8",
+          "content-length": Buffer.byteLength(text),
+          "cache-control": "no-store",
+        });
+        res.end(text);
         return true;
       }
 
@@ -1320,39 +1439,41 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         }
         // Um pedido novo cancela o anterior (mesma semântica de analyze e
         // propose): o percurso abortado registra cancelled sem escrever mais.
-        const { gen, signal } = begin("preparing");
-        const releaseHold = holdPreparation(dir);
-        preparationSignal = signal;
-        void runPreparation(
-          dir,
-          baseRevision,
-          { mode, request, modelOptIn, visualOptIn },
-          {
-            ...deps,
-            onStage: (stage) => {
-              if (!stillCurrent(gen)) return;
-              operation = stage === "queued" ? { stage: "queued" } : { stage: "preparing" };
+        runBackground(() => {
+          const { gen, signal } = begin("preparing");
+          const releaseHold = holdPreparation(dir);
+          preparationSignal = signal;
+          return runPreparation(
+            dir,
+            baseRevision,
+            { mode, request, modelOptIn, visualOptIn },
+            {
+              ...deps,
+              onStage: (stage) => {
+                if (!stillCurrent(gen)) return;
+                operation = stage === "queued" ? { stage: "queued" } : { stage: "preparing" };
+              },
             },
-          },
-          { signal, isCurrent: () => stillCurrent(gen) },
-        ).finally(() => {
-          releaseHold();
-          if (preparationSignal === signal) preparationSignal = null;
-        }).then(
-          (result) => {
-            if (!stillCurrent(gen)) return;
-            const prep = result.preparation;
-            operation = prep?.status === "cancelled" ? { stage: "cancelled" }
-              : prep && prep.status !== "ready"
-                ? { stage: "error", error: prep.error || "Preparação incompleta. Confira os materiais e retome." }
-                : { stage: "ready" };
-          },
-          (err: unknown) => {
-            if (stillCurrent(gen)) {
-              operation = { stage: "error", error: err instanceof Error ? err.message : String(err) };
-            }
-          },
-        );
+            { signal, isCurrent: () => stillCurrent(gen) },
+          ).finally(() => {
+            releaseHold();
+            if (preparationSignal === signal) preparationSignal = null;
+          }).then(
+            (result) => {
+              if (!stillCurrent(gen)) return;
+              const prep = result.preparation;
+              operation = prep?.status === "cancelled" ? { stage: "cancelled" }
+                : prep && prep.status !== "ready"
+                  ? { stage: "error", error: prep.error || "Preparação incompleta. Confira os materiais e retome." }
+                  : { stage: "ready" };
+            },
+            (err: unknown) => {
+              if (stillCurrent(gen)) {
+                operation = { stage: "error", error: err instanceof Error ? err.message : String(err) };
+              }
+            },
+          );
+        });
         await sendSnapshot(res, { project: await loadProject(dir), ...snapshot() }, 202);
         return true;
       }
@@ -1368,6 +1489,7 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         if(!deps.proposeSend||!(deps.allowPaidModel||project.permissions.model||body.modelOptIn===true))throw new HttpError(402,PAID_BLOCKED);
         if(!project.assembly.sources.some(s=>s.included))throw new HttpError(409,"Importe os materiais do projeto primeiro.");
         const {gen,signal}=begin("proposing");
+        const metrics=createOperationMetrics({dir:join(dir,".decupa","metrics"),metadata:{operation:"template-proposal-analysis"}});
         try {
           const operationDeps={...deps,...await deps.resolveOperationDeps?.()};
           const visualClient=operationDeps.describeClient;
@@ -1375,7 +1497,7 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
             if(project.analyses.some(a=>a.sourceId===source.id&&a.status==="ready"))continue;
             operation={stage:"analyzing",sourceId:source.id};
             if(source.hasVideo&&(!deps.describeClient||!(deps.allowPaidVisual||project.permissions.visual||body.visualOptIn===true)))throw new HttpError(402,PAID_BLOCKED);
-            const analysis=await analyzeSource(source,dir,deps.exec,{
+            const analysis=await analyzeSourceWithMetrics(source,dir,deps.exec,{
               signal,
               speech:deps.speech,
               heavyCoordinator:deps.coordinator,
@@ -1383,10 +1505,11 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
                 if (!stillCurrent(gen)) return;
                 operation = stage === "queued" ? { stage: "queued", sourceId: source.id } : { stage: "analyzing", sourceId: source.id };
               },
-            });
+            },metrics);
             if(analysis.status!=="ready")throw new HttpError(409,analysis.error||"análise incompleta");
             if(source.hasVideo){
               analysis.visual=await describeSource(source,dir,signal,{
+                onCacheMetric:metric=>metrics.emit("cache",metric),
                 exec:deps.exec,
                 client:visualClient!,
                 coordinator: deps.coordinator,
@@ -1401,7 +1524,7 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
           if(!stillCurrent(gen)||(await loadProject(dir)).revision!==expected)throw new HttpError(409,"revisão mudou durante a proposta");
           await publishAtomic(templateProposalPath,JSON.stringify(proposal));operation={stage:"ready"};
           await sendSnapshot(res,{project:await loadProject(dir),templateProposal:proposal,...snapshot()});
-        }catch(error){if(stillCurrent(gen))operation={stage:"error",error:error instanceof Error?error.message:String(error)};throw error;}
+        }catch(error){if(stillCurrent(gen))operation={stage:"error",error:error instanceof Error?error.message:String(error)};throw error;}finally{await metrics.close();}
         return true;
       }
       if ((parts[1] === "template-accept" || parts[1] === "template-reject") && req.method === "POST") {
@@ -1723,6 +1846,25 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
             throw new HttpError(400, err instanceof Error ? err.message : String(err));
           }
         }
+        // Ordem completa (arraste do studio): confere contra a revisão base
+        // antes de gravar. A mesma ordem devolve o projeto como está, sem
+        // foto, sem passo de desfazer e sem revisão nova.
+        if (action.type === "reorder-scenes") {
+          const current = await loadProject(dir);
+          if (current.revision !== baseRevision) {
+            throw new HttpError(409, `revisão desatualizada: base ${baseRevision}, atual ${current.revision}`);
+          }
+          let changed: boolean;
+          try {
+            changed = sceneOrderChanged(current, action.order);
+          } catch (err) {
+            throw new HttpError(400, err instanceof Error ? err.message : String(err));
+          }
+          if (!changed) {
+            await sendSnapshot(res, { project: current, ...snapshot() });
+            return true;
+          }
+        }
         let project: Project;
         try {
           project = await mutate(baseRevision, async (loaded) => {
@@ -1735,7 +1877,7 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         }
         if (correctionId) {
           // Alinhamento continua em background; o pending permite retomada.
-          void alignCorrectionJob(dir, correctionId, project.revision);
+          runBackground(() => alignCorrectionJob(dir, correctionId, project.revision, deps, runtimeLifetime.signal));
           await sendSnapshot(res, { project, ...snapshot() }, 202);
           return true;
         }
@@ -1743,20 +1885,23 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         return true;
       }
 
-      if (parts[1] === "undo" && req.method === "POST") {
+      if ((parts[1] === "undo" || parts[1] === "redo") && req.method === "POST") {
+        const redo = parts[1] === "redo";
+        const top = redo ? redoTop : undoTop;
+        const verb = redo ? "refazer" : "desfazer";
         const baseRevision = requireRevision(body);
         const target = Number(body.revision);
         if (!Number.isSafeInteger(target) || target < 0) {
-          throw new HttpError(400, "revision inválida para desfazer");
+          throw new HttpError(400, `revision inválida para ${verb}`);
         }
         const loaded = await loadProject(dir);
         if (loaded.revision !== baseRevision) {
           throw new HttpError(409, `revisão desatualizada: base ${baseRevision}, atual ${loaded.revision}`);
         }
-        // Só o topo da pilha se desfaz: pedir outro passo (ou um alvo já
-        // desfeito) é conflito, não um salto no histórico.
-        if (undoTop(loaded)?.revision !== target) {
-          throw new HttpError(409, "nada a desfazer nessa revisão");
+        // Só o topo da pilha (ou do ramo do refazer) se aplica: pedir outro
+        // passo, ou um alvo já aplicado, é conflito, não um salto no histórico.
+        if (top(loaded)?.revision !== target) {
+          throw new HttpError(409, `nada a ${verb} nessa revisão`);
         }
         let snap;
         try {
@@ -1764,15 +1909,19 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         } catch (err) {
           throw new HttpError(404, err instanceof Error ? err.message : String(err));
         }
+        // A foto do estado de agora é o passo de volta: o refazer de um
+        // desfazer, o desfazer de um refazer. Gravada antes do projeto, como
+        // nas edições; se o projeto não chegar a gravar, sobra uma foto fiel.
+        await writeHistorySnapshot(dir, loaded);
         try {
           // Forma funcional: substitui o conteúdo editorial (sem unir correções
-          // antigas de volta) e valida antes de gravar. O estado desfeito não
-          // vira foto nem passo: o próximo desfazer volta mais um, nunca refaz.
+          // antigas de volta) e valida antes de gravar. Desfazer e refazer são
+          // revisões novas; a revisão nunca volta.
           await saveProject(dir, baseRevision, (current) => {
-            if (current.revision !== baseRevision || undoTop(current)?.revision !== target) {
+            if (current.revision !== baseRevision || top(current)?.revision !== target) {
               throw new Error(`revisão desatualizada: base ${baseRevision}, atual ${current.revision}`);
             }
-            return popUndo(current, applyHistorySnapshot(current, snap));
+            return (redo ? popRedo : popUndo)(current, applyHistorySnapshot(current, snap));
           });
         } catch (err) {
           throw new HttpError(409, err instanceof Error ? err.message : String(err));
@@ -1839,6 +1988,7 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
       }
 
       if ((parts[1] === "deliver-resolve" || parts[1] === "export-drp") && req.method === "POST") {
+        if (!(await capabilities).resolve) throw new HttpError(409, "DaVinci Resolve não está instalado nesta máquina; prepare MP4 + pacote.");
         const expected=requireRevision(body);const project=await loadProject(dir);
         if(project.revision!==expected)throw new HttpError(409,"revisão desatualizada");
         try {
@@ -1898,6 +2048,10 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
       if (err instanceof Error && err.message === "revisão desatualizada") {
         await sendSnapshot(res, { error: err.message }, 409); return true;
       }
+      if (err instanceof SpaceCapacityError) {
+        sendJson(res, { error: err.message }, err.status);
+        return true;
+      }
       if (err instanceof HttpError) {
         await sendSnapshot(res, { error: err.message }, err.status);
         return true;
@@ -1913,11 +2067,16 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
     ensureProject,
     handle: handleAssembly,
     isBusy: hasActiveOperation,
+    activity: () => ({ operation, busy: hasActiveOperation(), cancellable: hasCancellableOperation(), alignmentActive: alignmentActive(),
+      startedAt: hasCancellableOperation() ? activityStartedAt : null }),
     // O runtime não possui servidor nem porta. Encerrar significa apenas
     // interromper operações e prévias que ainda possam manter filhos vivos.
     close: async (): Promise<void> => {
+      runtimeLifetime.abort();
       abortOperations();
       livePreviews.clear();
+      await Promise.allSettled([...packageDownloads, ...playbackPreparations, ...backgroundWork]);
+      await drainProjectWrites(dir);
     },
     snapshot,
   };

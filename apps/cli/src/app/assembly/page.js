@@ -4,17 +4,43 @@
 import { mountEditReservationUI } from "./edit-reservation-ui.js";
 import { projectHeaders, projectPath } from "./project-path.js";
 
+// Shell servido (DECUPA_EDITOR_UI), lido uma vez: a legacy não traz a meta.
+// Onde o comportamento diverge, vai explícito para o mount* que precisa.
+const editorUi = document.querySelector('meta[name="decupa-editor-ui"]')?.getAttribute("content") === "studio"
+  ? "studio" : "legacy";
+
+/**
+ * Módulos só do studio, por nome: a legacy não baixa nenhum, e o nome de cada
+ * um nunca depende da posição no Promise.all (um módulo a mais não desalinha os outros).
+ */
+const STUDIO_MODULOS = {
+  bancada: "editor/studio-bancada.js",
+  busca: "editor/studio-busca.js",
+  formato: "editor/studio-formato.js",
+  legendas: "editor/studio-legendas.js",
+  materiais: "editor/studio-materiais.js",
+  renomear: "editor/studio-renomear.js",
+  revisao: "editor/studio-revisao.js",
+};
+async function importarStudio() {
+  const nomes = Object.keys(STUDIO_MODULOS);
+  const modulos = await Promise.all(nomes.map((nome) => import(projectPath(STUDIO_MODULOS[nome]))));
+  return Object.fromEntries(nomes.map((nome, i) => [nome, modulos[i]]));
+}
+
 const [
   { mountTemplates },
   { createState },
   { createApi, createProjectPoller },
-  { mountRail, preparationView },
+  { mountRail },
   { mountContexto, mountStage },
   { mountTexto },
   { mountSequencia },
-  { idleStatus, stepperState, versionPill },
+  { stepperState, versionPill },
   { ICON },
   { ResumableMediaUpload, UploadPausedError },
+  { activityView, mountActivity },
+  studio,
 ] = await Promise.all([
   import(projectPath("editor/templates.js")),
   import(projectPath("editor/state.js")),
@@ -26,6 +52,9 @@ const [
   import(projectPath("editor/topbar.js")),
   import(projectPath("editor/icons.js")),
   import(projectPath("editor/media-upload.js")),
+  import(projectPath("editor/progress.js")),
+  // Só o studio baixa os módulos dele, no mesmo Promise.all (sem ida e volta em série).
+  editorUi === "studio" ? importarStudio() : null,
 ]);
 
 const state = createState({
@@ -35,7 +64,13 @@ const state = createState({
 const teamMode = document.querySelector('meta[name="decupa-team-mode"]')?.getAttribute("content") === "true";
 const mediaEnabled = document.querySelector('meta[name="decupa-media-enabled"]')?.getAttribute("content") === "true";
 // errorFromPoll: o erro veio de pedido de fundo. notice: aviso até a primeira ação.
-const ui = { importing: false, busy: false, label: null, error: null, errorFromPoll: false, notice: null, readOnly: false, owner: null };
+const ui = { importing: false, busy: false, label: null, error: null, errorFromPoll: false, notice: null, readOnly: false, owner: null,
+  connection: "connecting", connectionError: null, errorContext: null };
+const activity = mountActivity({
+  statusEl: document.getElementById("status"),
+  // Reconsulte primeiro: repetir automaticamente uma mutação poderia aplicá-la duas vezes.
+  retry: () => call("project", { label: "Reconectando…" }),
+});
 /** Última revisão com vídeo conhecido no player (prévia anterior). */
 let previewTimer = 0;
 let previewInflight = false;
@@ -53,63 +88,15 @@ function project() {
   return state.get("project");
 }
 
-function setStatus(text, busy, tone = "") {
-  const statusEl = document.getElementById("status");
-  if (!statusEl) return;
-  statusEl.textContent = text;
-  statusEl.dataset.tone = tone;
-  statusEl.classList.toggle("busy", !!busy);
-  if (busy) statusEl.setAttribute("aria-busy", "true");
-  else statusEl.removeAttribute("aria-busy");
-}
-
-/** Texto único do rail: erro > ação em voo > operação do servidor > revisão. */
+/** Pílula resumida; os seis estados e o erro íntegro ficam em Ver atividade. */
 function renderStatus() {
   const previewBusy = previewInflight || previewPending;
   if (state.get("previewBusy") !== previewBusy) state.set("previewBusy", previewBusy);
-  if (ui.error) {
-    setStatus(ui.error, false, "error");
-    return;
-  }
-  if (ui.label) {
-    setStatus(ui.label, true);
-    return;
-  }
-  const operation = state.get("operation");
-  const p = project();
-  if (p?.preparation) {
-    const view = preparationView(p, operation);
-    if (view.busy || view.tone === "error" || p.preparation.status === "cancelled") {
-      setStatus(view.title, view.busy, view.tone === "error" ? "error" : "");
-      return;
-    }
-  }
-  if (operation && OP_LABEL[operation.stage]) {
-    setStatus(OP_LABEL[operation.stage] + "…" + (operation.progress ? " · " + operation.progress : ""), true);
-    return;
-  }
-  if (operation?.stage === "error") {
-    setStatus("Erro: " + (operation.error || "falha no processamento"), false, "error");
-    return;
-  }
-  if (ui.notice) {
-    setStatus(ui.notice, false);
-    return;
-  }
-  if (previewInflight || previewPending) {
-    setStatus("Atualizando prévia…", true);
-    return;
-  }
-  if (p && (p.corrections || []).some((item) => item.status === "pending")) {
-    setStatus("Alinhando correção…", true);
-    return;
-  }
-  if (p) {
-    const idle = idleStatus(p);
-    setStatus(idle.text, false, idle.tone);
-    return;
-  }
-  setStatus("carregando…", true);
+  activity.render(activityView({
+    project: project(), operation: state.get("operation"), ui,
+    watched: state.get("watched"), coverage: state.get("watchCoverage"),
+    previewInflight, previewPending,
+  }));
 }
 
 const client = createApi({
@@ -120,8 +107,15 @@ const client = createApi({
   },
 });
 
+/** Fila de Materiais do studio, montada mais abaixo; o Modo Leitura a para. */
+let materiais = null;
 const reservationUI = mountEditReservationUI({
-  onReadOnly: (owner) => { ui.readOnly = Boolean(owner); ui.owner = owner; },
+  onReadOnly: (owner) => {
+    ui.readOnly = Boolean(owner);
+    ui.owner = owner;
+    // Sem a Reserva a fila não segue: o modo equipe continuaria subindo ao acervo.
+    if (owner) materiais?.pausarPorReserva();
+  },
   onTakeover: () => call("project"),
 });
 
@@ -130,6 +124,10 @@ const reservationUI = mountEditReservationUI({
 // O erro de uma ação fica até a próxima ação (chamada com rótulo): pedido de
 // fundo que dá certo (polling, auto-prévia) só apaga erro de outro pedido de fundo.
 async function call(path, opts = {}) {
+  function recordProjectConnection(res, body) {
+    ui.connection = res.ok ? "connected" : "error";
+    ui.connectionError = res.ok ? null : body.error || "erro " + res.status;
+  }
   const method = (opts.method || "GET").toUpperCase();
   const action = opts.label != null;
   if (ui.importing && method !== "GET") {
@@ -152,12 +150,16 @@ async function call(path, opts = {}) {
   };
   try {
     const { res, body } = await client.call(path, opts);
+    if (path === "project" && method === "GET") {
+      recordProjectConnection(res, body);
+    }
     if (res.status === 409 && body.dono) reservationUI.handleConflict(body);
     if (res.status === 409) {
       // O 409 diz que a base desta aba está errada: a resposta de reconciliação
       // é a fonte da verdade, mesmo com revisão menor (servidor que voltou
       // à cópia anterior). Só poll e POST passam pela guarda de revisão velha.
       const latest = await client.call("project");
+      recordProjectConnection(latest.res, latest.body);
       if (latest.res.ok && latest.body.project) {
         if (latest.body.fillerReport) state.set("fillerReport", latest.body.fillerReport);
         state.set("project", latest.body.project);
@@ -175,13 +177,14 @@ async function call(path, opts = {}) {
     } else if (!res.ok) {
       ui.error = body.error || ("erro " + res.status);
       ui.errorFromPoll = !action;
+      ui.errorContext = { stage: opts.label || path };
     } else if (action || ui.errorFromPoll) {
       ui.error = null;
       ui.errorFromPoll = false;
     }
     const current = !body.project || fresh(body.project);
     if (current) {
-      for (const key of ["fillerReport", "undoRevision", "brollCandidates", "templateProposal", "verificacao", "speechProposal", "supportSwap", "rhythmProposal", "rhythmProfiles", "templateReport"]) {
+      for (const key of ["fillerReport", "undoRevision", "redoRevision", "brollCandidates", "templateProposal", "verificacao", "speechProposal", "supportSwap", "rhythmProposal", "rhythmProfiles", "templateReport"]) {
         if (Object.hasOwn(body, key)) state.set(key, body[key]);
       }
     }
@@ -198,6 +201,9 @@ async function call(path, opts = {}) {
   } catch (err) {
     ui.error = (err && err.message) || String(err);
     ui.errorFromPoll = !action;
+    ui.errorContext = { stage: opts.label || path };
+    ui.connection = "error";
+    ui.connectionError = ui.error;
     renderStatus();
     throw err;
   }
@@ -208,9 +214,17 @@ const api = {
   notifyError: (message) => {
     ui.error = message;
     ui.errorFromPoll = false;
+    ui.errorContext = { stage: "Solicitação no editor" };
     renderStatus();
   },
 };
+
+/** Fim de um trecho da montagem em reprodução (playMontage); trocar de vídeo ou pausar o solta. */
+let montageStop = null;
+function releaseMontageStop() {
+  montageStop?.();
+  montageStop = null;
+}
 
 const player = {
   el() {
@@ -219,9 +233,36 @@ const player = {
   previewBusy() {
     return previewInflight || previewPending;
   },
+  /** Toca a montagem de `start` a `end` (segundos) e pausa no fim. */
+  playMontage(start, end) {
+    const el = this.el();
+    if (!el) return;
+    this.seek(start);
+    const onTime = () => {
+      if (el.currentTime < end) return;
+      releaseMontageStop();
+      el.pause();
+    };
+    // Trocar o src para a prévia também pausa: só a pausa ou a busca da
+    // pessoa, depois que o trecho começou a tocar, soltam o fim.
+    const onPlaying = () => {
+      el.addEventListener("pause", releaseMontageStop);
+      el.addEventListener("seeking", releaseMontageStop);
+    };
+    el.addEventListener("timeupdate", onTime);
+    el.addEventListener("playing", onPlaying, { once: true });
+    montageStop = () => {
+      el.removeEventListener("timeupdate", onTime);
+      el.removeEventListener("playing", onPlaying);
+      el.removeEventListener("pause", releaseMontageStop);
+      el.removeEventListener("seeking", releaseMontageStop);
+    };
+    el.play().catch(() => {});
+  },
   playOriginal(sourceId, start, end) {
     const el = this.el();
     if (!el) return;
+    releaseMontageStop();
     el.src = projectPath("project/media/" + encodeURIComponent(sourceId) + "?view=playback")
       + (start != null && end != null ? "#t=" + start.toFixed(2) + "," + end.toFixed(2) : "");
     el.removeAttribute("data-rev");
@@ -233,11 +274,12 @@ const player = {
     if (seconds == null) return;
     const el = this.el();
     if (!el) return;
+    releaseMontageStop();
     const p = project();
     el.removeAttribute("data-source");
     if (state.get("view") !== "montagem") state.set("view", "montagem");
     if (p && p.previewRevision != null) {
-      const src = projectPath("project/output/" + p.previewRevision + "/mp4");
+      const src = projectPath("project/preview/" + p.previewRevision);
       if (el.getAttribute("data-rev") !== String(p.previewRevision)) {
         el.src = src;
         el.setAttribute("data-rev", String(p.previewRevision));
@@ -358,6 +400,7 @@ async function importFiles(files) {
     let index = 0;
     for (const file of files) {
       index += 1;
+      ui.errorContext = { stage: "Enviar mídia", media: file.name };
       const label = files.length > 1
         ? "Enviando " + index + "/" + files.length + " · " + file.name + "…"
         : "Enviando " + file.name + "…";
@@ -391,6 +434,10 @@ async function importFiles(files) {
           ? "Sem conexão com o Decupa. Confira o terminal do aplicativo, reabra o mesmo projeto e recarregue esta página antes de tentar importar novamente."
           : (err && err.message) || String(err);
         ui.errorFromPoll = false;
+        if (err instanceof TypeError) {
+          ui.connection = "error";
+          ui.connectionError = ui.error;
+        }
         return;
       } finally {
         ui.label = null;
@@ -476,52 +523,68 @@ async function uploadTeamFiles(files) {
     row.append(title, progress, status, pause);
     uploads?.append(row);
     let completedResult = null;
+    let associating = false;
     const showUploadError = (error) => {
       pause.hidden = false;
       pause.disabled = false;
-      pause.textContent = "Retomar";
-      status.textContent = error instanceof UploadPausedError
+      pause.textContent = completedResult ? "Tentar adicionar ao projeto" : "Retomar";
+      status.textContent = completedResult
+        ? "Envio concluído · não foi possível adicionar ao projeto: " + (error?.message || String(error))
+        : error instanceof UploadPausedError
         ? "Pausado — escolha o mesmo arquivo para retomar depois"
         : (error?.message || String(error));
     };
     const completeUpload = async (result) => {
       // O envio já terminou: se o POST do Projeto falhar, o retry só repete
       // esta etapa e não reabre o envio nem manda os bytes de novo.
+      if (associating) return;
+      associating = true;
       completedResult = result;
-      await call("project/media", {
-        method: "POST",
-        body: JSON.stringify({ baseRevision: project().revision, mediaId: result.mediaId }),
-        label: "Adicionando Mídia…",
-      });
-      completedResult = null;
-      pause.hidden = true;
+      pause.hidden = false;
       pause.disabled = true;
-      status.textContent = result.deduplicado ? "Pronto · Mídia reaproveitada" : "Pronto";
-      await refreshMediaLibrary();
+      pause.textContent = "Adicionando…";
+      status.textContent = "Envio concluído · adicionando ao projeto…";
+      try {
+        const { res, body } = await call("project/media", {
+          method: "POST",
+          body: JSON.stringify({ baseRevision: project().revision, mediaId: result.mediaId }),
+          label: "Adicionando Mídia…",
+        });
+        if (!res.ok) throw new Error(body?.error || `erro ${res.status}`);
+        completedResult = null;
+        pause.hidden = true;
+        status.textContent = result.deduplicado ? "Adicionado ao projeto · Mídia reaproveitada" : "Adicionado ao projeto";
+        await refreshMediaLibrary();
+      } finally {
+        associating = false;
+      }
     };
     const upload = new ResumableMediaUpload({
       onProgress: (value) => {
         progress.value = value.percent || 0;
-        status.textContent = mediaProgressText(value) + (value.state === "verifying" ? " · verificando" : "");
+        status.textContent = value.state === "importing" ? "Importando para o acervo…" : mediaProgressText(value) + (value.state === "verifying" ? " · verificando" : "");
         if (value.state === "uploading") {
           pause.hidden = false;
           pause.disabled = false;
           pause.textContent = "Pausar";
-        } else if (value.state === "verifying") {
+        } else if (value.state === "verifying" || value.state === "importing") {
           pause.hidden = false;
           pause.disabled = true;
-          pause.textContent = "Verificando";
+          pause.textContent = value.state === "importing" ? "Importando" : "Verificando";
         } else if (value.state === "ready" || value.state === "deduped") {
+          status.textContent = "Envio concluído · aguardando adição ao projeto";
           pause.hidden = true;
           pause.disabled = true;
         }
       },
     });
     pause.onclick = () => {
-      if (upload.state === "concluido") {
-        if (completedResult) void completeUpload(completedResult).catch(showUploadError);
+      if (associating) return;
+      if (completedResult) {
+        void completeUpload(completedResult).catch(showUploadError);
         return;
       }
+      if (upload.state === "concluido") return;
       if (upload.state === "enviando") {
         upload.pause();
         pause.textContent = "Retomar";
@@ -541,19 +604,71 @@ async function uploadTeamFiles(files) {
 /* ---- Fiação ---- */
 
 mountStage({ state, api, player });
-mountContexto({ state, api, player });
-mountRail({ state, api, player });
-mountTemplates({state,api});
-mountTexto({ state, api, player });
-mountSequencia({ state, api, player });
+mountContexto({ state, api, player, ui: editorUi });
+mountRail({ state, api, player, ui: editorUi });
+mountTemplates({ state, api, ui: editorUi });
+mountTexto({ state, api, player, ui: editorUi });
+mountSequencia({ state, api, player, ui: editorUi });
+// Busca no texto do studio: lê o projeto do estado e não recebe api.
+if (editorUi === "studio") studio.busca.mountBusca({ state });
+// Studio: o <track> do player segue a revisão do vídeo carregado, e a faixa
+// recebe a legenda da revisão atual; "Formato…" abre o diálogo do studio.
+if (editorUi === "studio") studio.legendas.mountLegendas({ state, player });
+if (editorUi === "studio") studio.formato.mountFormato({ state, api });
+// Painel da Revisão do studio: só lê o estado que o rastreio do player publica.
+if (editorUi === "studio") studio.revisao.mountRevisao({ state, player });
 
 const STAGE_TARGET = { materiais: "rail", edicao: "texto", revisao: "stage", entrega: "delivery" };
+const monitor = document.getElementById("monitor");
 const monitorToggle = document.getElementById("monitorToggle");
+const closeMonitor = document.getElementById("closeMonitor");
 const narrowViewport = matchMedia("(max-width: 1100px)");
+let monitorOpener = monitorToggle;
+let monitorFocus = null;
 /** Tela estreita: o monitor vira gaveta sobre a bancada. */
 function showMonitor(show = true) {
-  document.body.classList.toggle("monitor-open", show);
-  monitorToggle.setAttribute("aria-expanded", String(show));
+  const wasOpen = document.body.classList.contains("monitor-open");
+  const open = narrowViewport.matches && show;
+  // O CSS pode ocultar o controle e desfocá-lo antes do evento matchMedia.
+  const focus = document.activeElement === document.body ? monitorFocus : document.activeElement;
+  if (open && !wasOpen) {
+    monitorOpener = focus && focus !== document.body && !monitor.contains(focus) ? focus : monitorToggle;
+  }
+  document.body.classList.toggle("monitor-open", open);
+  monitorToggle.setAttribute("aria-expanded", String(open));
+  monitor.inert = narrowViewport.matches && !open;
+  if (open && !wasOpen) {
+    monitor.scrollTop = 0;
+    closeMonitor.focus({ preventScroll: true });
+  } else if (monitor.inert && (wasOpen || monitor.contains(focus))) {
+    const target = monitorOpener.isConnected && monitorOpener.getClientRects().length && !monitorOpener.disabled
+      ? monitorOpener : monitorToggle;
+    target.focus();
+  } else if (!narrowViewport.matches && focus === closeMonitor) {
+    // O botão de fechar desaparece no desktop; o foco segue no conteúdo visível.
+    const target = [...monitor.querySelectorAll("button, a[href], input, select, textarea, video[controls], summary, [tabindex]")]
+      .find((el) => el.tabIndex >= 0 && !el.disabled && el.getClientRects().length) || monitor;
+    // Um briefing em modo leitura pode ter todos os controles desabilitados.
+    if (target === monitor) monitor.tabIndex = -1;
+    target.focus({ preventScroll: true });
+  }
+}
+/** Legacy: gaveta do monitor, seus controles e o Esc. O studio não tem monitor. */
+function mountLegacyMonitor() {
+  document.addEventListener("focusin", (event) => {
+    monitorFocus = monitor.contains(event.target) ? event.target : null;
+  });
+  monitorToggle.onclick = () => showMonitor(!document.body.classList.contains("monitor-open"));
+  closeMonitor.onclick = () => showMonitor(false);
+  narrowViewport.addEventListener("change", () => showMonitor(false));
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && document.body.classList.contains("monitor-open")
+      && !document.querySelector("dialog[open]")) {
+      event.preventDefault();
+      showMonitor(false);
+    }
+  });
+  showMonitor(false);
 }
 function applyTranscriptNotice(text) {
   const el = document.getElementById("transcriptNotice");
@@ -601,20 +716,26 @@ function applyStageDom(stage) {
   document.getElementById("textoHead").hidden = entrega;
   const delivery = document.getElementById("delivery");
   if (delivery) delivery.hidden = !entrega;
+  const openingMonitor = stage === "revisao" && narrowViewport.matches
+    && !document.body.classList.contains("monitor-open");
   if (stage === "revisao" && narrowViewport.matches) showMonitor(true);
   document.getElementById(STAGE_TARGET[stage])?.scrollIntoView({ block: "nearest" });
   paintStages();
-  if (focus && focus !== document.body && focus.isConnected && !focus.closest("[hidden]")
+  if (!openingMonitor && focus && focus !== document.body && focus.isConnected && !focus.closest("[hidden]")
     && document.activeElement !== focus) {
     focus.focus({ preventScroll: true });
   }
 }
 function setStage(stage) {
   if (!STAGE_TARGET[stage]) return;
-  if (state.get("stage") === stage) applyStageDom(stage);
+  if (state.get("stage") === stage) showStage(stage);
   else state.set("stage", stage);
 }
-state.subscribe("stage", applyStageDom);
+// Legacy: a etapa é alvo de foco e rolagem. Studio: a etapa é uma vista da
+// bancada (CSS sobre as mesmas regiões; o player nunca sai do lugar).
+const bancada = editorUi === "studio" ? studio.bancada.mountBancada({ state, setStage, paintStages }) : null;
+const showStage = bancada ? bancada.show : applyStageDom;
+state.subscribe("stage", showStage);
 state.subscribe("transcriptNotice", applyTranscriptNotice);
 document.getElementById("stages").addEventListener("click", (event) => {
   const button = event.target.closest("[data-stage]");
@@ -622,17 +743,31 @@ document.getElementById("stages").addEventListener("click", (event) => {
 });
 // Ação principal do rail (revisar/entregar) navega sem chamada paga.
 window.addEventListener("decupa:set-stage", (event) => setStage(event.detail));
-monitorToggle.onclick = () => showMonitor(!document.body.classList.contains("monitor-open"));
-document.getElementById("closeMonitor").onclick = () => { showMonitor(false); monitorToggle.focus(); };
-narrowViewport.addEventListener("change", () => showMonitor(false));
-document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && document.body.classList.contains("monitor-open")
-    && !document.querySelector("dialog[open]")) {
-    showMonitor(false);
-    monitorToggle.focus();
-  }
-});
-setStage("materiais");
+// Studio: fila de Materiais com todos os arquivos escolhidos já à vista, e
+// renomear a montagem com o aviso de invalidação antes de confirmar.
+materiais = editorUi === "studio" ? studio.materiais.mountMateriais({
+  state, api, setStage, teamMode, mediaEnabled,
+  readOnly: () => ui.readOnly,
+  // O POST local não passa pelo call(): o 409 com dono chega à Reserva por aqui.
+  onConflitoDeReserva: (body) => reservationUI.handleConflict(body),
+  onAtividade: ({ importando, rotulo }) => {
+    ui.importing = importando;
+    ui.label = rotulo;
+    renderStatus();
+  },
+}) : null;
+if (editorUi === "studio") studio.renomear.mountRenomear({ state, api });
+/** Seletor e arraste: no studio vão para a fila; a legacy segue com o envio de antes. */
+function sendFiles(files) {
+  if (materiais) return materiais.adicionar(files);
+  return teamMode ? uploadTeamFiles(files) : importFiles(files);
+}
+if (bancada) {
+  setStage(bancada.initialStage);
+} else {
+  mountLegacyMonitor();
+  setStage("materiais");
+}
 
 // O player emite o tempo; a faixa-bússola assina "playhead" (Task 7).
 // O elemento persiste (só o src troca), então uma fiação basta.
@@ -661,6 +796,8 @@ state.subscribe("project", (p) => {
 });
 
 state.subscribe("operation", () => { renderStatus(); poller.schedule(); });
+state.subscribe("watched", renderStatus);
+state.subscribe("watchCoverage", renderStatus);
 state.subscribe("fillerReport", () => poller.schedule());
 
 document.addEventListener("decupa:schedule-preview", () => scheduleAutoPreview());
@@ -707,10 +844,10 @@ dropzone.addEventListener("dragleave", () => dropzone.classList.remove("over"));
 dropzone.addEventListener("drop", (ev) => {
   ev.preventDefault();
   dropzone.classList.remove("over");
-  if (ev.dataTransfer.files.length) void (teamMode ? uploadTeamFiles([...ev.dataTransfer.files]) : importFiles([...ev.dataTransfer.files]));
+  if (ev.dataTransfer.files.length) void sendFiles([...ev.dataTransfer.files]);
 });
 filePicker.addEventListener("change", () => {
-  if (filePicker.files.length) void (teamMode ? uploadTeamFiles([...filePicker.files]) : importFiles([...filePicker.files]));
+  if (filePicker.files.length) void sendFiles([...filePicker.files]);
   filePicker.value = "";
 });
 
@@ -722,7 +859,7 @@ textoEl.addEventListener("dragover", (ev) => {
 textoEl.addEventListener("drop", (ev) => {
   if (ev.dataTransfer.files.length) {
     ev.preventDefault();
-    void (teamMode ? uploadTeamFiles([...ev.dataTransfer.files]) : importFiles([...ev.dataTransfer.files]));
+    void sendFiles([...ev.dataTransfer.files]);
   }
 });
 
@@ -738,4 +875,4 @@ document.getElementById("mediaClose")?.addEventListener("click", () => {
 renderStatus();
 call("project", { label: "Carregando…" }).then(() => {
   scheduleAutoPreview();
-});
+}).catch(() => { /* Falha inicial permanece visível e retentável em Ver atividade. */ });

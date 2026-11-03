@@ -1,3 +1,5 @@
+import { PREPARE_CONFIRM, prepareNeedsConfirm } from "./prepare-confirm.js";
+export { PREPARE_CONFIRM, prepareNeedsConfirm };
 import { clock } from "./format.js";
 import { ICON } from "./icons.js";
 import { montageDuration, retainedDuration } from "./montage.js";
@@ -184,8 +186,9 @@ export function exportView(ui, approved, formats = null) {
  * (legendas.status === "indisponivel"), os dois links somem sem afetar
  * MP4/OTIO — falha de legenda nunca bloqueia a entrega.
  * @param {{legendas?: {status?: string}} | null} [manifest]
+ * @param {{resolve: boolean, primary?: string} | null} [capabilities]
  */
-export function deliveryFormats(project, verificacao, manifest = null) {
+export function deliveryFormats(project, verificacao, manifest = null, capabilities = null) {
   const rev = project?.finalApprovedRevision;
   if (rev == null || rev !== project.revision || !verificacao || verificacao.revision !== rev) return [];
   const href = (kind) => projectPath("project/output/" + rev + "/" + kind);
@@ -195,6 +198,11 @@ export function deliveryFormats(project, verificacao, manifest = null) {
     { id: "instrucoes", file: "importar-no-resolve.txt", label: "Instruções de conferência", href: href("instrucoes") },
     { id: "verificacao", file: "verificacao.json", label: "Dados para conferir a importação", href: href("verificacao") },
   ];
+  if (verificacao.package) {
+    const packaged = { id: "package", file: "decupa-r" + rev + ".tar", label: "Pacote com timeline, fontes e instruções de religação", href: href("package") };
+    if (capabilities?.primary === "package" || capabilities?.resolve === false) { files.shift(); files.splice(1, 0, packaged); }
+    else files.push(packaged);
+  }
   const fonte = manifest ?? verificacao;
   if (fonte?.legendas?.status === "pronto") {
     files.push(
@@ -203,6 +211,67 @@ export function deliveryFormats(project, verificacao, manifest = null) {
     );
   }
   return files;
+}
+
+/** Rótulo de cada disponibilidade de item da entrega. */
+export const ITEM_STATUS = {
+  bloqueado: "Bloqueado", preparar: "A preparar", disponivel: "Disponível", indisponivel: "Indisponível",
+};
+
+/**
+ * A frase única de "a legenda não vai no MP4": o monitor, o diálogo de formato
+ * e a Entrega do studio usam esta (aqui porque rail.js roda nas duas variantes
+ * e não importa studio-*).
+ */
+export const LEGENDA_FORA_DO_MP4 = "A legenda do monitor serve só para conferir: não é gravada no MP4. Ela sai em arquivo separado (.vtt/.srt) na entrega.";
+
+/**
+ * Itens da entrega do studio (puro): vídeo, legendas e continuidade no editor,
+ * cada um com a revisão a que corresponde (a atual) e a disponibilidade —
+ * bloqueado sem a aprovação da revisão atual, a preparar enquanto a exportação
+ * dela não existe, disponível com os arquivos, indisponível quando a exportação
+ * não gerou aquele item. Os arquivos são os de deliveryFormats (URL com a
+ * revisão) e o download leva a revisão no nome; o .drp só entra se o registro
+ * do Resolve for da mesma revisão, e o link pede essa revisão ao servidor.
+ * @param {{status?: string, revision?: number, drpPath?: string} | null} [resolveDelivery]
+ */
+export function deliveryItems(project, verificacao, capabilities = null, resolveDelivery = null) {
+  if (!project) return [];
+  const rev = project.revision;
+  const approved = project.finalApprovedRevision != null && project.finalApprovedRevision === rev;
+  const formats = deliveryFormats(project, verificacao, null, capabilities);
+  const named = (file) => ({ ...file, download: file.file.startsWith("decupa-r") ? file.file : "decupa-r" + rev + "-" + file.file });
+  const pick = (...ids) => ids.flatMap((id) => formats.filter((file) => file.id === id)).map(named);
+  const continuity = formats.filter((file) => ["package", "otio", "instrucoes", "verificacao"].includes(file.id)).map(named);
+  if (resolveDelivery?.drpPath && resolveDelivery.revision === rev && formats.length) {
+    continuity.push(named({ id: "drp", file: "projeto.drp", label: "Projeto nativo do DaVinci", href: projectPath("project/resolve-drp/" + rev) }));
+  }
+  const items = [
+    { id: "video", title: "Vídeo", files: pick("mp4"), ready: "MP4 de referência da v" + rev + ", sem legenda gravada na imagem." },
+    { id: "legendas", title: "Legendas", files: pick("vtt", "srt"), ready: "Legendas sincronizadas com a v" + rev + ".", note: LEGENDA_FORA_DO_MP4 },
+    { id: "continuidade", title: "Continuidade no editor", files: continuity,
+      ready: verificacao?.status === "confirmada"
+        ? "Conferência da v" + rev + " confirmada no Resolve."
+        : "Timeline para o Resolve. Importe a v" + rev + " e confirme a conferência." },
+  ];
+  return items.map(({ ready, note, ...item }) => {
+    let state;
+    let detail;
+    if (!approved) {
+      state = "bloqueado";
+      detail = "Aprove a prévia da v" + rev + " para liberar.";
+    } else if (!formats.length) {
+      state = "preparar";
+      detail = "Gerado ao preparar a entrega da v" + rev + ".";
+    } else if (!item.files.length) {
+      state = "indisponivel";
+      detail = "A exportação da v" + rev + " não gerou " + (item.id === "legendas" ? "legendas" : "este item") + ".";
+    } else {
+      state = "disponivel";
+      detail = ready;
+    }
+    return { ...item, revision: rev, state, status: ITEM_STATUS[state], detail, ...(note ? { note } : {}) };
+  });
 }
 
 /** Cartão da conferência (puro): bloqueio → preparar → conferir → confirmada. */
@@ -391,19 +460,6 @@ export async function prepareAfterBriefing(draft, prepare) {
   return true;
 }
 
-/** Pergunta feita antes de preparar por cima de cenas que mudaram. */
-export const PREPARE_CONFIRM = "Preparar de novo substitui as cenas atuais, inclusive o que você editou à mão. "
-  + "Dá para voltar com Desfazer. Continuar?";
-
-/**
- * Montar/Preparar/Retomar trocam as cenas (puro): pede confirmação quando já
- * há cenas e o projeto mudou desde a última preparação que as aplicou
- * (`preparedRevision`). Projeto antigo, sem o registro, também pergunta.
- */
-export function prepareNeedsConfirm(project) {
-  return !!project && project.scenes.length > 0 && project.revision !== project.preparedRevision;
-}
-
 /** A lista de cenas só é a mesma quando número, título, início e lacuna não mudam. */
 export function sameSceneNav(prev, next) {
   return JSON.stringify(prev) === JSON.stringify(next);
@@ -440,7 +496,13 @@ export function briefingSummary(input, durationSeconds) {
   return { text: input?.text ?? "", target, duration, over, fill, note };
 }
 
-export function mountRail({ state, api, player, confirm: confirmAction = (message) => window.confirm(message) }) {
+/**
+ * `ui` é a variante do shell (page.js lê a meta uma vez). No studio o
+ * briefing e a duração desejada moram em Materiais (#materiaisBriefing), ao
+ * lado do monitor, com ou sem material; "Editar" leva até lá em vez de abrir
+ * o diálogo. A legacy segue com o diálogo e o briefing inline do vazio.
+ */
+export function mountRail({ state, api, player, ui = "legacy", confirm: confirmAction = (message) => window.confirm(message) }) {
   const root = document.getElementById("rail");
   root.replaceChildren();
 
@@ -467,7 +529,7 @@ export function mountRail({ state, api, player, confirm: confirmAction = (messag
 
   const templateSlot = document.createElement("details");
   templateSlot.id = "templateSlot";
-  templateSlot.innerHTML = "<summary>Template editorial</summary>";
+  templateSlot.innerHTML = ui === "studio" ? "<summary>Receita</summary>" : "<summary>Template editorial</summary>";
   root.appendChild(templateSlot);
 
   const brief = document.createElement("section");
@@ -493,11 +555,13 @@ export function mountRail({ state, api, player, confirm: confirmAction = (messag
     + '<label class="duration-option"><input id="noTarget" type="checkbox"> Sem duração alvo</label>'
     + '<label>Duração alvo (s) <input id="target" type="number" min="1" value="60" required></label>'
     + '<button type="button" id="saveInput">Guardar briefing</button></div>'
-    + '<div class="row dialog-actions"><button type="button" id="closeBriefing" class="quiet">Fechar</button></div>';
+    + '<div class="row dialog-actions"><button type="button" id="closeBriefing" class="quiet">Fechar</button>'
+    + '<button type="button" id="discardBriefing" class="quiet">Descartar alterações</button></div>';
   document.body.appendChild(briefingDialog);
   const briefingForm = document.getElementById("briefingForm");
   const inlineBriefing = document.getElementById("monitorBriefing");
   inlineBriefing.innerHTML = '<h2 class="briefing-title">Briefing</h2>';
+  const studioBriefing = ui === "studio" ? document.getElementById("materiaisBriefing") : null;
   const kindField = document.getElementById("kind");
   const textField = document.getElementById("inputText");
   const targetField = document.getElementById("target");
@@ -532,20 +596,29 @@ export function mountRail({ state, api, player, confirm: confirmAction = (messag
     field.addEventListener("input", () => briefing.edit());
     field.addEventListener("change", () => {
       briefing.edit();
-      // Inline (projeto vazio) não tem "Guardar" à vista: salva ao confirmar o campo.
-      if (briefingForm.parentElement === inlineBriefing) void briefing.flush();
+      // Fora do diálogo (projeto vazio; no studio, Materiais) salva ao confirmar o campo.
+      if (briefingForm.parentElement !== briefingDialog) void briefing.flush();
     });
   }
-  // Fechar e Esc cancelam a edição no diálogo: o formulário volta ao servidor.
-  const discardBriefing = () => briefing.discard(state.get("project")?.input);
-  document.getElementById("openBriefing").onclick = () => { if (!briefingDialog.open) briefingDialog.showModal(); };
-  document.getElementById("closeBriefing").onclick = () => {
-    discardBriefing();
-    briefingDialog.close();
+  // Fechar e Esc só recolhem o diálogo; descartar exige uma ação explícita.
+  document.getElementById("openBriefing").onclick = () => {
+    if (studioBriefing) {
+      // No studio o briefing é parte de Materiais: navegar não chama a API.
+      window.dispatchEvent(new CustomEvent("decupa:set-stage", { detail: "materiais" }));
+      textField.focus();
+      return;
+    }
+    if (!briefingDialog.open) briefingDialog.showModal();
   };
-  briefingDialog.addEventListener("cancel", discardBriefing);
+  document.getElementById("closeBriefing").onclick = () => briefingDialog.close();
+  document.getElementById("discardBriefing").onclick = () => briefing.discard(state.get("project")?.input);
   /** Projeto vazio: o briefing sai do diálogo e fica ao lado da área de importar. */
   function placeBriefing(project) {
+    if (studioBriefing) {
+      inlineBriefing.hidden = true;
+      if (briefingForm.parentElement !== studioBriefing) studioBriefing.appendChild(briefingForm);
+      return;
+    }
     const empty = project.assembly.sources.length === 0;
     inlineBriefing.hidden = !empty;
     if (empty && briefingForm.parentElement !== inlineBriefing) {
@@ -936,7 +1009,12 @@ export function mountRail({ state, api, player, confirm: confirmAction = (messag
 
 }
 
-export function resolveView(delivery, approved) {
+/** @param {{resolve: boolean, primary?: string} | null} [capabilities] */
+export function resolveView(delivery, approved, capabilities = null) {
+  if (capabilities?.resolve === false) return {
+    disabled: !approved, buttonLabel: "Preparar MP4 + pacote",
+    statusText: "Extraia o pacote e confira a importação no Resolve em uma segunda máquina.", newCopy: false,
+  };
   const stages={connecting:"Conectando ao DaVinci…",created:"Importando montagem…",imported:"Verificando timeline importada…",verified:"Salvando projeto…",saved:"Projeto salvo",exported:"DRP exportado"};
   return {
     disabled:!approved||delivery?.status==="running",

@@ -146,6 +146,62 @@ it("409 reconcilia com o servidor mesmo quando ele voltou a uma revisão menor",
   ]);
 });
 
+async function callWithReservation(box: ReturnType<typeof callSandbox>) {
+  const js = await pageJs();
+  const reservationUI = { handleConflict: vi.fn() };
+  const call = runInNewContext(
+    slice(js, "async function call(", "const player") + "\n;call",
+    { ui: box.ui, client: box.client, state: box.state, reservationUI, renderStatus: vi.fn(), maybeScheduleAutoPreview: vi.fn() },
+  ) as (path: string, opts?: unknown) => Promise<unknown>;
+  return { call, reservationUI };
+}
+
+it("resposta da mesma revisão é aceita: correção que termina em segundo plano substitui o projeto e as chaves laterais", async () => {
+  const box = callSandbox(5);
+  (box.state.get("project") as Record<string, unknown>).corrections = [{ id: "c1", status: "pending" }];
+  const { call } = await callWithReservation(box);
+  box.client.call.mockResolvedValueOnce({
+    res: { ok: true, status: 200 },
+    body: {
+      project: { revision: 5, corrections: [{ id: "c1", status: "done" }] },
+      undoRevision: 4,
+      operation: { stage: "idle" },
+    },
+  });
+  await call("/project");
+  expect(box.state.get("project")).toEqual({ revision: 5, corrections: [{ id: "c1", status: "done" }] });
+  expect(box.sets.filter(([key]) => key !== "project")).toEqual([
+    ["undoRevision", 4],
+    ["operation", { stage: "idle" }],
+  ]);
+});
+
+it("409 com dono avisa a UI da Reserva e ainda reconcilia pelo GET autoritativo", async () => {
+  const box = callSandbox(10);
+  const { call, reservationUI } = await callWithReservation(box);
+  const dono = { nome: "outra pessoa", ultimoSinal: 123 };
+  const conflito = { error: "Projeto em edição", dono };
+  box.client.call.mockResolvedValueOnce({ res: { ok: false, status: 409 }, body: conflito });
+  box.client.call.mockResolvedValueOnce({
+    res: { ok: true, status: 200 },
+    body: { project: { revision: 8 }, operation: { stage: "idle" } },
+  });
+  await call("/project/edit", { method: "POST", label: "Salvando…" });
+  expect(reservationUI.handleConflict).toHaveBeenCalledTimes(1);
+  expect(reservationUI.handleConflict).toHaveBeenCalledWith(conflito);
+  expect(box.client.call.mock.calls.map(([path]) => path)).toEqual(["/project/edit", "project"]);
+  expect(box.state.get("project")).toEqual({ revision: 8 });
+});
+
+it("409 sem dono não chama a UI da Reserva", async () => {
+  const box = callSandbox(10);
+  const { call, reservationUI } = await callWithReservation(box);
+  box.client.call.mockResolvedValueOnce({ res: { ok: false, status: 409 }, body: { error: "revisão desatualizada" } });
+  box.client.call.mockResolvedValueOnce({ res: { ok: true, status: 200 }, body: { project: { revision: 10 } } });
+  await call("/project/edit", { method: "POST", label: "Salvando…" });
+  expect(reservationUI.handleConflict).not.toHaveBeenCalled();
+});
+
 it("erro de ação sobrevive ao GET de fundo e some na ação seguinte", async () => {
   const js = await pageJs();
   const box = callSandbox(5);
@@ -181,6 +237,127 @@ it("erro de GET de fundo some no GET de fundo seguinte", async () => {
   box.client.call.mockResolvedValueOnce({ res: { ok: true, status: 200 }, body: { project: { revision: 5 } } });
   await call("/project");
   expect(box.ui.error).toBeNull();
+});
+
+it.each([
+  ["409", { res: { ok: false, status: 409 }, body: { error: "conflito" } }],
+  ["500", { res: { ok: false, status: 500 }, body: { error: "falha" } }],
+  ["rede", new Error("rede")],
+])("upload recusado mantém resultado e retry repete só a associação (%s)", async (_name, outcome) => {
+  const document = installDom('<div id="mediaUploads"></div>');
+  let starts = 0;
+  const calls: string[] = [];
+  const result = { mediaId: "m1", deduplicado: false };
+  let attempts = 0;
+  class Upload {
+    state = "concluido";
+    constructor(_opts: unknown) {}
+    async start() { starts++; return result; }
+    pause() {}
+  }
+  const vm = runInNewContext(
+    slice(await pageJs(), "async function uploadTeamFiles", "/* ---- Fiação ---- */") + "\n;uploadTeamFiles",
+    {
+      document,
+      teamMode: true,
+      mediaEnabled: true,
+      importFiles: vi.fn(),
+      UploadPausedError: class UploadPausedError extends Error {},
+      ResumableMediaUpload: Upload,
+      project: () => ({ revision: 7 }),
+      call: vi.fn(async (path: string) => {
+        calls.push(path);
+        attempts++;
+        if (attempts > 1) return { res: { ok: true, status: 201 }, body: {} };
+        if (outcome instanceof Error) throw outcome;
+        return outcome as never;
+      }),
+      refreshMediaLibrary: vi.fn(),
+      mediaProgressText: () => "Enviando",
+    },
+  ) as (files: unknown[]) => Promise<void>;
+  await vm([{ name: "clip.mp4" }]);
+  const row = document.querySelector(".media-upload-item")!;
+  const button = row.querySelector("button")!;
+  expect({ starts, calls, status: row.querySelector("span")?.textContent, button: button.textContent, hidden: button.hidden })
+    .toMatchObject({ starts: 1, calls: ["project/media"], status: expect.stringContaining("Envio concluído"), button: "Tentar adicionar ao projeto", hidden: false });
+  await button.click();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect({ starts, calls, status: row.querySelector("span")?.textContent })
+    .toEqual({ starts: 1, calls: ["project/media", "project/media"], status: "Adicionado ao projeto" });
+});
+
+it("upload aceito mostra que foi adicionado ao projeto", async () => {
+  const document = installDom('<div id="mediaUploads"></div>');
+  class Upload {
+    state = "concluido";
+    constructor(_opts: unknown) {}
+    async start() { return { mediaId: "m1", deduplicado: false }; }
+    pause() {}
+  }
+  const vm = runInNewContext(
+    slice(await pageJs(), "async function uploadTeamFiles", "/* ---- Fiação ---- */") + "\n;uploadTeamFiles",
+    {
+      document,
+      teamMode: true,
+      mediaEnabled: true,
+      importFiles: vi.fn(),
+      UploadPausedError: class UploadPausedError extends Error {},
+      ResumableMediaUpload: Upload,
+      project: () => ({ revision: 7 }),
+      call: vi.fn(async () => ({ res: { ok: true, status: 201 }, body: {} })),
+      refreshMediaLibrary: vi.fn(),
+      mediaProgressText: () => "Enviando",
+    },
+  ) as (files: unknown[]) => Promise<void>;
+  await vm([{ name: "clip.mp4" }]);
+  const row = document.querySelector(".media-upload-item")!;
+  expect({ status: row.querySelector("span")?.textContent, button: row.querySelector("button")?.hidden })
+    .toEqual({ status: "Adicionado ao projeto", button: true });
+});
+
+it("associação pendente mostra envio concluído, bloqueia duplo clique e aceita retry", async () => {
+  const document = installDom('<div id="mediaUploads"></div>');
+  let release!: (value: { res: { ok: boolean; status: number }; body: object }) => void;
+  let uploads = 0;
+  const calls: string[] = [];
+  class Upload {
+    state = "concluido";
+    constructor(_opts: unknown) {}
+    async start() { uploads++; return { mediaId: "m1", deduplicado: false }; }
+    pause() {}
+  }
+  const vm = runInNewContext(
+    slice(await pageJs(), "async function uploadTeamFiles", "/* ---- Fiação ---- */") + "\n;uploadTeamFiles",
+    {
+      document, teamMode: true, mediaEnabled: true, importFiles: vi.fn(),
+      UploadPausedError: class UploadPausedError extends Error {}, ResumableMediaUpload: Upload,
+      project: () => ({ revision: 7 }),
+      call: vi.fn((path: string) => { calls.push(path); return new Promise(resolve => { release = resolve; }); }),
+      refreshMediaLibrary: vi.fn(), mediaProgressText: () => "Enviando",
+    },
+  ) as (files: unknown[]) => Promise<void>;
+  const pending = vm([{ name: "clip.mp4" }]);
+  await vi.waitFor(() => expect(calls).toEqual(["project/media"]));
+  const row = document.querySelector(".media-upload-item")!;
+  const button = row.querySelector("button")!;
+  await vi.waitFor(() => expect(button.textContent).toBe("Adicionando…"));
+  expect({ status: row.querySelector("span")?.textContent, text: button.textContent, disabled: button.disabled, uploads, calls })
+    .toEqual({ status: "Envio concluído · adicionando ao projeto…", text: "Adicionando…", disabled: true, uploads: 1, calls: ["project/media"] });
+  button.click();
+  expect(calls).toEqual(["project/media"]);
+  release({ res: { ok: false, status: 409 }, body: { error: "conflito" } });
+  await pending;
+  await vi.waitFor(() => expect(button.textContent).toBe("Tentar adicionar ao projeto"));
+  expect({ status: row.querySelector("span")?.textContent, button: button.textContent, disabled: button.disabled })
+    .toMatchObject({ status: expect.stringContaining("Envio concluído"), button: "Tentar adicionar ao projeto", disabled: false });
+  button.click();
+  await Promise.resolve();
+  expect(calls).toEqual(["project/media", "project/media"]);
+  release({ res: { ok: true, status: 201 }, body: {} });
+  await vi.waitFor(() => expect(row.querySelector("span")?.textContent).toBe("Adicionado ao projeto"));
+  expect({ uploads, status: row.querySelector("span")?.textContent }).toEqual({ uploads: 1, status: "Adicionado ao projeto" });
 });
 
 it("aviso de projeto novo fica até a primeira ação", async () => {
@@ -281,4 +458,25 @@ it("permite repetir a adição ao Projeto sem reenviar Mídia já concluída", a
   await Promise.resolve();
   expect(starts).toHaveLength(1);
   expect(additions).toBe(2);
+});
+
+it("redoRevision é aceito em resposta fresca e ignorado em resposta atrasada", async () => {
+  const js = await pageJs();
+  const rodar = async (revisaoAtual: number, revisaoResposta: number) => {
+    const box = callSandbox(revisaoAtual);
+    const call = runInNewContext(
+      slice(js, "async function call(", "const player") + "\n;call",
+      { ui: box.ui, client: box.client, state: box.state, renderStatus: vi.fn(), maybeScheduleAutoPreview: vi.fn() },
+    ) as (path: string, opts?: unknown) => Promise<unknown>;
+    box.client.call.mockResolvedValueOnce({
+      res: { ok: true, status: 200 },
+      body: { project: { revision: revisaoResposta }, undoRevision: 2, redoRevision: 3 },
+    });
+    await call("/project");
+    return box.sets.filter(([key]) => key === "redoRevision");
+  };
+  expect({ fresca: await rodar(5, 5), atrasada: await rodar(5, 3) }).toEqual({
+    fresca: [["redoRevision", 3]],
+    atrasada: [],
+  });
 });

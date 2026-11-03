@@ -1,0 +1,428 @@
+/* studio.css — bancada do studio (DECUPA_EDITOR_UI=studio), carregada depois
+   de page.css: herda dela tokens, primitivos e o estilo de cada região; aqui
+   fica só a composição. Tokens do studio entram aqui, nunca acima do marcador
+   de base de page.css (de onde Configurações corta os tokens dela).
+   A etapa é uma vista: body[data-stage] e os estados de painel
+   (body[data-rail], body[data-inspector]: fixo | recolhido | aberto) escolhem
+   a grade de #bancada. Região fora da vista só some com display:none e nunca
+   sai do documento, então o player não pausa nem volta ao início.
+   As condições de etapa vão em :where() para não somar especificidade: a
+   ordem do arquivo decide, e o projeto vazio (no fim) sempre vence.
+   Seções: tokens, casca, topo, regiões, texto, etapas, vazio, materiais,
+   renomear, faixa, legenda, formato, revisão, entrega, gavetas, responsivo. */
+
+/* == tokens == */
+:root {
+  --studio-rail: 232px;
+  --studio-inspector: 320px;
+  --studio-drawer: min(360px, calc(100vw - 2 * var(--gap)));
+  /* Faixa: coluna dos rótulos e altura de cada trilha (rótulo e trilha alinham por elas). */
+  --faixa-rotulos: 56px;
+  --trilha-regua: 12px;
+  --trilha-video: 48px;
+  --trilha-apoio: 22px;
+  --trilha-audio: 30px;
+  --trilha-legenda: 22px;
+  --trilha-gap: 4px;
+}
+
+/* == casca == */
+body, body.is-empty {
+  display: grid; height: 100dvh; overflow: hidden;
+  grid-template: "topbar" auto "bancada" minmax(0, 1fr) / minmax(0, 1fr);
+}
+/* O aviso fixo do servidor (withVisualNotice: bottom 16px, altura medida em
+   --visual-notice-height) não cobre a faixa: a bancada termina acima dele.
+   No empilhado, o fim da página rola para cima do aviso. */
+body:has(> #visual-provider-notice:not([hidden])) {
+  padding-bottom: calc(var(--visual-notice-height, 64px) + 16px + var(--gap));
+}
+#bancada { grid-area: bancada; position: relative; min-width: 0; min-height: 0; display: grid; gap: var(--gap); }
+#bancada > * { min-width: 0; min-height: 0; }
+
+/* == topo == */
+#topbar { min-height: 48px; }
+#stages [aria-selected="true"] { background: #26282D; color: var(--ink); font-weight: 600; box-shadow: inset 0 0 0 1px var(--hairline); }
+#stages [aria-selected="true"] .step-mark { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+#stages [aria-selected="true"] .step-mark > svg { display: none; }
+/* A etapa atual vira ponto, mas o cadeado da entrega travada continua visível. */
+#stages [aria-selected="true"].is-locked .step-mark { display: inline-flex; width: auto; height: auto; border-radius: 0; background: none; }
+#stages [aria-selected="true"].is-locked .step-mark > svg { display: inline; }
+.painel-toggle[aria-expanded="true"] { background: var(--tint); color: var(--ink); }
+
+/* == regiões == */
+#rail { grid-area: rail; }
+#center { grid-area: center; }
+#palco { grid-area: palco; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+#inspector { grid-area: inspector; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+#faixa { grid-area: faixa; padding: 12px 16px; }
+#rail:focus-visible, #inspector:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#texto { padding: 8px 28px 64px; }
+.card-head { padding: 0 14px 0 28px; }
+/* O vídeo ocupa a largura e encolhe na altura antes de empurrar a revisão para fora. */
+#stage { flex: 1 1 auto; min-height: 0; }
+#stage > * { flex: none; }
+#stage > .preview-screen { flex: 0 1 auto; min-height: 140px; }
+#activity { flex: none; }
+
+/* == texto == */
+/* Barra da seleção (texto.js): o menu flutuante ancorado na palavra-foco,
+   preso às bordas do #texto e abaixo das gavetas (z-index 15). */
+.texto-barra { z-index: 14; }
+.texto-barra .barra-acoes { display: contents; }
+.texto-barra .barra-resumo { padding: 0 6px 0 10px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.texto-barra .barra-status { flex-basis: 100%; margin: 0; padding: 2px 10px 4px; font-size: 12px; line-height: 1.4; color: var(--muted); }
+.texto-barra .barra-status:empty { display: none; }
+.texto-barra .barra-status.warn { color: var(--red); }
+.texto-barra [aria-disabled="true"] { opacity: .45; cursor: default; }
+.texto-barra .texto-correct { flex: 1 1 18rem; min-width: 0; }
+.texto-barra .texto-correct input { flex: 1; min-width: 8rem; }
+.texto-barra:has(.barra-status:not(:empty)), .texto-barra:has(.texto-correct:not([hidden])) { border-radius: var(--radius-sub); }
+/* Desfazer e Refazer lado a lado no cabeçalho do texto (sequencia.js). */
+#undoSlot { display: inline-flex; align-items: center; gap: 2px; }
+/* Busca: botão no cabeçalho e a caixa logo abaixo dele (studio-busca.js). */
+.texto-busca { flex: none; display: flex; align-items: center; gap: 4px; padding: 0 14px 10px 28px; }
+/* Na Entrega o cabeçalho do texto some, e a caixa aberta some com ele. */
+#textoHead[hidden] ~ .texto-busca { display: none; }
+.texto-busca input { flex: 1 1 auto; min-width: 0; height: 34px; padding: 0 14px; border-radius: var(--radius-pill); }
+.busca-contador { flex: none; padding: 0 6px; font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.word.busca { background: rgb(127 147 168 / .26); }
+/* Fora da montagem (zona omitida): contorno tracejado, além da cor. */
+.word.busca-omitida { background: rgb(127 147 168 / .16); outline: 1px dashed var(--slate); outline-offset: 1px; }
+.word.busca-omitida:focus-visible { outline: 2px solid var(--accent); }
+.word.busca-atual { background: rgb(127 147 168 / .55); box-shadow: inset 0 0 0 1px #C9D3DD; }
+/* Trecho sob correção ainda alinhando: o texto original segue valendo. */
+.word.alinhando { animation: alinhando 1.4s ease-in-out infinite; }
+@keyframes alinhando { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .word.alinhando { animation: none; opacity: .6; } }
+
+/* == etapas == */
+/* Materiais: arquivos, fila de envios e papéis (rail) ao lado do monitor, do
+   briefing com a duração desejada e da preparação. O briefing só existe aqui. */
+:where(body[data-stage="materiais"]) #bancada {
+  grid-template: "rail palco" minmax(0, 1fr) / minmax(300px, .85fr) minmax(0, 1.15fr);
+}
+:where(body[data-stage="materiais"]) :is(#center, #inspector, #faixa) { display: none; }
+:where(body[data-stage="materiais"]) #rail { padding: 16px 14px 14px; }
+/* O monitor encolhe em Materiais: o original ainda toca, e briefing e preparação
+   cabem na coluna, que rola (o #stage não encolhe por cima do briefing). */
+:where(body[data-stage="materiais"]) #stage { flex: none; }
+:where(body[data-stage="materiais"]) #stage > .preview-screen { flex: none; max-height: 34dvh; }
+:where(body:not([data-stage="materiais"])) #materiaisBriefing { display: none; }
+
+/* Edição: transcrição à esquerda, vídeo no centro, propriedades à direita e a
+   sequência embaixo, de ponta a ponta das colunas de edição. O rail fixado
+   fica com a altura toda à esquerda. */
+:where(body[data-stage="edicao"]) #bancada {
+  grid-template: "center palco" minmax(0, 1fr) "faixa faixa" auto / minmax(0, 1.1fr) minmax(0, 1fr);
+}
+:where(body[data-stage="edicao"][data-inspector="fixo"]) #bancada {
+  grid-template: "center palco inspector" minmax(0, 1fr) "faixa faixa faixa" auto
+    / minmax(0, 1.1fr) minmax(0, 1fr) var(--studio-inspector);
+}
+:where(body[data-stage="edicao"][data-rail="fixo"]) #bancada {
+  grid-template: "rail center palco" minmax(0, 1fr) "rail faixa faixa" auto
+    / var(--studio-rail) minmax(0, 1.1fr) minmax(0, 1fr);
+}
+:where(body[data-stage="edicao"][data-rail="fixo"][data-inspector="fixo"]) #bancada {
+  grid-template: "rail center palco inspector" minmax(0, 1fr) "rail faixa faixa faixa" auto
+    / var(--studio-rail) minmax(0, 1.1fr) minmax(0, 1fr) var(--studio-inspector);
+}
+
+/* Revisão: a prévia grande com cobertura e aprovação; o inspector só com as pendências. */
+:where(body[data-stage="revisao"]) #bancada {
+  grid-template: "palco" minmax(0, 1fr) "faixa" auto / minmax(0, 1fr);
+}
+:where(body[data-stage="revisao"][data-inspector="fixo"]) #bancada {
+  grid-template: "palco inspector" minmax(0, 1fr) "faixa faixa" auto / minmax(0, 1fr) var(--studio-inspector);
+}
+:where(body[data-stage="revisao"]) :is(#rail, #center) { display: none; }
+:where(body[data-stage="revisao"]) #contexto > :not(.pending) { display: none; }
+
+/* Entrega: arquivos e continuidade no lugar do texto; o monitor segue ao lado. */
+:where(body[data-stage="entrega"]) #bancada {
+  grid-template: "center palco" minmax(0, 1fr) / minmax(0, 1.6fr) minmax(300px, 1fr);
+}
+:where(body[data-stage="entrega"]) :is(#rail, #inspector, #faixa) { display: none; }
+/* Coluna estreita: a origem do formato desce inteira em vez de quebrar letra a letra. */
+.format-row { flex-wrap: wrap; }
+#formatOrigin { flex: 1 1 14rem; }
+
+/* Painel auxiliar recolhido some; o botão do topo o traz de volta. */
+:where(body[data-rail="recolhido"]) #rail,
+:where(body[data-inspector="recolhido"]) #inspector { display: none; }
+
+/* == vazio == */
+/* Sem material, em qualquer etapa: o guia de importar e o briefing ao lado
+   (o briefing mora no palco; sem material o monitor não tem o que tocar). */
+body.is-empty #bancada { grid-template: "center palco" minmax(0, 1fr) / minmax(0, 1fr) 420px; }
+body.is-empty #center, body.is-empty #palco { display: flex; }
+body.is-empty :is(#rail, #inspector, #faixa) { display: none; }
+body.is-empty #palco > :not(#materiaisBriefing) { display: none; }
+body.is-empty #materiaisBriefing { display: flex; }
+body.is-empty .painel-toggle { display: none; }
+/* Sem material mas com arquivos na fila (body[data-fila], studio-materiais.js):
+   a fila no rail vence o guia, que só diria para importar o que já está indo. */
+body.is-empty[data-fila] #bancada { grid-template: "rail palco" minmax(0, 1fr) / minmax(300px, .85fr) minmax(0, 1.15fr); }
+body.is-empty[data-fila] #rail { display: flex; padding: 16px 14px 14px; }
+body.is-empty[data-fila] #center { display: none; }
+
+/* == materiais == */
+.materiais-briefing { flex: none; display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: var(--radius-sub); background: var(--card-2); }
+.materiais-briefing .briefing-title { font-size: 14px; }
+.materiais-briefing .briefing-form textarea { min-height: 96px; }
+body.is-empty .materiais-briefing { padding: 8px; background: none; }
+body.is-empty .materiais-briefing .briefing-form textarea { min-height: 260px; }
+.fila { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 10px; padding: 12px; border-radius: var(--radius-sub); background: var(--card-2); }
+.fila-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.fila-head .ttl { flex: 1 1 auto; }
+.fila-resumo { order: 3; flex: 1 1 100%; margin: 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.fila-acoes { display: flex; flex-wrap: wrap; gap: 2px; }
+.fila-acoes button { height: 28px; padding: 0 10px; }
+/* Cinquenta arquivos não empurram a lista de materiais para fora: a fila rola sozinha. */
+.fila-lista { display: flex; flex-direction: column; gap: 2px; max-height: min(44dvh, 420px); overflow-y: auto; }
+/* Uma linha por arquivo: nome e estado, com as ações à direita; barra e aviso embaixo. */
+.fila-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; padding: 5px 8px; border-radius: 8px; }
+.fila-item-acoes { grid-column: 2; grid-row: 1; }
+.fila-item progress, .fila-msg { grid-column: 1 / -1; }
+.fila-item:hover, .fila-item:focus-within { background: var(--tint); }
+.fila-item-top { grid-column: 1; display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; }
+.fila-nome { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 500; }
+.fila-estado { flex: none; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fila-item[data-estado="enviando"] .fila-estado, .fila-item[data-estado="adicionando"] .fila-estado { color: var(--accent); }
+.fila-item[data-estado="pronto"] .fila-estado { color: var(--green); }
+.fila-item[data-estado="erro"] .fila-estado { color: var(--red); }
+.fila-item progress { display: block; width: 100%; height: 4px; accent-color: var(--accent); }
+.fila-msg { margin: 0; font-size: 11px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
+.fila-item[data-estado="erro"] .fila-msg { color: var(--red); }
+.fila-item-acoes { display: flex; gap: 2px; }
+.fila-item-acoes:empty { display: none; }
+.fila-item-acoes button { height: 26px; padding: 0 10px; font-size: 11px; }
+#rail.over { outline: 2px dashed var(--accent); outline-offset: -6px; }
+
+/* == renomear == */
+.rename-dialog { width: min(480px, 92vw); }
+.rename-dialog h2 { margin: 0 0 12px; font-size: 17px; color: var(--ink); }
+.rename-dialog label { margin: 0 0 6px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.rename-error { margin: 8px 0 0; font-size: 12px; color: var(--red); }
+.rename-warning, .rename-result { margin-top: 14px; padding: 12px 14px; border-radius: var(--radius-sub); font-size: 12px; line-height: 1.5; }
+.rename-warning { background: var(--red-tint); color: var(--ink); }
+.rename-result { background: var(--green-tint); color: var(--ink); }
+.rename-lead { margin: 0 0 6px; font-weight: 600; }
+.rename-warning ul, .rename-result ul { margin: 0; padding-left: 1.1rem; }
+.rename-dialog .dialog-actions { justify-content: flex-end; margin: 18px 0 0; }
+
+/* == faixa == */
+/* Cabeçalho: formato com a resolução de saída e o zoom, à direita do título. */
+.faixa-head { flex-wrap: wrap; align-items: center; row-gap: 4px; }
+.faixa-head .total { margin-left: 0; }
+.faixa-ferramentas { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-left: auto; }
+.faixa-formato { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+.faixa-formato button { height: 26px; padding: 0 10px; font-size: 11px; }
+.faixa-zoom { display: inline-flex; align-items: center; gap: 2px; }
+.faixa-zoom button { width: 26px; height: 26px; padding: 0; font-size: 14px; }
+.faixa-zoom .zoom-valor { min-width: 2.4em; text-align: center; font-size: 11px; color: var(--muted); }
+/* Rótulos fixos à esquerda; régua e trilhas rolam juntas quando o zoom passa de 1×. */
+.faixa-corpo { display: grid; grid-template-columns: var(--faixa-rotulos) minmax(0, 1fr); column-gap: 8px; }
+.faixa-rotulos { display: flex; flex-direction: column; gap: var(--trilha-gap); font-size: 10px; color: var(--faint); letter-spacing: .04em; text-transform: uppercase; }
+.faixa-rotulos span { display: flex; align-items: center; height: var(--trilha-video); }
+.faixa-rotulos .rotulo-regua { height: var(--trilha-regua); }
+.faixa-rotulos span:nth-child(3) { height: var(--trilha-apoio); }
+.faixa-rotulos span:nth-child(4) { height: var(--trilha-audio); }
+.faixa-rotulos span:nth-child(5) { height: var(--trilha-legenda); }
+.faixa-rolagem { min-width: 0; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; }
+.faixa-trilhas { display: flex; flex-direction: column; gap: var(--trilha-gap); min-width: 100%; }
+#faixa .faixa-trilhas .ruler { flex: none; height: var(--trilha-regua); }
+#faixa .seq-strip { height: auto; display: flex; flex-direction: column; gap: var(--trilha-gap); border-radius: 0; }
+.seq-lane { position: relative; flex: none; border-radius: 6px; background: var(--card-2); }
+.lane-video { height: var(--trilha-video); }
+.lane-apoio { height: var(--trilha-apoio); }
+.lane-audio { height: var(--trilha-audio); }
+.lane-legenda { height: var(--trilha-legenda); }
+/* Trilha sem dado diz o que falta, no lugar dos blocos. */
+.lane-vazia { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); font-size: 10px; color: var(--faint); white-space: nowrap; }
+/* A legenda costuma chegar numa ida e volta: o aviso de carregando só aparece se demorar. */
+.lane-vazia.carregando { animation: aparece-depois 0s linear .6s both; }
+@keyframes aparece-depois { from { visibility: hidden; } to { visibility: visible; } }
+.sem-dado { font-size: 9px; line-height: 1.2; color: var(--faint); white-space: nowrap; }
+/* Bloco de cena: miniatura real da fonte (ou "sem miniatura") ao lado do nome e da duração. */
+/* overflow: clip (não hidden): o bloco não vira rolagem, e o rosto gruda na faixa que rola. */
+.seq-lane .seq-bloco { top: 0; height: 100%; display: flex; overflow: clip; border-radius: 6px; }
+.seq-lane .seq-bloco::before { height: 100%; border-radius: 6px; }
+.bloco-rosto { position: sticky; left: 0; z-index: 1; display: grid; grid-template: "mini nome" 1fr "mini dur" 1fr / auto minmax(0, 1fr); align-items: center; column-gap: 7px; min-width: 0; max-width: 100%; height: 100%; padding-right: 6px; }
+.lane-video .timeline-thumb { display: block; grid-area: mini; height: var(--trilha-video); aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px 0 0 6px; }
+.lane-video .sem-dado { grid-area: mini; align-self: stretch; display: flex; align-items: center; justify-content: center; width: calc(var(--trilha-video) * 16 / 9); border-right: 1px dashed var(--line); }
+.lane-video .clip-label { grid-area: nome; position: static; align-self: end; }
+.lane-video .seq-bloco .dur { grid-area: dur; position: static; align-self: start; }
+/* Apoio (B-roll) com o nome, na própria trilha. */
+.lane-apoio .seq-bloco.seq-apoio { top: 0; height: 100%; align-items: center; border-radius: 6px; background: rgb(127 147 168 / .35); box-shadow: inset 0 0 0 1px rgb(127 147 168 / .5); }
+.lane-apoio .seq-apoio .clip-label { display: block; position: sticky; left: 0; padding: 0 6px; font-size: 10px; font-weight: 500; }
+.lane-apoio .seq-apoio.ativa { background: rgb(127 147 168 / .55); }
+/* Áudio: a onda dos trechos retidos de cada cena, sob o bloco dela. */
+.seq-audio { position: absolute; top: 0; height: 100%; overflow: hidden; border-right: 3px solid var(--card); border-radius: 6px; background: #1A1D21; }
+.seq-audio.ativa { box-shadow: inset 0 0 0 1px rgb(240 202 110 / .5); }
+.lane-audio .seq-wave { top: 0; height: 100%; color: #5E7A6B; }
+.seq-audio .sem-dado { position: absolute; left: 6px; top: 50%; transform: translateY(-50%); }
+.lane-legenda .seq-cue { top: 3px; height: calc(100% - 6px); line-height: 16px; }
+/* Falas estreitas demais para ler, agrupadas num bloco: listrado e com a
+   contagem em itálico, para não parecer uma fala só. */
+.lane-legenda .seq-cue-grupo { padding: 0 4px; border-radius: 4px; background: repeating-linear-gradient(135deg, rgb(240 202 110 / .16) 0 3px, rgb(240 202 110 / .04) 3px 6px); color: var(--muted); font-style: italic; }
+/* Ordem das cenas: uma alça por cena numa camada sobre a trilha de vídeo, fora
+   do slider (o resto do bloco segue buscando). Gruda na borda visível com zoom,
+   como o rosto; no toque, mais larga e sem rolar a página. Só na Edição, onde
+   o Desfazer está à vista. */
+:root { --alca-cena: 16px; }
+@media (pointer: coarse) { :root { --alca-cena: 24px; } }
+.faixa-trilhas { position: relative; }
+.faixa-alcas { position: absolute; z-index: 3; left: 0; right: 0; top: calc(var(--trilha-regua) + var(--trilha-gap)); height: var(--trilha-video); pointer-events: none; }
+:where(body:not([data-stage="edicao"])) .faixa-alcas { display: none; }
+/* Com a alça à vista, o rosto da cena começa depois dela. */
+:where(body[data-stage="edicao"]) .faixa-trilhas:has(> .faixa-alcas) .lane-video .bloco-rosto { padding-left: var(--alca-cena); }
+.alca-cena { position: absolute; top: 0; height: 100%; }
+/* Cena sem duração: a alça centrada na fronteira e por cima da vizinha, que segue alcançável na outra metade. */
+.alca-cena.vazia { z-index: 1; width: var(--alca-cena); margin-left: calc(var(--alca-cena) / -2); }
+.bloco-alca { position: sticky; left: 0; display: flex; align-items: center; justify-content: center; width: var(--alca-cena); height: 100%; padding: 0; border: 0; border-radius: 6px 0 0 6px; background: rgb(0 0 0 / .45); color: rgb(255 255 255 / .7); cursor: grab; pointer-events: auto; touch-action: none; user-select: none; }
+.bloco-alca:hover, .bloco-alca:focus-visible { background: rgb(0 0 0 / .7); color: #fff; }
+.bloco-alca:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#faixa.reordenando, #faixa.reordenando .bloco-alca { cursor: grabbing; }
+/* Cena pega: translúcida e acima das vizinhas; a barra marca onde ela entra. */
+.lane-video .seq-bloco.arrastando { z-index: 2; opacity: .7;box-shadow: inset 0 0 0 2px var(--accent); }
+.alca-cena.arrastando .bloco-alca { background: var(--accent); color: var(--on-accent); }
+.faixa-destino { position: absolute; top: -3px; bottom: -3px; width: 3px; margin-left: -1.5px; border-radius: 2px; background: var(--accent); box-shadow: 0 0 0 1px rgb(0 0 0 / .5); }
+.faixa-anuncio { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* == legenda == */
+/* De que revisão é a legenda do vídeo no monitor, ou por que ele está sem. */
+.legenda-monitor { flex: none; margin: 0; font-size: 12px; line-height: 1.45; color: var(--muted); }
+.legenda-monitor[data-tom="sem"] { color: var(--ink); }
+:where(body[data-stage="materiais"]) #legendaMonitor { display: none; }
+
+/* == formato == */
+.formato-dialog { width: min(540px, 92vw); }
+.formato-dialog h2 { margin: 0 0 4px; font-size: 17px; color: var(--ink); }
+.formato-agora { margin: 0 0 14px; font-size: 12px; color: var(--muted); }
+.formato-opcoes { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.formato-opcoes legend { margin: 0 0 6px; padding: 0; }
+.formato-grade { display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); gap: 6px; }
+.formato-opcao { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 6px; padding: 10px; border-radius: var(--radius-sub); background: var(--card-2); box-shadow: inset 0 0 0 1px var(--hairline); cursor: pointer; }
+.formato-opcao > :not(input) { grid-column: 2; }
+.formato-opcao:has(input:checked) { box-shadow: inset 0 0 0 2px var(--accent); }
+.formato-nome { font-weight: 600; color: var(--ink); }
+.formato-opcao .mono { font-size: 12px; color: var(--ink); }
+.formato-uso { font-size: 11px; color: var(--muted); }
+.formato-linha { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; color: var(--ink); }
+.formato-linha select { max-width: 100%; }
+.formato-campos { display: flex; flex-wrap: wrap; gap: 8px; padding-left: 24px; }
+.formato-campos label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted); }
+.formato-campos input { width: 8rem; }
+.formato-aviso { margin: 0; padding-left: 24px; font-size: 12px; color: var(--muted); }
+.formato-nota { margin: 10px 0 0; padding: 10px 12px; border-radius: var(--radius-sub); background: var(--card-2); font-size: 12px; line-height: 1.5; color: var(--ink); }
+.formato-nota + .formato-nota { margin-top: 6px; }
+.formato-erro { margin: 8px 0 0; font-size: 12px; color: var(--red); }
+.formato-dialog .dialog-actions { justify-content: flex-end; margin: 18px 0 0; }
+
+/* == revisão == */
+/* Os cinco dados da revisão (studio-revisao.js), cada um no seu bloco, no
+   palco abaixo do cartão de aprovação e da linha da legenda. Só existem na
+   etapa Revisão. */
+:where(body:not([data-stage="revisao"])) #revisaoPainel { display: none; }
+#revisaoPainel { flex: none; }
+/* Na Revisão o vídeo encolhe até 140 px e o #stage não passa disso: sem altura
+   para tudo, o palco rola em vez de o cartão cobrir a legenda e os blocos. Com
+   altura sobrando, o vídeo cresce até 16:9. Empilhado, vale o de sempre. */
+@media (min-width: 901px) {
+  :where(body[data-stage="revisao"]) #stage { min-height: auto; container-type: inline-size; }
+  :where(body[data-stage="revisao"]) #stage > .preview-screen { flex: 1 1 140px; aspect-ratio: auto; max-height: calc(100cqw * 9 / 16); }
+}
+.revisao-dados { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 8px; }
+.revisao-bloco { min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: var(--radius-sub); background: var(--card-2); }
+.revisao-bloco dt { font: 600 11px/1.4 var(--sans-ui); color: var(--muted); }
+.revisao-bloco dd { margin: 0; }
+.revisao-valor { font-size: 15px; line-height: 1.4; color: var(--ink); }
+.revisao-detalhe { font-size: 11px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
+.revisao-bloco[data-tom="ok"] .revisao-valor { color: var(--green); }
+.revisao-bloco[data-tom="aviso"] { box-shadow: inset 0 0 0 1px rgb(240 202 110 / .3); }
+.revisao-bloco[data-tom="aviso"] .revisao-valor { color: var(--accent); }
+
+/* == entrega == */
+/* Vídeo, legendas e continuidade no editor (contexto.js com ui studio), cada
+   um com a revisão e a disponibilidade, no lugar da lista plana de arquivos. */
+.entrega-itens { display: flex; flex-direction: column; gap: 10px; }
+.entrega-item { display: flex; flex-direction: column; gap: 8px; padding: 14px 14px 12px 16px; }
+.entrega-item-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.entrega-item-head h2 { flex: 1 1 auto; margin: 0; font-size: 14px; font-weight: 600; color: var(--ink); }
+.entrega-estado { font-size: 12px; font-weight: 600; color: var(--muted); }
+.entrega-item[data-estado="disponivel"] .entrega-estado { color: var(--green); }
+.entrega-item[data-estado="preparar"] .entrega-estado { color: var(--accent); }
+.entrega-detalhe, .entrega-nota { margin: 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.entrega-nota { padding-left: 10px; border-left: 2px solid var(--hairline); }
+.entrega-arquivos { display: flex; flex-direction: column; gap: 6px; }
+.entrega-arquivos .file-name { width: min(260px, 45%); overflow-wrap: anywhere; }
+
+/* == gavetas == */
+/* Sem largura para fixar, o painel aberto sobrepõe a bancada abaixo do topo. */
+:where(body[data-rail="aberto"]) #rail,
+:where(body[data-inspector="aberto"]) #inspector {
+  position: absolute; z-index: 15; top: 0; bottom: 0; width: var(--studio-drawer);
+  box-shadow: var(--shadow-card), 0 30px 80px rgb(0 0 0 / .5);
+}
+:where(body[data-rail="aberto"]) #rail { left: 0; }
+:where(body[data-inspector="aberto"]) #inspector { right: 0; }
+
+/* == responsivo == */
+/* O topo passa as etapas para a segunda linha antes de espremer status e ações. */
+@media (max-width: 1560px) {
+  #topbar { flex-wrap: wrap; row-gap: 6px; padding-top: 4px; padding-bottom: 4px; }
+  /* Quebra de linha antes das etapas, que ficam centralizadas na segunda. */
+  #topbar::after { content: ""; order: 2; flex-basis: 100%; }
+  #stages { order: 3; margin: 0 auto; }
+}
+/* Empilhado: a página rola na vertical e o painel aberto entra no fluxo. */
+@media (max-width: 900px) {
+  body, body.is-empty { height: auto; min-height: 100dvh; overflow: visible; }
+  /* Projeto, ações e etapas, cada um na sua linha (como a legacy no celular). */
+  .topbar-project, .topbar-actions { flex: 1 1 100%; }
+  .topbar-actions { flex-wrap: wrap; justify-content: flex-start; }
+  #bancada, body.is-empty #bancada { display: flex; flex-direction: column; }
+  #palco, #inspector { overflow: visible; }
+  #rail { max-height: none; overflow: visible; }
+  #center { height: 72dvh; min-height: 0; }
+  /* O guia de importar cresce com o conteúdo; o texto rola dentro do cartão. */
+  body.is-empty #center { height: auto; min-height: 72dvh; }
+  #stage > .preview-screen { max-height: 45dvh; }
+  :where(body[data-rail="aberto"]) #rail,
+  :where(body[data-inspector="aberto"]) #inspector { position: static; width: auto; box-shadow: var(--shadow-card); }
+  :where(body[data-stage="edicao"]) #palco, :where(body[data-stage="revisao"]) #palco { order: 1; }
+  :where(body[data-stage="edicao"]) #center { order: 2; }
+  :where(body[data-stage="edicao"]) #faixa, :where(body[data-stage="revisao"]) #faixa { order: 3; }
+  :where(body[data-stage="edicao"]) #inspector, :where(body[data-stage="revisao"]) #inspector { order: 4; }
+  :where(body[data-stage="edicao"]) #rail { order: 5; }
+}
+@media (max-width: 480px) {
+  /* Celular: um dado da revisão por linha. */
+  .revisao-dados { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 700px) {
+  #stages button { flex: 1 1 0; min-width: 0; padding: 0 8px; }
+  /* O cabeçalho do texto não cabe o rótulo: fica o ícone, e o nome segue
+     acessível. Buscar e Desfazer ficam só com o ícone, como o Refazer; o
+     passo do Desfazer segue no title e no aria-label. */
+  .texto-busca-toggle { width: 32px; padding: 0; }
+  .texto-busca-toggle .rotulo { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  #undo.has-label { width: 32px; padding: 0; }
+  #undo .undo-what { display: none; }
+  #textoMeta { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: 24px; }
+  .texto-busca { padding-left: 14px; }
+  /* A barra cabe numa linha sem a contagem de palavras. */
+  .texto-barra .barra-resumo { display: none; }
+  /* Faixa no celular: título e total numa linha, formato e zoom na outra;
+     rótulos estreitos e miniatura menor. */
+  :root { --faixa-rotulos: 42px; --trilha-video: 40px; }
+  .faixa-head .total { margin-left: auto; }
+  .faixa-ferramentas { order: 1; flex: 1 1 100%; justify-content: space-between; column-gap: 6px; margin-left: 0; }
+  .faixa-formato { gap: 4px; }
+  .faixa-formato button { padding: 0 6px; }
+  .faixa-rotulos { font-size: 9px; letter-spacing: 0; }
+  /* O nome do arquivo divide a linha com o Baixar, como na lista plana (page.css). */
+  .entrega-arquivos .file-name { width: auto; }
+}

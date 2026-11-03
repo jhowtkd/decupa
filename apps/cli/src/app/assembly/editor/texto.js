@@ -11,11 +11,13 @@ import {
   montageTimeOfWord,
   montageWordTimes,
   omittedWords,
+  omittedWordCount,
   retainedDuration,
+  supportGroups,
   takeWords,
   wordAtPlayhead,
 } from "./montage.js";
-import { singleFlight } from "./sequencia.js";
+import { enviarOrdem, ordemMovida, singleFlight } from "./sequencia.js";
 
 /** Contexto antes do trecho em "ouvir" — padrão JOIN_PAD da tela de limpeza. */
 export const LISTEN_PAD = 0.7;
@@ -65,8 +67,58 @@ export function menuActionsFor(selection) {
 }
 
 /**
+ * Ações da barra da seleção no studio (pura): cada uma só quando se aplica
+ * a alguma ocorrência selecionada, e sobre ela só (barActionWords). Seleção
+ * que atravessa trechos só ouve: um gesto envia uma ação, e as ações de
+ * palavra valem para um take. Cortar segue a regra do servidor: trecho
+ * preservado não corta.
+ * @param {MenuWord[]} selection
+ * @param {boolean} singleGroup selectedTake achou um grupo só
+ * @returns {MenuAction[]}
+ */
+export function selectionBarActions(selection, singleGroup) {
+  const words = [...(selection || [])];
+  if (!words.length) return [];
+  const items = [{ action: "ouvir", label: "Ouvir" }];
+  if (!singleGroup) return items;
+  if (words.every((word) => (word.takeId ?? "") === "")) return [...items, { action: "incluir", label: "Incluir" }];
+  const kept = words.filter((word) => !word.removed);
+  if (kept.length && !kept.some((word) => word.protected)) items.push({ action: "cortar", label: "Cortar", danger: true });
+  if (words.some((word) => word.removed)) items.push({ action: "restaurar", label: "Restaurar" });
+  if (words.some((word) => !word.protected)) items.push({ action: "preservar", label: "Preservar" });
+  if (words.some((word) => word.protected)) items.push({ action: "liberar", label: "Liberar" });
+  items.push({ action: "corrigir", label: "Corrigir" });
+  return items;
+}
+
+/** Ocorrências do grupo a que a ação da barra se aplica (pura): cortar só as mantidas, restaurar só as cortadas. */
+export function barActionWords(words, action) {
+  if (action === "cortar") return words.filter((word) => !word.removed);
+  if (action === "restaurar") return words.filter((word) => word.removed);
+  if (action === "preservar") return words.filter((word) => !word.protected);
+  if (action === "liberar") return words.filter((word) => word.protected);
+  return words;
+}
+
+const BAR_GAP = 8;
+
+/**
+ * Caixa da barra da seleção (pura): acima da palavra-foco e, sem espaço
+ * dentro do texto, abaixo. Não sai das bordas do #texto.
+ */
+export function selectionBarBox(anchor, size, bounds) {
+  const above = anchor.top - BAR_GAP - size.height;
+  const fitsAbove = above >= bounds.top + BAR_GAP;
+  const top = fitsAbove ? above
+    : Math.max(bounds.top + BAR_GAP, Math.min(anchor.bottom + BAR_GAP, bounds.bottom - size.height - BAR_GAP));
+  const left = Math.max(bounds.left + BAR_GAP, Math.min(anchor.left, bounds.right - size.width - BAR_GAP));
+  return { top, left, placement: fitsAbove ? "above" : "below" };
+}
+
+/**
  * Ordem e exclusão da cena (puro): mover desabilita nos extremos,
- * excluir segue sempre disponível (rota direta move-scene/delete-scene).
+ * excluir segue sempre disponível (rota direta move-scene/delete-scene; no
+ * studio, mover envia a ordem inteira, como o arraste da faixa).
  * @returns {HeaderAction[]}
  */
 export function sceneHeaderActions(index, total) {
@@ -135,6 +187,20 @@ export function selectionKey(sceneId, takeId, wordId) {
 }
 
 /**
+ * Takes e zonas omitidas que a seleção cita, como `cena\0take` (zona: take
+ * ""). Quem percorre o projeto pula o resto: o custo segue a seleção, não o
+ * tamanho do projeto.
+ */
+function citedOf(selection) {
+  const cited = new Set();
+  for (const key of selection || []) {
+    const [sceneId, takeId] = key.split("\0");
+    cited.add(sceneId + "\0" + takeId);
+  }
+  return cited;
+}
+
+/**
  * Novo conjunto de seleção sem as ocorrências que saíram do catálogo (puro;
  * ex.: correção alinhada). Inclui as zonas omitidas, que são selecionáveis
  * para o menu ouvir/incluir. Só confere os takes e zonas que a seleção cita:
@@ -143,11 +209,7 @@ export function selectionKey(sceneId, takeId, wordId) {
 export function pruneSelection(p, selection) {
   const next = new Set();
   if (!selection || selection.size === 0) return next;
-  const cited = new Set();
-  for (const key of selection) {
-    const [sceneId, takeId] = key.split("\0");
-    cited.add(sceneId + "\0" + takeId);
-  }
+  const cited = citedOf(selection);
   const known = new Set();
   for (const scene of p.scenes) {
     for (const take of scene.takes) {
@@ -170,14 +232,118 @@ export function pruneSelection(p, selection) {
 }
 
 /**
+ * Visita, na ordem do documento, as ocorrências dos takes citados e das
+ * zonas omitidas citadas; zona citada também traz os takes da cena dela.
+ */
+function eachCited(project, cited, visit) {
+  for (const scene of project.scenes) {
+    const zone = cited.has(scene.id + "\0");
+    for (const take of scene.takes) {
+      if (!zone && !cited.has(scene.id + "\0" + take.id)) continue;
+      for (const word of takeWords(project, scene, take)) visit(selectionKey(scene.id, take.id, word.id), word, take.sourceId);
+    }
+    if (!zone) continue;
+    for (const source of project.assembly.sources) {
+      for (const word of omittedWords(project, scene, source.id)) visit(selectionKey(scene.id, "", word.id), word, source.id);
+    }
+  }
+}
+
+/**
+ * Seleção depois de um catálogo novo (pura; studio). A ocorrência que segue
+ * no catálogo fica; as que sumiram dão lugar às palavras novas dentro do
+ * envelope de mídia delas (do menor início ao maior fim, por grupo e
+ * Mídia): no mesmo take (o alinhamento de uma correção troca os IDs do
+ * intervalo, e pode pôr palavra numa pausa) ou, se estavam numa zona
+ * omitida, na zona ou num take da mesma cena (Incluir leva a palavra para um
+ * take). A seleção é contígua, então o envelope não abre buraco. Sem take ou
+ * cena equivalente, cai. Palavra que já existia fora da seleção não entra,
+ * só as cenas citadas são percorridas, e o resultado sai na ordem do
+ * documento.
+ */
+export function reconcileSelection(previous, next, selection) {
+  const out = new Set();
+  if (!selection || selection.size === 0) return out;
+  const cited = citedOf(selection);
+  const before = new Map();
+  if (previous) {
+    eachCited(previous, cited, (key, word, sourceId) => before.set(key, { sourceId, start: word.start, end: word.end }));
+  }
+  const after = [];
+  eachCited(next, cited, (key, word, sourceId) => after.push({ key, word, sourceId }));
+  const present = new Set(after.map((entry) => entry.key));
+  const group = (key) => key.slice(0, key.lastIndexOf("\0"));
+  // Envelope do que sumiu, por grupo (take ou zona) e Mídia.
+  const gone = new Map();
+  for (const key of selection) {
+    const old = before.get(key);
+    if (present.has(key) || !old) continue;
+    const id = group(key) + "\0" + old.sourceId;
+    const envelope = gone.get(id);
+    if (envelope) {
+      envelope.start = Math.min(envelope.start, old.start);
+      envelope.end = Math.max(envelope.end, old.end);
+    } else gone.set(id, { ...old });
+  }
+  const covers = (id, word) => {
+    const envelope = gone.get(id);
+    return !!envelope && word.start < envelope.end && envelope.start < word.end;
+  };
+  for (const { key, word, sourceId } of after) {
+    if (selection.has(key)) {
+      out.add(key);
+      continue;
+    }
+    if (before.has(key)) continue;
+    const zone = key.slice(0, key.indexOf("\0") + 1);
+    if (covers(group(key) + "\0" + sourceId, word) || (group(key) !== zone && covers(zone + "\0" + sourceId, word))) out.add(key);
+  }
+  return out;
+}
+
+/**
+ * Ocorrências de take sob uma correção ainda alinhando (pura): o texto
+ * original segue valendo até o alinhamento terminar em segundo plano.
+ */
+export function aligningKeys(project) {
+  const keys = new Set();
+  const pending = (project?.corrections || []).filter((item) => item.status === "pending");
+  if (!pending.length) return keys;
+  for (const scene of project.scenes) {
+    for (const take of scene.takes) {
+      const ranges = pending.filter((item) => item.sourceId === take.sourceId);
+      if (!ranges.length) continue;
+      for (const word of takeWords(project, scene, take)) {
+        if (ranges.some((item) => word.start < item.end && item.start < word.end)) keys.add(selectionKey(scene.id, take.id, word.id));
+      }
+    }
+  }
+  return keys;
+}
+
+/**
+ * Correção que cobre um trecho da Mídia (pura): alinhando vence erro.
+ * @returns {{ status: "pending" } | { status: "error", error: string } | null}
+ */
+export function correctionNotice(project, sourceId, start, end) {
+  const overlapping = (project?.corrections || []).filter((item) =>
+    item.sourceId === sourceId && item.start < end && start < item.end);
+  if (overlapping.some((item) => item.status === "pending")) return { status: "pending" };
+  const failed = overlapping.find((item) => item.status === "error");
+  return failed ? { status: "error", error: failed.error || "falha no alinhamento" } : null;
+}
+
+/**
  * Grupo de um mesmo trecho para as ações por palavra (puro): um único
  * take — ou uma única zona omitida (take null + sourceId, para incluir).
  * Vários grupos → null (o chamador avisa para refinar a seleção).
  */
 export function selectedTake(project, selection) {
   const groups = new Map();
+  const cited = citedOf(selection);
   for (const scene of project.scenes) {
     for (const take of scene.takes) {
+      if (!cited.has(scene.id + "\0" + take.id)) continue;
       const prefix = scene.id + "\0" + take.id + "\0";
       const catalog = new Map(takeWords(project, scene, take).map((word) => [word.id, word]));
       const words = [];
@@ -190,6 +356,7 @@ export function selectedTake(project, selection) {
         groups.set(scene.id + "\0" + take.id, { scene, take, sourceId: take.sourceId, words });
       }
     }
+    if (!cited.has(scene.id + "\0")) continue;
     const bySource = new Map();
     for (const source of project.assembly.sources) {
       for (const word of omittedWords(project, scene, source.id)) {
@@ -246,7 +413,7 @@ export function docSignature(p) {
         + ":" + effectiveWords(p, source.id).map((word) => word.text).join(" ");
     }).join("|") + "|" + (p.preparation ? p.preparation.status : "");
   }
-  return "prose|" + p.scenes.map((scene) =>
+  return "prose|" + sourceDocSignature(p) + "|" + p.scenes.map((scene) =>
     scene.id + ":" + scene.takes.map((take) =>
       take.id + ":" + takeWords(p, scene, take).map((word) =>
         word.id + "," + (word.display || word.text)
@@ -257,8 +424,22 @@ export function docSignature(p) {
     // sem tocar palavras — sem isso o chip continuaria exibindo o antigo.
     + ":s" + (scene.support || []).map((entry) =>
       entry.visualId + "@" + entry.offsetFrames + "+" + entry.durationFrames,
-    ).join(","),
+    ).join(",") + JSON.stringify([scene.objective, scene.rationale, scene.gaps, scene.takes]),
   ).join("||");
+}
+
+// Metadados compartilhados; o catálogo omitido só entra na assinatura local
+// das zonas abertas. Fechadas, elas dependem apenas da contagem.
+const sourceSignatures = new WeakMap();
+function sourceDocSignature(p) {
+  const deps = [p.assembly.sources, p.assembly.fps, p.analyses, p.corrections];
+  const cached = sourceSignatures.get(p);
+  if (cached && cached.deps.every((dep, i) => dep === deps[i])) return cached.signature;
+  const signature = JSON.stringify([p.assembly.sources, p.assembly.fps,
+    (p.analyses || []).map((analysis) => (analysis.visual || []).map((span) => [span.id, span.sourceId])),
+  ]);
+  sourceSignatures.set(p, { deps, signature });
+  return signature;
 }
 
 /** Rótulo pt-BR de um token do accept do filePicker (puro). */
@@ -394,7 +575,7 @@ export function partialTranscriptView(stage, previous, next) {
 
 function wordButton(scene, takeId, word, selection, extraClass = "", extraAttrs = "") {
   const key = selectionKey(scene.id, takeId, word.id);
-  return '<button type="button" class="word'
+  return '<button type="button" tabindex="-1" aria-haspopup="menu" class="word'
     + (word.removed ? " riscado" : "")
     + (word.protected ? " protected" : "")
     + (word.corrected ? " corrected" : "") + extraClass + '"'
@@ -418,82 +599,70 @@ function chipHtml(p, scene, support, index) {
     + ICON.image + esc(name) + " · " + esc(seconds1(dur)) + "</button>";
 }
 
-function renderProse(p, selection) {
+function renderScene(p, scene, index, selection) {
   let html = "";
   const { starts } = montageWordTimes(p);
-  p.scenes.forEach((scene, index) => {
-    html += '<section class="scene" id="cena-' + esc(scene.id) + '" data-scene-section="' + esc(scene.id) + '">';
-    html += '<header class="scene-head" data-scene="' + esc(scene.id) + '">'
-      + '<span class="num">' + (index + 1) + "</span>"
-      + '<h2 class="title">' + esc(scene.objective || "Cena " + (index + 1)) + "</h2>"
+  html += '<header class="scene-head" data-scene="' + esc(scene.id) + '">'
+    + '<span class="num">' + (index + 1) + "</span>"
+    + '<h2 class="title">' + esc(scene.objective || "Cena " + (index + 1)) + "</h2>"
+    + '<span class="spacer"></span>'
+    + '<span class="pill mono">' + esc(sceneRangeLabel(p, scene)) + "</span>"
+    + '<button type="button" class="icon" data-scene-menu="' + esc(scene.id) + '" aria-haspopup="menu"'
+    + ' aria-expanded="false" aria-label="Ações da cena ' + (index + 1) + '">' + ICON.more + "</button></header>";
+  html += '<div class="scene-body">';
+  if (scene.rationale) html += '<p class="scene-note">' + esc(scene.rationale) + "</p>";
+  for (const gap of scene.gaps) html += '<p class="scene-gap">Lacuna: ' + esc(gap) + "</p>";
+  // Âncoras de apoio: índice plano da primeira palavra com tempo de
+  // montagem >= início do apoio; sem palavra depois, cai no fim da cena.
+  const flat = [];
+  for (const take of scene.takes) {
+    for (const word of takeWords(p, scene, take)) {
+      flat.push({ takeId: take.id, time: starts.get(selectionKey(scene.id, take.id, word.id)) ?? null });
+    }
+  }
+  const anchors = new Map();
+  scene.support
+    .map((support, i) => ({ support, i, t: supportMontageStart(p, scene, support) }))
+    .sort((a, b) => a.t - b.t)
+    .forEach((chip) => {
+      let at = flat.findIndex((entry) => entry.time != null && entry.time >= chip.t);
+      if (at < 0) at = flat.length;
+      if (!anchors.has(at)) anchors.set(at, []);
+      anchors.get(at).push(chip);
+    });
+  const chipAt = (pos) => (anchors.get(pos) || [])
+    .map((chip) => chipHtml(p, scene, chip.support, chip.i) + " ").join("");
+  let pos = 0;
+  for (const take of scene.takes) {
+    const source = p.assembly.sources.find((item) => item.id === take.sourceId);
+    html += '<div class="take"><p class="prose">';
+    for (const word of takeWords(p, scene, take)) {
+      html += chipAt(pos) + wordButton(scene, take.id, word, selection) + " ";
+      pos += 1;
+    }
+    html += '</p><span class="src-chip">' + esc(source ? source.name : take.sourceId) + " · "
+      + esc(take.start.toFixed(1).replace(".", ",")) + "–" + esc(take.end.toFixed(1).replace(".", ",")) + " s</span></div>";
+  }
+  html += chipAt(pos) + "</div>";
+  // Zonas omitidas: resumo com "Incluir trecho" (inclui tudo de uma vez) e
+  // o texto recolhido; palavra a palavra continua no menu ouvir/incluir.
+  for (const source of p.assembly.sources) {
+    const count = omittedWordCount(p, scene, source.id);
+    if (!count) continue;
+    html += '<div class="unused"><div class="unused-head"><span>Trecho não usado</span>'
+      + '<span class="mono">' + esc(source.name) + " · " + count + (count === 1 ? " palavra" : " palavras") + "</span>"
       + '<span class="spacer"></span>'
-      + '<span class="pill mono">' + esc(sceneRangeLabel(p, scene)) + "</span>"
-      + '<button type="button" class="icon" data-scene-menu="' + esc(scene.id) + '" aria-haspopup="menu"'
-      + ' aria-expanded="false" aria-label="Ações da cena ' + (index + 1) + '">' + ICON.more + "</button></header>";
-    html += '<div class="scene-body">';
-    if (scene.rationale) html += '<p class="scene-note">' + esc(scene.rationale) + "</p>";
-    for (const gap of scene.gaps) html += '<p class="scene-gap">Lacuna: ' + esc(gap) + "</p>";
-    // Âncoras de apoio: índice plano da primeira palavra com tempo de
-    // montagem >= início do apoio; sem palavra depois, cai no fim da cena.
-    const flat = [];
-    for (const take of scene.takes) {
-      for (const word of takeWords(p, scene, take)) {
-        flat.push({ takeId: take.id, time: starts.get(selectionKey(scene.id, take.id, word.id)) ?? null });
-      }
-    }
-    const anchors = new Map();
-    scene.support
-      .map((support, i) => ({ support, i, t: supportMontageStart(p, scene, support) }))
-      .sort((a, b) => a.t - b.t)
-      .forEach((chip) => {
-        let at = flat.findIndex((entry) => entry.time != null && entry.time >= chip.t);
-        if (at < 0) at = flat.length;
-        if (!anchors.has(at)) anchors.set(at, []);
-        anchors.get(at).push(chip);
-      });
-    const chipAt = (pos) => (anchors.get(pos) || [])
-      .map((chip) => chipHtml(p, scene, chip.support, chip.i) + " ").join("");
-    let pos = 0;
-    for (const take of scene.takes) {
-      const source = p.assembly.sources.find((item) => item.id === take.sourceId);
-      html += '<div class="take"><p class="prose">';
-      for (const word of takeWords(p, scene, take)) {
-        html += chipAt(pos) + wordButton(scene, take.id, word, selection) + " ";
-        pos += 1;
-      }
-      html += '</p><span class="src-chip">' + esc(source ? source.name : take.sourceId) + " · "
-        + esc(take.start.toFixed(1).replace(".", ",")) + "–" + esc(take.end.toFixed(1).replace(".", ",")) + " s</span></div>";
-    }
-    html += chipAt(pos) + "</div>";
-    // Zonas omitidas: resumo com "Incluir trecho" (inclui tudo de uma vez) e
-    // o texto recolhido; palavra a palavra continua no menu ouvir/incluir.
-    for (const source of p.assembly.sources) {
-      const missing = omittedWords(p, scene, source.id);
-      if (!missing.length) continue;
-      html += '<div class="unused"><div class="unused-head"><span>Trecho não usado</span>'
-        + '<span class="mono">' + esc(source.name) + " · " + missing.length + (missing.length === 1 ? " palavra" : " palavras") + "</span>"
-        + '<span class="spacer"></span>'
-        + '<button type="button" class="small" data-include-zone data-scene="' + esc(scene.id) + '" data-source="' + esc(source.id) + '">Incluir trecho</button></div>'
-        + '<details><summary>Ver o texto</summary><p class="prose">';
-      for (const word of missing) {
-        html += wordButton(scene, "", word, selection, " omit", ' data-source="' + esc(source.id) + '"') + " ";
-      }
-      html += "</p></details></div>";
-    }
-    html += "</section>";
-  });
+      + '<button type="button" class="small" data-include-zone data-scene="' + esc(scene.id) + '" data-source="' + esc(source.id) + '">Incluir trecho</button></div>'
+      + '<details data-omitted-source="' + esc(source.id) + '" data-scene="' + esc(scene.id) + '">'
+      + '<summary>Ver o texto</summary><p class="prose"></p></details></div>';
+  }
   return html;
 }
 
-function renderCenter(p, selection) {
+function renderCenter(p) {
   const texto = document.getElementById("texto");
   const dropzone = document.getElementById("dropzone");
   if (!p || !texto || !dropzone) return;
-  // Preservação de foco (V8): a palavra focada volta após o re-render.
-  const focused = document.activeElement?.dataset;
-  const focusedKey = focused && focused.wordId !== undefined
-    ? { scene: focused.scene || "", take: focused.take || "", word: focused.wordId }
-    : null;
   if (needsEmptyGuide(p)) {
     dropzone.hidden = true;
     const picker = document.getElementById("filePicker");
@@ -508,23 +677,312 @@ function renderCenter(p, selection) {
   // wrapper .measure; os gestos continuam no #texto, então trocar os filhos
   // não afeta a delegação.
   texto.innerHTML = '<div class="measure">'
-    + (p.scenes.length === 0 ? transcriptHtml(p) : renderProse(p, selection))
+    + transcriptHtml(p)
     + "</div>";
   if (scroller) scroller.scrollTop = top;
-  if (focusedKey) {
-    texto.querySelector(
-      `[data-scene="${CSS.escape(focusedKey.scene)}"][data-take="${CSS.escape(focusedKey.take)}"]`
-      + `[data-word-id="${CSS.escape(focusedKey.word)}"]`,
-    )?.focus();
+}
+
+const wordIndexes = new WeakMap();
+
+function wordIndex(root) {
+  if (!wordIndexes.has(root)) wordIndexes.set(root, { buttons: new Map(), selected: new Set() });
+  return wordIndexes.get(root);
+}
+
+/** O índice contém apenas as ocorrências montadas, atualizado por região. */
+function indexWords(root, region, add) {
+  const { buttons } = wordIndex(root);
+  for (const btn of region.querySelectorAll("button.word")) {
+    const key = selectionKey(btn.dataset.scene, btn.dataset.take, btn.dataset.wordId);
+    if (add) buttons.set(key, btn);
+    else buttons.delete(key);
   }
 }
 
-/** Atualiza aria-pressed sem re-render (gestos mantêm o DOM). */
+/** Atualiza só as ocorrências cuja marca mudou, sem varrer o documento. */
 function paintSelection(root, selection) {
-  for (const btn of root.querySelectorAll("button.word")) {
-    const key = selectionKey(btn.dataset.scene, btn.dataset.take, btn.dataset.wordId);
-    btn.setAttribute("aria-pressed", selection.has(key) ? "true" : "false");
+  const index = wordIndex(root);
+  for (const key of index.selected) {
+    if (!selection.has(key)) index.buttons.get(key)?.setAttribute("aria-pressed", "false");
   }
+  for (const key of selection) {
+    if (!index.selected.has(key)) index.buttons.get(key)?.setAttribute("aria-pressed", "true");
+  }
+  index.selected = new Set(selection);
+}
+
+/**
+ * Cascas permanentes mantêm os ids usados pelo rail e pela faixa. Só a cena
+ * visível e suas vizinhas têm conteúdo; ao sair, sua altura medida ocupa o
+ * lugar do texto. A seleção continua sendo a mesma Set do estado, inclusive
+ * para ocorrências que estão temporariamente fora do DOM.
+ */
+function sceneDocument(root, selection, didPaint) {
+  const measure = document.createElement("div");
+  measure.className = "measure";
+  root.replaceChildren(measure);
+  const previousAnchoring = root.style.overflowAnchor;
+  root.style.overflowAnchor = "none";
+  let project;
+  let entries = [];
+  let forcedScene = null;
+  let restoringFocusScene = null;
+  let frame = null;
+  let disposed = false;
+  const expanded = new Map();
+
+  function anchor() {
+    const top = root.getBoundingClientRect().top;
+    const entry = entries.find((item) => item.el.getBoundingClientRect().bottom > top);
+    return entry ? { el: entry.el, offset: entry.el.getBoundingClientRect().top - top } : null;
+  }
+
+  function restoreAnchor(saved, scrollTop) {
+    root.scrollTop = saved && root.contains(saved.el)
+      ? scrollTop + saved.el.getBoundingClientRect().top - root.getBoundingClientRect().top - saved.offset
+      : scrollTop;
+  }
+
+  function estimate(scene) {
+    const width = Math.max(120, Math.min(640, root.clientWidth || 640) - 32);
+    const words = scene.takes.reduce((sum, take) => sum + takeWords(project, scene, take).length, 0);
+    const zones = project.assembly.sources.filter((source) => omittedWordCount(project, scene, source.id) > 0).length;
+    return 60 + Math.ceil(words * 80 / width) * 34 + scene.takes.length * 34
+      + (scene.rationale ? 40 : 0) + scene.gaps.length * 24 + zones * 100;
+  }
+
+  function fillOmitted(details, scene) {
+    const prose = details.querySelector(".prose");
+    indexWords(root, prose, false);
+    prose.innerHTML = details.open
+      ? omittedWords(project, scene, details.dataset.omittedSource).map((word) =>
+        wordButton(scene, "", word, selection(), " omit", ' data-source="' + esc(details.dataset.omittedSource) + '"') + " ",
+      ).join("")
+      : "";
+    indexWords(root, prose, true);
+  }
+
+  function viewSignature(entry) {
+    return entry.baseSignature + JSON.stringify([
+      entry.scene.takes.map((take) => takeWords(project, entry.scene, take)),
+      project.assembly.sources.map((source) => omittedWordCount(project, entry.scene, source.id)),
+      [...(expanded.get(entry.scene.id) || [])].map((sourceId) => omittedWords(project, entry.scene, sourceId)),
+    ]);
+  }
+
+  function mount(entry) {
+    const active = document.activeElement;
+    const focused = entry.el.contains(active) ? active?.dataset : null;
+    const focusKey = focused?.wordId !== undefined
+      ? selectionKey(focused.scene, focused.take, focused.wordId) : null;
+    indexWords(root, entry.el, false);
+    entry.el.style.height = "";
+    entry.el.innerHTML = renderScene(project, entry.scene, entry.index, selection());
+    entry.el.dataset.sceneMounted = "true";
+    entry.mounted = true;
+    entry.dirty = false;
+    for (const details of entry.el.querySelectorAll("details[data-omitted-source]")) {
+      if (!expanded.get(entry.scene.id)?.has(details.dataset.omittedSource)) continue;
+      details.open = true;
+      fillOmitted(details, entry.scene);
+    }
+    indexWords(root, entry.el, true);
+    if (focusKey) wordIndex(root).buttons.get(focusKey)?.focus({ preventScroll: true });
+  }
+
+  function unmount(entry) {
+    const height = entry.el.getBoundingClientRect().height;
+    if (height > 0) entry.height = height;
+    indexWords(root, entry.el, false);
+    entry.el.style.height = entry.height + "px";
+    entry.el.replaceChildren();
+    entry.el.dataset.sceneMounted = "false";
+    entry.mounted = false;
+    // A assinatura pode conter o catálogo omitido inteiro. A remontagem
+    // recalcula esse valor, então não retenha sua cópia fora do DOM.
+    entry.signature = null;
+  }
+
+  function refresh() {
+    if (disposed || !project) return;
+    const saved = anchor();
+    const scrollTop = root.scrollTop;
+    const viewport = root.getBoundingClientRect();
+    const visible = entries.filter((entry) => {
+      const rect = entry.el.getBoundingClientRect();
+      return root.clientHeight > 0 && rect.bottom > viewport.top && rect.top < viewport.bottom;
+    });
+    const wanted = new Set();
+    // Região escondida ou ainda sem layout: começa com duas cenas.
+    for (const entry of visible.length ? visible : entries.slice(0, 1)) {
+      for (let i = Math.max(0, entry.index - 1); i <= Math.min(entries.length - 1, entry.index + 1); i += 1) wanted.add(entries[i]);
+    }
+    const forced = entries.find((entry) => entry.scene.id === forcedScene);
+    if (forced) {
+      for (let i = Math.max(0, forced.index - 1); i <= Math.min(entries.length - 1, forced.index + 1); i += 1) wanted.add(entries[i]);
+    }
+    for (const entry of entries) {
+      // Foco de teclado não desaparece quando a pessoa rola com o ponteiro.
+      if (entry.scene.id === restoringFocusScene
+        || (entry.mounted && entry.el.contains(document.activeElement))) wanted.add(entry);
+      if (wanted.has(entry)) {
+        if (!entry.mounted || entry.dirty) {
+          const signature = viewSignature(entry);
+          if (!entry.mounted || entry.signature !== signature) mount(entry);
+          entry.signature = signature;
+          entry.dirty = false;
+        }
+        const height = entry.el.getBoundingClientRect().height;
+        if (height > 0) entry.height = height;
+      } else if (entry.mounted) unmount(entry);
+    }
+    restoreAnchor(saved, scrollTop);
+    didPaint();
+  }
+
+  function schedule() {
+    if (disposed || frame !== null) return;
+    if (typeof requestAnimationFrame !== "function") { refresh(); return; }
+    frame = requestAnimationFrame(() => { frame = null; refresh(); });
+  }
+
+  function onScroll() {
+    forcedScene = null;
+    schedule();
+  }
+
+  function onToggle(ev) {
+    const details = ev.target;
+    if (!details?.hasAttribute?.("data-omitted-source")) return;
+    const entry = entries.find((item) => item.scene.id === details.dataset.scene);
+    if (!entry?.el.contains(details)) return;
+    if (!expanded.has(entry.scene.id)) expanded.set(entry.scene.id, new Set());
+    const sources = expanded.get(entry.scene.id);
+    const wasOpen = sources.has(details.dataset.omittedSource);
+    if (wasOpen === details.open) return;
+    if (details.open) sources.add(details.dataset.omittedSource);
+    else sources.delete(details.dataset.omittedSource);
+    const saved = anchor();
+    const top = root.scrollTop;
+    fillOmitted(details, entry.scene);
+    entry.signature = viewSignature(entry);
+    entry.height = entry.el.getBoundingClientRect().height || entry.height;
+    restoreAnchor(saved, top);
+    refresh();
+  }
+
+  root.addEventListener("scroll", onScroll, { passive: true });
+  // toggle não propaga; a captura permite delegar também aos details novos.
+  root.addEventListener("toggle", onToggle, true);
+  window.addEventListener("resize", schedule);
+  const observer = typeof ResizeObserver === "function" ? new ResizeObserver(schedule) : null;
+  observer?.observe(root);
+  observer?.observe(measure);
+
+  return {
+    update(p) {
+      const saved = anchor();
+      const top = root.scrollTop;
+      // insertBefore pode desfocar o subtree no navegador. Capture antes de
+      // reordenar as cascas, inclusive para mover cena e desfazer.
+      const active = document.activeElement;
+      const focused = root.contains(active) && active?.dataset?.wordId !== undefined
+        ? { scene: active.dataset.scene,
+          key: selectionKey(active.dataset.scene, active.dataset.take, active.dataset.wordId) } : null;
+      restoringFocusScene = focused?.scene ?? null;
+      project = p;
+      const sources = sourceDocSignature(p);
+      const old = new Map(entries.map((entry) => [entry.scene.id, entry]));
+      entries = p.scenes.map((scene, index) => {
+        const signature = sources + JSON.stringify([scene, index, sceneMontageStart(p, scene.id)]);
+        let entry = old.get(scene.id);
+        if (!entry) {
+          const el = document.createElement("section");
+          el.className = "scene";
+          el.id = "cena-" + scene.id;
+          el.dataset.sceneSection = scene.id;
+          el.dataset.sceneMounted = "false";
+          entry = { el, mounted: false, height: estimate(scene) };
+          el.style.height = entry.height + "px";
+        }
+        entry.dirty = true;
+        entry.baseSignature = signature;
+        entry.scene = scene;
+        entry.index = index;
+        old.delete(scene.id);
+        return entry;
+      });
+      for (const [id, entry] of old) {
+        indexWords(root, entry.el, false);
+        entry.el.remove();
+        expanded.delete(id);
+      }
+      entries.forEach((entry, index) => {
+        if (measure.children[index] !== entry.el) measure.insertBefore(entry.el, measure.children[index] || null);
+      });
+      restoreAnchor(saved, top);
+      refresh();
+      if (focused) wordIndex(root).buttons.get(focused.key)?.focus({ preventScroll: true });
+      restoringFocusScene = null;
+      schedule();
+    },
+    ensure(sceneId) {
+      forcedScene = sceneId;
+      refresh();
+    },
+    /**
+     * Monta a cena da ocorrência (e abre a zona omitida dela, pelo mesmo
+     * preenchimento do "Ver o texto") e rola até a palavra. Devolve o botão.
+     */
+    reveal(key, sourceId = null) {
+      const sceneId = key.split("\0")[0];
+      const entry = entries.find((item) => item.scene.id === sceneId);
+      if (!entry) return null;
+      if (sourceId != null) {
+        if (!expanded.has(sceneId)) expanded.set(sceneId, new Set());
+        const sources = expanded.get(sceneId);
+        const details = entry.mounted && !sources.has(sourceId)
+          ? [...entry.el.querySelectorAll("details[data-omitted-source]")].find((item) => item.dataset.omittedSource === sourceId)
+          : null;
+        sources.add(sourceId);
+        // Desmontada, a zona abre no mount(); montada, abre aqui (o toggle nativo chega depois e não refaz).
+        if (details) {
+          details.open = true;
+          fillOmitted(details, entry.scene);
+          entry.signature = viewSignature(entry);
+        }
+      }
+      forcedScene = sceneId;
+      refresh();
+      const btn = wordIndex(root).buttons.get(key) ?? null;
+      btn?.scrollIntoView?.({ block: "center", inline: "nearest" });
+      return btn;
+    },
+    /** Ordem do documento inteiro, inclusive cenas fora do DOM e omitidos abertos. */
+    keys() {
+      const keys = [];
+      for (const { scene } of entries) {
+        for (const take of scene.takes) {
+          for (const word of takeWords(project, scene, take)) keys.push(selectionKey(scene.id, take.id, word.id));
+        }
+        for (const source of project.assembly.sources) {
+          if (!expanded.get(scene.id)?.has(source.id)) continue;
+          for (const word of omittedWords(project, scene, source.id)) keys.push(selectionKey(scene.id, "", word.id));
+        }
+      }
+      return keys;
+    },
+    destroy() {
+      disposed = true;
+      if (frame !== null) cancelAnimationFrame(frame);
+      observer?.disconnect();
+      root.removeEventListener("scroll", onScroll);
+      root.removeEventListener("toggle", onToggle, true);
+      window.removeEventListener?.("resize", schedule);
+      root.style.overflowAnchor = previousAnchoring;
+      wordIndexes.delete(root);
+    },
+  };
 }
 
 /**
@@ -554,17 +1012,63 @@ function collectSelected(project, selection) {
   return out;
 }
 
-/** Bandeiras da seleção no formato que menuActionsFor entende. */
-function selectedFlags(project, selection) {
-  const flags = [];
+/**
+ * O que Ouvir toca no studio (puro). Um trecho só: a Mídia original, do
+ * início da primeira palavra ao fim da última. Seleção entre trechos: a
+ * montagem, do início da primeira palavra mantida ao fim da última; sem
+ * mantida, só o primeiro trecho, na Mídia original.
+ * @returns {{ kind: "original", sourceId: string, start: number, end: number }
+ *   | { kind: "montagem", start: number, end: number } | null}
+ */
+export function listenTarget(project, selection) {
+  if (!selection?.size) return null;
+  const groups = [];
+  const { starts } = montageWordTimes(project);
+  let start = Infinity;
+  let end = -Infinity;
   for (const scene of project.scenes) {
     for (const take of scene.takes) {
+      const words = [];
+      for (const word of takeWords(project, scene, take)) {
+        const key = selectionKey(scene.id, take.id, word.id);
+        if (!selection.has(key)) continue;
+        words.push(word);
+        if (word.removed) continue;
+        const at = starts.get(key);
+        start = Math.min(start, at);
+        end = Math.max(end, at + Math.max(0, (word.cutEnd ?? word.end) - (word.cutStart ?? word.start)));
+      }
+      if (words.length) groups.push({ sourceId: take.sourceId, words });
+    }
+    for (const source of project.assembly.sources) {
+      const words = omittedWords(project, scene, source.id).filter((word) => selection.has(selectionKey(scene.id, "", word.id)));
+      if (words.length) groups.push({ sourceId: source.id, words });
+    }
+  }
+  if (!groups.length) return null;
+  if (groups.length > 1 && end > start) return { kind: "montagem", start, end };
+  const first = groups[0];
+  return {
+    kind: "original", sourceId: first.sourceId,
+    start: Math.min(...first.words.map((word) => word.start)),
+    end: Math.max(...first.words.map((word) => word.end)),
+  };
+}
+
+/** Bandeiras da seleção no formato que menuActionsFor entende (pura). */
+export function selectedFlags(project, selection) {
+  const flags = [];
+  const cited = citedOf(selection);
+  for (const scene of project.scenes) {
+    for (const take of scene.takes) {
+      if (!cited.has(scene.id + "\0" + take.id)) continue;
       for (const word of takeWords(project, scene, take)) {
         if (selection.has(selectionKey(scene.id, take.id, word.id))) {
           flags.push({ removed: !!word.removed, protected: !!word.protected, takeId: take.id });
         }
       }
     }
+    if (!cited.has(scene.id + "\0")) continue;
     for (const source of project.assembly.sources) {
       for (const word of omittedWords(project, scene, source.id)) {
         if (selection.has(selectionKey(scene.id, "", word.id))) {
@@ -576,7 +1080,7 @@ function selectedFlags(project, selection) {
   return flags;
 }
 
-const WORD_ACTION = { tirar: "remove", restaurar: "restore", preservar: "protect", liberar: "unprotect" };
+const WORD_ACTION = { tirar: "remove", cortar: "remove", restaurar: "restore", preservar: "protect", liberar: "unprotect" };
 const WORD_ACTION_LABEL = {
   remove: "Removendo trecho…",
   restore: "Restaurando trecho…",
@@ -585,7 +1089,7 @@ const WORD_ACTION_LABEL = {
   include: "Incluindo trecho…",
 };
 
-/** Limiar de arraste: até 6px é clique; além disso, seleção por retângulo. */
+/** Limiar de arraste: até 6px é clique; além disso, intervalo âncora/foco. */
 const DRAG_PX = 6;
 
 /**
@@ -636,29 +1140,159 @@ export async function deleteScene({ state, api, confirm }, sceneId) {
 
 /**
  * Monta a região do texto: renderiza os documentos e instala os gestos
- * (spec, Interações 1-5). Clique em mantida só busca; riscado restaura na
- * hora; arraste abre o menu ancorado; cabeçalho move/exclui a cena (excluir
+ * Clique em mantida seleciona e busca; riscado restaura na hora; arraste
+ * seleciona um intervalo e abre o menu. Setas navegam, Shift estende, e
+ * Enter/Shift+F10 abrem ações; cabeçalho move/exclui a cena (excluir
  * pergunta antes, por `confirm`).
+ * `ui: "studio"`: clique só seleciona, inclusive em palavra cortada; as
+ * ações saem da barra da seleção, e um catálogo novo reconcilia a seleção
+ * pelo intervalo de mídia (reconcileSelection). A busca (studio-busca.js)
+ * chega pela chave "busca" do estado.
  */
-export function mountTexto({ state, api, player, confirm: confirmAction = (message) => window.confirm(message) }) {
+export function mountTexto({ state, api, player, ui = "legacy", confirm: confirmAction = (message) => window.confirm(message) }) {
+  const studio = ui === "studio";
   const root = () => document.getElementById("texto");
   let drag = null;
   let suppressClick = false;
   let closeMenu = null;
+  let correctionMenu = null;
+  let selectionAnchor = null;
+  let selectionFocus = null;
+  const tabWords = new Map();
+  // Studio: catálogo anterior (reconciliação), marcas por classe sobre as
+  // ocorrências (busca, alinhando) e o estado da barra da seleção.
+  let lastProject = state.get("project") ?? null;
+  const marks = new Map();
+  const painted = new Map();
+  let barDismissed = false;
+  let barBusy = false;
+  let barForm = null;
+  let barSignature = null;
+  let barFrame = null;
+  let barModelFor = { project: null, keys: null, model: null };
+  // Palavra onde Enter abriu a barra, e o tamanho medido da barra (só muda com o conteúdo).
+  let barAnchorKey = null;
+  let barSize = null;
 
   const selection = () => state.get("selection") || new Set();
+  const wordKey = (btn) => selectionKey(btn.dataset.scene, btn.dataset.take, btn.dataset.wordId);
+  const blockKey = (btn) => selectionKey(btn.dataset.scene, btn.dataset.take, btn.dataset.source || "");
+  const wordsInDocument = () => [...(root()?.querySelectorAll("button.word") || [])];
+  const visibleWords = () => wordsInDocument().filter((btn) => {
+    const details = btn.closest("details");
+    return !details || details.open;
+  });
+  const wordForKey = (key) => wordsInDocument().find((btn) => wordKey(btn) === key);
+
+  /** Posição editorial independente dos IDs que o alinhamento substitui. */
+  function focusSnapshot(btn) {
+    if (!btn) return null;
+    return {
+      key: wordKey(btn), block: blockKey(btn), scene: btn.dataset.scene, word: btn.dataset.wordId,
+      offset: [...btn.closest(".prose").querySelectorAll("button.word")].indexOf(btn),
+      visibleIndex: visibleWords().indexOf(btn),
+    };
+  }
+
+  function focusTarget(snapshot) {
+    if (!snapshot) return null;
+    const words = visibleWords();
+    const block = words.filter((btn) => blockKey(btn) === snapshot.block);
+    return words.find((btn) => wordKey(btn) === snapshot.key)
+      // Incluir muda a ocorrência de omitido para take, mantendo a palavra.
+      || words.find((btn) => btn.dataset.scene === snapshot.scene && btn.dataset.wordId === snapshot.word)
+      || block[Math.min(snapshot.offset, block.length - 1)]
+      || words.find((btn) => btn.dataset.scene === snapshot.scene)
+      || words[Math.max(0, Math.min(snapshot.visibleIndex, words.length - 1))];
+  }
+
+  /** Um ponto de Tab por parágrafo; a palavra visitada sobrevive ao render. */
+  function paintWordTabs(focused = null) {
+    for (const block of root()?.querySelectorAll(".prose") || []) {
+      const words = [...block.querySelectorAll("button.word")];
+      if (!words.length) continue;
+      const region = blockKey(words[0]);
+      const picked = words.includes(focused) ? focused
+        : words.find((btn) => wordKey(btn) === tabWords.get(region)) || words[0];
+      tabWords.set(region, wordKey(picked));
+      for (const btn of words) {
+        const tabindex = btn === picked ? "0" : "-1";
+        if (btn.getAttribute("tabindex") !== tabindex) btn.setAttribute("tabindex", tabindex);
+      }
+    }
+  }
+
+  // A virtualização tira cenas do DOM; o intervalo segue a ordem editorial inteira.
+  const documentKeys = () => prose ? prose.keys() : visibleWords().map(wordKey);
+
+  /** Mesmo intervalo para ponteiro e teclado, sem buracos entre linhas. */
+  function selectWord(btn, extend = false, anchor = null) {
+    const keys = documentKeys();
+    const key = wordKey(btn);
+    if (anchor) selectionAnchor = anchor;
+    if (!extend || !keys.includes(selectionAnchor)) selectionAnchor = key;
+    selectionFocus = key;
+    const from = keys.indexOf(selectionAnchor);
+    const to = keys.indexOf(key);
+    barDismissed = false;
+    barAnchorKey = null;
+    state.set("selection", new Set(from < 0 || to < 0 ? [key]
+      : keys.slice(Math.min(from, to), Math.max(from, to) + 1)));
+    state.set("selectedSupport", null);
+    state.set("selectedScene", btn.dataset.scene);
+    paintWordTabs(btn);
+  }
 
   let lastSig = null;
+  let prose = null;
+  let activeWord = null;
   function render(p, sig = p ? docSignature(p) : null) {
     if (!p) return;
     paintMeta(p);
     if (sig === lastSig) {
       const el = root();
+      // Mesmo conteúdo visível pode trazer um catálogo omitido mais recente.
+      // Atualiza a foto e só as regiões cuja assinatura local mudou. Realinhar
+      // omitidos abertos troca IDs sem mudar a assinatura: o foco segue a posição.
+      const active = document.activeElement;
+      const focused = active?.dataset?.wordId !== undefined && el?.contains(active) ? active : null;
+      const snapshot = focused ? focusSnapshot(focused) : null;
+      prose?.update(p);
       if (el) paintSelection(el, selection());
+      const nextFocus = snapshot && !focused.isConnected ? focusTarget(snapshot) : null;
+      if (nextFocus) {
+        paintWordTabs(nextFocus);
+        nextFocus.focus();
+      }
       return;
     }
     lastSig = sig;
-    renderCenter(p, selection());
+    const before = wordsInDocument();
+    const focused = before.includes(document.activeElement) ? document.activeElement : null;
+    const snapshot = focusSnapshot(focused || wordForKey(selectionFocus));
+    const el = root();
+    if (el && !needsEmptyGuide(p) && p.scenes.length > 0) {
+      const dropzone = document.getElementById("dropzone");
+      if (dropzone) dropzone.hidden = true;
+      // As zonas omitidas abertas ficam no estado do documento, por cena.
+      if (!prose) prose = sceneDocument(el, selection, () => {
+        // Cenas e omitidos montados fora do render também ganham um ponto de Tab.
+        paintWordTabs(document.activeElement);
+        paintCurrentScene();
+        paintPlayhead(state.get("playhead"));
+        paintMarks();
+        scheduleBar();
+      });
+      prose.update(p);
+    } else {
+      prose?.destroy();
+      prose = null;
+      if (el) wordIndexes.delete(el);
+      renderCenter(p);
+    }
+    const nextFocus = focusTarget(snapshot);
+    paintWordTabs(nextFocus);
+    if (focused && nextFocus) nextFocus.focus();
     paintCurrentScene();
     paintProposalBanner(p, state.get("speechProposal"));
     paintSupportSwap(state.get("supportSwap"));
@@ -674,11 +1308,18 @@ export function mountTexto({ state, api, player, confirm: confirmAction = (messa
     return word ? { scene, take, word } : null;
   }
 
-  function selectScene(sceneId) {
+  function selectScene(sceneId, supportIndex = null) {
     const p = state.get("project");
     if (!p) return;
     const scene = p.scenes.find((item) => item.id === sceneId);
     if (!scene) return;
+    const group = supportIndex == null ? null : supportGroups(p, scene).find((item) => item.indices.includes(supportIndex));
+    state.set("selectedSupport", group?.id ?? null);
+    state.set("selectedScene", scene.id);
+    selectionAnchor = null;
+    selectionFocus = null;
+    barDismissed = false;
+    barAnchorKey = null;
     const next = new Set();
     for (const take of scene.takes) {
       for (const word of takeWords(p, scene, take)) {
@@ -694,6 +1335,14 @@ export function mountTexto({ state, api, player, confirm: confirmAction = (messa
   function listenSelection() {
     const p = state.get("project");
     if (!p) return;
+    if (studio) {
+      // Studio: seleção entre trechos ouve a montagem, como a pessoa vê na sequência.
+      const target = listenTarget(p, selection());
+      if (target?.kind === "montagem") player.playMontage(target.start, target.end);
+      else if (target) player.playOriginal(target.sourceId, Math.max(0, target.start - LISTEN_PAD), target.end);
+      else api.notifyError("Selecione palavras de um mesmo trecho.");
+      return;
+    }
     const found = collectSelected(p, selection());
     if (!found.length) {
       api.notifyError("Selecione palavras de um mesmo trecho.");
@@ -738,11 +1387,14 @@ export function mountTexto({ state, api, player, confirm: confirmAction = (messa
       api.notifyError("Selecione palavras de um mesmo trecho.");
       return;
     }
+    // Na barra do studio, seleção mista envia só as ocorrências a que a ação se aplica.
+    const targets = studio ? barActionWords(ordered, action).map((word) => word.id) : wordIds;
+    if (!targets.length) return;
     await api.call("project/edit", {
       method: "POST",
       body: JSON.stringify({
         baseRevision: p.revision,
-        action: { type, sceneId: group.scene.id, takeId: group.take.id, wordIds },
+        action: { type, sceneId: group.scene.id, takeId: group.take.id, wordIds: targets },
       }),
       label: WORD_ACTION_LABEL[type],
     });
@@ -966,20 +1618,21 @@ export function mountTexto({ state, api, player, confirm: confirmAction = (messa
   }
   state.subscribe("supportSwap", paintSupportSwap);
 
-  async function submitCorrection(text) {
+  /** Envia a correção da seleção; devolve a resposta (ou null, sem envio). */
+  async function sendCorrection(text) {
     const p = state.get("project");
-    if (!p) return;
+    if (!p) return null;
     const group = selectedTake(p, selection());
     if (!group) {
       api.notifyError("Selecione palavras de um mesmo trecho.");
-      return;
+      return null;
     }
     if (!text) {
       api.notifyError("Digite o texto corrigido.");
-      return;
+      return null;
     }
     const ordered = group.words.slice().sort((a, b) => a.start - b.start);
-    await api.call("project/edit", {
+    const { res } = await api.call("project/edit", {
       method: "POST",
       body: JSON.stringify({
         baseRevision: p.revision,
@@ -993,9 +1646,15 @@ export function mountTexto({ state, api, player, confirm: confirmAction = (messa
       }),
       label: "Enviando correção…",
     });
+    return res;
+  }
+
+  async function submitCorrection(text) {
+    const closeSubmittedMenu = closeMenu;
+    const res = await sendCorrection(text);
     // O alinhamento conclui em background; a assinatura de "project"
     // retoma o render e o bootstrap (page.js) retoma o polling (V3).
-    if (closeMenu) closeMenu();
+    if (res?.ok && closeMenu === closeSubmittedMenu && closeMenu) closeMenu();
   }
 
   /** Expande o campo inline de correção dentro do próprio menu flutuante. */
@@ -1017,10 +1676,14 @@ export function mountTexto({ state, api, player, confirm: confirmAction = (messa
     apply.textContent = "Aplicar";
     form.append(input, apply);
     menu.appendChild(form);
+    correctionMenu = menu;
     input.focus();
+    const send = singleFlight(() => submitCorrection(input.value.trim()).catch(() => {
+      // api.call já apresenta o erro; o formulário conserva a correção para tentar de novo.
+    }), (busy) => { input.disabled = busy; apply.disabled = busy; });
     form.onsubmit = (ev) => {
       ev.preventDefault();
-      void submitCorrection(input.value.trim());
+      void send();
     };
   }
 
@@ -1048,6 +1711,7 @@ export function mountTexto({ state, api, player, confirm: confirmAction = (messa
   /** Liga um menu flutuante ao documento: fora ou Escape fecham, foco no primeiro item. */
   function attachMenu(menu, trigger, anchor, align) {
     const returnTo = trigger || (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    const returnSnapshot = focusSnapshot(returnTo?.dataset.wordId !== undefined ? returnTo : wordForKey(selectionFocus));
     if (trigger) trigger.setAttribute("aria-expanded", "true");
     menu.style.visibility = "hidden";
     document.body.appendChild(menu);
@@ -1057,17 +1721,50 @@ export function mountTexto({ state, api, player, confirm: confirmAction = (messa
       if (!menu.contains(ev.target) && closeMenu) closeMenu();
     };
     const onKey = (ev) => {
-      if (ev.key === "Escape" && closeMenu) closeMenu();
+      if (ev.key === "Escape" && closeMenu) {
+        ev.preventDefault();
+        closeMenu({ keyboard: true });
+        return;
+      }
+      // O campo de correção conserva setas e atalhos nativos de edição.
+      if (!menu.contains(ev.target) || ev.target.closest("input,textarea,select")) return;
+      if (ev.key === "Tab" && !correctionMenu) {
+        if (closeMenu) closeMenu({ keyboard: true });
+        return;
+      }
+      const items = [...menu.querySelectorAll('[role="menuitem"]')].filter((btn) => !btn.disabled);
+      const index = items.indexOf(document.activeElement);
+      let next;
+      if (["ArrowRight", "ArrowDown"].includes(ev.key)) next = items[(index + 1) % items.length];
+      else if (["ArrowLeft", "ArrowUp"].includes(ev.key)) next = items[(index - 1 + items.length) % items.length];
+      else if (ev.key === "Home") next = items[0];
+      else if (ev.key === "End") next = items.at(-1);
+      if (next) { ev.preventDefault(); next.focus(); }
     };
     document.addEventListener("pointerdown", onDoc);
     document.addEventListener("keydown", onKey);
-    closeMenu = () => {
+    closeMenu = ({ keyboard = false } = {}) => {
       closeMenu = null;
+      correctionMenu = null;
       document.removeEventListener("pointerdown", onDoc);
       document.removeEventListener("keydown", onKey);
       menu.remove();
       if (trigger?.isConnected) trigger.setAttribute("aria-expanded", "false");
-      if (returnTo?.isConnected) returnTo.focus();
+      // Pelo teclado, o foco volta ao acionador mesmo se a rolagem desmontou sua
+      // cena. Fechar por clique ou atualização não arrasta a leitura de volta.
+      const sceneMenu = returnTo?.dataset.sceneMenu;
+      const sceneId = sceneMenu ?? returnTo?.dataset.scene ?? returnSnapshot?.scene;
+      const remount = keyboard && returnTo && !returnTo.isConnected && sceneId;
+      if (remount) prose?.ensure(sceneId);
+      const sceneTrigger = remount && sceneMenu !== undefined
+        ? [...(root()?.querySelectorAll("[data-scene-menu]") || [])].find((btn) => btn.dataset.sceneMenu === sceneMenu)
+        : null;
+      const target = returnTo?.isConnected && (returnTo.dataset.wordId === undefined || visibleWords().includes(returnTo))
+        ? returnTo : sceneTrigger || focusTarget(returnSnapshot);
+      if (target) {
+        if (target.dataset.wordId !== undefined) paintWordTabs(target);
+        target.focus(keyboard ? undefined : { preventScroll: true });
+      }
     };
     menu.querySelector("button:not(:disabled)")?.focus();
   }
@@ -1133,7 +1830,7 @@ export function mountTexto({ state, api, player, confirm: confirmAction = (messa
     meta.classList.toggle("pill-accent", view.accent);
   }
 
-  function openSelectionMenu(anchorRect) {
+  function openSelectionMenu(anchorRect, trigger = null) {
     if (closeMenu) closeMenu();
     const p = state.get("project");
     if (!p) return;
@@ -1161,7 +1858,7 @@ export function mountTexto({ state, api, player, confirm: confirmAction = (messa
       }
       menu.appendChild(btn);
     }
-    attachMenu(menu, null, anchorRect, "start");
+    attachMenu(menu, trigger, anchorRect, "start");
   }
 
   async function sceneEdit(btn) {
@@ -1178,6 +1875,13 @@ export function mountTexto({ state, api, player, confirm: confirmAction = (messa
     }
     if (sceneAction === "delete") {
       await deleteScene({ state, api, confirm: confirmAction }, scene);
+      return;
+    }
+    // No studio, mover pelo menu é a mesma ordem inteira do arraste da faixa.
+    if (studio) {
+      const ids = p.scenes.map((item) => item.id);
+      const ordem = ordemMovida(ids, scene, ids.indexOf(scene) + (sceneAction === "up" ? -1 : 1));
+      if (ordem) await enviarOrdem(api, p, ordem);
       return;
     }
     await api.call("project/edit", {
@@ -1232,17 +1936,28 @@ export function mountTexto({ state, api, player, confirm: confirmAction = (messa
     if (chip && el.contains(chip)) {
       // Chip é localizador, não alça: seleciona a cena (o contexto opera
       // sobre ela e o pedido NL muda o apoio); sem seek e sem edição.
-      selectScene(chip.dataset.scene);
+      selectScene(chip.dataset.scene, Number(chip.dataset.support));
       return;
     }
     const btn = ev.target.closest("button.word");
     if (!btn || !el.contains(btn)) return;
+    // Ativação assistiva sem ponteiro tem o mesmo caminho de Enter.
+    if (ev.detail === 0) {
+      if (!selection().has(wordKey(btn))) selectWord(btn);
+      if (studio) focusBar(btn);
+      else openSelectionMenu(btn.getBoundingClientRect(), btn);
+      return;
+    }
+    selectWord(btn, ev.shiftKey);
+    if (ev.shiftKey) return;
+    if (studio && btn.classList.contains("riscado")) {
+      // Studio: selecionar nunca muta. Restaurar sai da barra da seleção.
+      return;
+    }
+    if (studio && btn.dataset.take === "") return;
     if (btn.dataset.take === "") {
       // Zona omitida fora da montagem: clique seleciona e abre o menu.
-      const next = new Set([selectionKey(btn.dataset.scene, "", btn.dataset.wordId)]);
-      state.set("selection", next);
-      paintSelection(el, next);
-      openSelectionMenu(btn.getBoundingClientRect());
+      openSelectionMenu(btn.getBoundingClientRect(), btn);
       return;
     }
     if (btn.classList.contains("riscado")) {
@@ -1264,7 +1979,7 @@ export function mountTexto({ state, api, player, confirm: confirmAction = (messa
       });
       return;
     }
-    // Clique em mantida só busca na montagem, sem alternar seleção (1).
+    // Clique em mantida posiciona a seleção e busca na montagem.
     const found = findWord(btn);
     if (!found) return;
     const t = montageTimeOfWord(state.get("project"), found.scene.id, found.take.id, found.word);
@@ -1275,40 +1990,101 @@ export function mountTexto({ state, api, player, confirm: confirmAction = (messa
     }
   }
 
-  function intersects(rect, area) {
-    return rect.left < area.right && rect.right > area.left
-      && rect.top < area.bottom && rect.bottom > area.top;
-  }
-
   function onPointerDown(ev) {
     if (ev.pointerType === "mouse" && ev.button !== 0) return;
     // Um arraste anterior pode ter terminado fora do #texto (sem click para
     // consumir a supressão): todo gesto novo começa sem supressão pendente.
     suppressClick = false;
-    drag = { x: ev.clientX, y: ev.clientY };
+    const word = ev.target.closest("button.word");
+    if (!word && ev.target.closest("button,summary,input,textarea,select")) return;
+    drag = { x: ev.clientX, y: ev.clientY, word, extend: ev.shiftKey, moved: false };
+  }
+
+  function nearestWord(x, y, preferLast = false) {
+    let nearest = null;
+    let distance = Infinity;
+    for (const btn of visibleWords()) {
+      const rect = btn.getBoundingClientRect();
+      const d = Math.hypot(Math.max(rect.left - x, 0, x - rect.right), Math.max(rect.top - y, 0, y - rect.bottom));
+      if (d < distance || (preferLast && d === distance)) { nearest = btn; distance = d; }
+    }
+    return nearest;
+  }
+
+  function onPointerMove(ev) {
+    if (!drag || (!drag.moved && Math.hypot(ev.clientX - drag.x, ev.clientY - drag.y) <= DRAG_PX)) return;
+    const start = drag.word || nearestWord(drag.x, drag.y);
+    // Touch usa captura implícita: event.target pode continuar na âncora.
+    const target = document.elementFromPoint
+      ? document.elementFromPoint(ev.clientX, ev.clientY)?.closest("button.word")
+      : ev.target.closest("button.word");
+    const end = root()?.contains(target) ? target : nearestWord(ev.clientX, ev.clientY, true);
+    if (!start || !end) return;
+    if (!drag.moved) {
+      if (!drag.extend || !selectionAnchor) selectionAnchor = wordKey(start);
+      drag.moved = true;
+    }
+    ev.preventDefault();
+    selectWord(end, true);
   }
 
   function onPointerUp(ev) {
     if (!drag) return;
-    const start = drag;
+    onPointerMove(ev);
+    const moved = drag.moved;
     drag = null;
-    if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) <= DRAG_PX) return;
-    const el = root();
-    if (!el) return;
-    const area = {
-      left: Math.min(start.x, ev.clientX),
-      right: Math.max(start.x, ev.clientX),
-      top: Math.min(start.y, ev.clientY),
-      bottom: Math.max(start.y, ev.clientY),
-    };
-    const hit = [...el.querySelectorAll("button.word")]
-      .filter((btn) => intersects(btn.getBoundingClientRect(), area));
-    if (!hit.length) return;
-    const next = new Set(hit.map((btn) => selectionKey(btn.dataset.scene, btn.dataset.take, btn.dataset.wordId)));
-    state.set("selection", next);
-    paintSelection(el, next);
+    if (!moved) return;
     suppressClick = true;
-    openSelectionMenu(hit[hit.length - 1].getBoundingClientRect());
+    const end = wordForKey(selectionFocus);
+    if (end) {
+      end.focus();
+      // No studio a barra já acompanha a seleção; o foco fica no texto.
+      if (!studio) openSelectionMenu(end.getBoundingClientRect(), end);
+    }
+  }
+
+  function onWordKey(ev) {
+    const btn = ev.target.closest("button.word");
+    if (!btn || !root()?.contains(btn) || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (["Enter", " ", "ContextMenu"].includes(ev.key) || (ev.key === "F10" && ev.shiftKey)) {
+      ev.preventDefault();
+      if (!selection().has(wordKey(btn))) selectWord(btn);
+      if (studio) focusBar(btn);
+      else openSelectionMenu(btn.getBoundingClientRect(), btn);
+      return;
+    }
+    const words = visibleWords();
+    const index = words.indexOf(btn);
+    let next = null;
+    if (ev.key === "ArrowLeft") next = words[Math.max(0, index - 1)];
+    else if (ev.key === "ArrowRight") next = words[Math.min(words.length - 1, index + 1)];
+    else if (ev.key === "Home" || ev.key === "End") {
+      const block = [...btn.closest(".prose").querySelectorAll("button.word")];
+      next = ev.key === "Home" ? block[0] : block.at(-1);
+    } else if (ev.key === "ArrowUp" || ev.key === "ArrowDown") {
+      const rect = btn.getBoundingClientRect();
+      const x = (rect.left + rect.right) / 2;
+      const y = (rect.top + rect.bottom) / 2;
+      const direction = ev.key === "ArrowUp" ? -1 : 1;
+      const rows = words.map((word) => ({ word, rect: word.getBoundingClientRect() }))
+        .filter((item) => direction * ((item.rect.top + item.rect.bottom) / 2 - y) > rect.height / 2);
+      // Primeira linha visual na direção escolhida, palavra mais perto de x.
+      rows.sort((a, b) => direction * (a.rect.top - b.rect.top));
+      const row = rows[0]?.rect;
+      next = row ? rows.filter((item) => Math.abs(item.rect.top - row.top) < row.height / 2)
+        .sort((a, b) => Math.abs((a.rect.left + a.rect.right) / 2 - x) - Math.abs((b.rect.left + b.rect.right) / 2 - x))[0]?.word : btn;
+    } else if (ev.key === "Escape") {
+      ev.preventDefault();
+      selectionAnchor = null;
+      selectionFocus = null;
+      state.set("selection", new Set());
+      return;
+    } else return;
+    ev.preventDefault();
+    if (!next) return;
+    const anchor = selectionFocus === wordKey(btn) ? null : wordKey(btn);
+    selectWord(next, ev.shiftKey, anchor);
+    next.focus();
   }
 
   function sameKeys(a, b) {
@@ -1319,23 +2095,346 @@ export function mountTexto({ state, api, player, confirm: confirmAction = (messa
   }
 
   state.subscribe("project", (p) => {
+    const previous = lastProject;
+    lastProject = p;
     if (!p) {
       if (closeMenu) closeMenu();
+      prose?.destroy();
+      prose = null;
+      lastSig = null;
       return;
     }
-    const pruned = pruneSelection(p, selection());
+    const pruned = studio ? reconcileSelection(previous, p, selection()) : pruneSelection(p, selection());
     const lost = !sameKeys(pruned, selection());
     const sig = docSignature(p);
-    // Só fecha o menu (e o que foi digitado em "Corrigir") quando o documento
-    // mudou ou a seleção perdeu palavras: prévia nova e poll igual não fecham.
-    if (closeMenu && (sig !== lastSig || lost)) closeMenu();
+    // Reconciliação de conflito pode mudar outra parte do documento. Enquanto
+    // as palavras seguem válidas, a correção digitada fica disponível para retry.
+    if (closeMenu && (lost || (sig !== lastSig && !correctionMenu))) closeMenu();
+    if (studio) {
+      marks.set("alinhando", aligningKeys(p));
+      if (lost) {
+        // As pontas que sumiram passam às do intervalo reconciliado, na mesma
+        // direção: seleção feita de trás para frente segue estendendo pela frente.
+        const old = [...selection()];
+        const from = old.indexOf(selectionAnchor);
+        const to = old.indexOf(selectionFocus);
+        const backwards = from >= 0 && to >= 0 && from > to;
+        const keys = [...pruned];
+        const first = keys[0] ?? null;
+        const last = keys.at(-1) ?? null;
+        if (!pruned.has(selectionAnchor)) selectionAnchor = backwards ? last : first;
+        if (!pruned.has(selectionFocus)) selectionFocus = backwards ? first : last;
+      }
+    }
     if (lost) state.set("selection", pruned);
     render(p, sig);
+    scheduleBar();
   });
   state.subscribe("selection", (next) => {
     const el = root();
     if (el) paintSelection(el, next || new Set());
+    scheduleBar();
   });
+
+  /* ---- Studio: marcas, barra da seleção e busca ---- */
+
+  /** Marcas por classe: só as ocorrências montadas, repintadas a cada cena montada. */
+  function paintMarks() {
+    const el = root();
+    if (!el || !marks.size) return;
+    const { buttons } = wordIndex(el);
+    for (const [name, keys] of marks) {
+      const next = new Set();
+      for (const key of keys) {
+        const btn = buttons.get(key);
+        if (btn) next.add(btn);
+      }
+      for (const btn of painted.get(name) || []) if (!next.has(btn)) btn.classList.remove(name);
+      for (const btn of next) btn.classList.add(name);
+      painted.set(name, next);
+    }
+  }
+
+  // Em #center: some com o texto fora da Edição, e position:fixed a tira do fluxo.
+  const bar = studio ? document.createElement("div") : null;
+  if (bar) {
+    bar.className = "texto-barra float-menu";
+    bar.setAttribute("role", "toolbar");
+    bar.setAttribute("aria-label", "Ações da seleção");
+    bar.hidden = true;
+    bar.innerHTML = '<span class="barra-resumo"></span><span class="barra-acoes"></span>'
+      + '<form class="texto-correct" hidden><input type="text" aria-label="Correção do trecho" placeholder="Correção do trecho">'
+      + '<button type="submit">Aplicar</button><button type="button" class="quiet" data-bar-cancel>Cancelar</button></form>'
+      + '<p class="barra-status" role="status"></p>';
+    (document.getElementById("center") || document.body).appendChild(bar);
+  }
+
+  /** O que a barra mostra para a seleção atual; recalcula só quando projeto ou seleção mudam. */
+  function barModel() {
+    const p = state.get("project");
+    const keys = selection();
+    if (barModelFor.project === p && barModelFor.keys === keys) return barModelFor.model;
+    const group = selectedTake(p, keys);
+    const flags = selectedFlags(p, keys);
+    const words = group ? group.words.slice().sort((a, b) => a.start - b.start) : [];
+    const model = {
+      group, words, count: flags.length,
+      actions: selectionBarActions(flags, !!group),
+      notice: group?.take ? correctionNotice(p, group.sourceId, words[0].start, words.at(-1).end) : null,
+    };
+    barModelFor = { project: p, keys, model };
+    return model;
+  }
+
+  function barStatus(model) {
+    if (!model.group) return { text: "Edite um trecho por vez: a seleção atravessa trechos.", warn: false };
+    if (model.notice?.status === "pending") return { text: "Alinhando correção… o texto atual vale até terminar.", warn: false };
+    if (model.notice?.status === "error") {
+      return { text: "A correção não alinhou: " + model.notice.error + ". O texto atual segue valendo.", warn: true };
+    }
+    return { text: "", warn: false };
+  }
+
+  /** Pontas preferidas da barra: a palavra do Enter, o foco da seleção e a última selecionada. */
+  function anchorKeys(keys) {
+    return [barAnchorKey, selectionFocus, [...keys].at(-1)].filter((key) => key != null && keys.has(key));
+  }
+
+  /**
+   * Onde a barra se ancora: a primeira ponta preferida montada e visível
+   * dentro do #texto; sem nenhuma, a primeira palavra selecionada visível
+   * (seleção de cena ou de zona inteira não tem foco).
+   */
+  function barAnchor(el, keys) {
+    const box = el.getBoundingClientRect();
+    // Empilhada (≤900 px) a página rola: a parte visível é o #texto dentro da janela.
+    const bounds = { left: box.left, right: box.right, width: box.width,
+      top: Math.max(box.top, 0), bottom: Math.min(box.bottom, window.innerHeight || box.bottom) };
+    const { buttons } = wordIndex(el);
+    const visible = (key) => {
+      const btn = buttons.get(key);
+      if (!btn?.isConnected) return null;
+      const rect = btn.getBoundingClientRect();
+      return rect.height > 0 && rect.bottom > bounds.top && rect.top < bounds.bottom ? rect : null;
+    };
+    for (const key of [...anchorKeys(keys), ...keys]) {
+      const rect = visible(key);
+      if (rect) return { rect, bounds };
+    }
+    return null;
+  }
+
+  /** Repinta o conteúdo da barra quando ele muda; diz se mudou (então é preciso medir de novo). */
+  function renderBar(model) {
+    if (barForm && !sameKeys(barForm, selection())) barForm = null;
+    const status = barStatus(model);
+    const signature = JSON.stringify([model.count, model.actions.map((item) => item.action), status.text, barBusy, !!barForm]);
+    if (signature === barSignature) return false;
+    barSignature = signature;
+    bar.setAttribute("aria-busy", String(barBusy));
+    bar.querySelector(".barra-resumo").textContent = model.count === 1 ? "1 palavra" : model.count + " palavras";
+    const list = bar.querySelector(".barra-acoes");
+    const focused = bar.contains(document.activeElement) ? document.activeElement.dataset.barAction : undefined;
+    list.replaceChildren(...model.actions.map((item) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = item.label;
+      btn.dataset.barAction = item.action;
+      if (item.danger) btn.className = "danger";
+      if (item.action === "corrigir") btn.setAttribute("aria-expanded", String(!!barForm));
+      // Em voo, aria-disabled: desabilitar o botão com foco jogaria o foco no body.
+      if (barBusy && item.action !== "ouvir") btn.setAttribute("aria-disabled", "true");
+      btn.setAttribute("tabindex", "-1");
+      return btn;
+    }));
+    list.hidden = !!barForm;
+    bar.querySelector("form").hidden = !barForm;
+    const statusEl = bar.querySelector(".barra-status");
+    statusEl.textContent = status.text;
+    statusEl.classList.toggle("warn", status.warn);
+    const buttons = [...list.querySelectorAll("button")];
+    const target = buttons.find((btn) => btn.dataset.barAction === focused) || buttons[0];
+    target?.setAttribute("tabindex", "0");
+    if (focused !== undefined && !barForm) target?.focus();
+    return true;
+  }
+
+  /**
+   * Mostra, preenche e posiciona a barra; sem seleção visível na Edição, some.
+   * Lê as posições antes de escrever, e só mede a barra quando o conteúdo ou
+   * a largura mudam: rolar com seleção não força layout a cada quadro.
+   */
+  function paintBar() {
+    barFrame = null;
+    if (!bar) return;
+    const el = root();
+    const keys = selection();
+    const anchor = !barDismissed && state.get("project") && el && !el.hidden && keys.size > 0
+      && state.get("stage") === "edicao" ? barAnchor(el, keys) : null;
+    if (!anchor) {
+      bar.hidden = true;
+      return;
+    }
+    const changed = renderBar(barModel());
+    const maxWidth = Math.max(0, anchor.bounds.width - 16);
+    const shown = !bar.hidden;
+    bar.hidden = false;
+    if (changed || !shown || barSize?.maxWidth !== maxWidth) {
+      // Mede fora do caminho e só então coloca, como o menu flutuante.
+      bar.style.maxWidth = maxWidth + "px";
+      bar.style.top = "0px";
+      bar.style.left = "0px";
+      const rect = bar.getBoundingClientRect();
+      barSize = { width: rect.width, height: rect.height, maxWidth };
+    }
+    const box = selectionBarBox(anchor.rect, barSize, anchor.bounds);
+    bar.style.top = box.top + "px";
+    bar.style.left = box.left + "px";
+    bar.dataset.placement = box.placement;
+  }
+
+  function scheduleBar() {
+    if (!bar || barFrame !== null) return;
+    if (typeof requestAnimationFrame !== "function") { paintBar(); return; }
+    barFrame = requestAnimationFrame(paintBar);
+  }
+
+  /**
+   * Enter, Space e Shift+F10 na palavra: a barra se ancora nela (se está na
+   * seleção) e o foco entra na barra, ou no campo do Corrigir aberto.
+   */
+  function focusBar(btn = null) {
+    barDismissed = false;
+    const key = btn ? wordKey(btn) : null;
+    barAnchorKey = key && selection().has(key) ? key : null;
+    paintBar();
+    if (bar.hidden) return;
+    (barForm ? bar.querySelector("form input") : bar.querySelector('.barra-acoes [tabindex="0"]'))?.focus();
+  }
+
+  /** Devolve o foco à palavra onde a barra se ancora (Esc na barra, fim de uma ação). */
+  function focusSelectionWord() {
+    const el = root();
+    if (!el) return;
+    const { buttons } = wordIndex(el);
+    const keys = selection();
+    const btn = [...anchorKeys(keys), ...keys].map((key) => buttons.get(key)).find((item) => item?.isConnected);
+    if (!btn) return;
+    paintWordTabs(btn);
+    btn.focus({ preventScroll: true });
+  }
+
+  function openBarForm() {
+    const model = barModel();
+    if (!model.group?.take) return;
+    barForm = selection();
+    const input = bar.querySelector("form input");
+    // O campo abre com o texto selecionado, pronto para trocar.
+    input.value = model.words.map((word) => word.display || word.text).join(" ");
+    barSignature = null;
+    paintBar();
+    input.focus();
+    input.select?.();
+  }
+
+  function closeBarForm(focusCorrect) {
+    barForm = null;
+    barSignature = null;
+    paintBar();
+    if (focusCorrect) bar.querySelector('[data-bar-action="corrigir"]')?.focus();
+  }
+
+  // Um gesto, uma ação: em voo, a barra não envia outra.
+  const barEdit = bar ? singleFlight((action) => runMenuAction(action).catch(() => {
+    // api.call já mostra o erro no status.
+  }).finally(() => {
+    if (!document.activeElement || document.activeElement === document.body || bar.contains(document.activeElement)) focusSelectionWord();
+  }), (busy) => {
+    barBusy = busy;
+    barSignature = null;
+    paintBar();
+  }) : null;
+
+  // O 202 deixa o alinhamento em segundo plano: a barra volta às ações e
+  // mostra o andamento enquanto a correção estiver pendente.
+  const barCorrection = bar ? singleFlight(() => {
+    const opened = barForm;
+    return sendCorrection(bar.querySelector("form input").value.trim()).then((res) => {
+      if (res?.ok && barForm === opened) {
+        closeBarForm(false);
+        focusSelectionWord();
+      }
+    }, () => {
+      // api.call já mostra o erro; o campo conserva a correção para tentar de novo.
+    });
+  }, (busy) => {
+    for (const control of bar.querySelectorAll("form input, form button")) control.disabled = busy;
+  }) : null;
+
+  function onBarKey(ev) {
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      if (barForm) closeBarForm(true);
+      else focusSelectionWord();
+      return;
+    }
+    if (ev.target.closest("input")) return;
+    const items = [...bar.querySelectorAll(".barra-acoes button")];
+    const index = items.indexOf(document.activeElement);
+    if (index < 0) return;
+    let next = null;
+    if (ev.key === "ArrowRight" || ev.key === "ArrowDown") next = items[(index + 1) % items.length];
+    else if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") next = items[(index - 1 + items.length) % items.length];
+    else if (ev.key === "Home") next = items[0];
+    else if (ev.key === "End") next = items.at(-1);
+    if (!next) return;
+    ev.preventDefault();
+    for (const item of items) item.setAttribute("tabindex", item === next ? "0" : "-1");
+    next.focus();
+  }
+
+  if (bar) {
+    bar.addEventListener("click", (ev) => {
+      const button = ev.target.closest("[data-bar-action]");
+      if (button && bar.contains(button)) {
+        const action = button.dataset.barAction;
+        if (action === "corrigir") openBarForm();
+        else if (action === "ouvir") listenSelection();
+        else void barEdit(action);
+        return;
+      }
+      if (ev.target.closest("[data-bar-cancel]")) closeBarForm(true);
+    });
+    bar.querySelector("form").onsubmit = (ev) => {
+      ev.preventDefault();
+      void barCorrection();
+    };
+    bar.addEventListener("keydown", onBarKey);
+    // Fora da Edição nada flutua sobre a outra etapa: os menus fecham e a
+    // barra só volta na próxima interação com a seleção.
+    state.subscribe("stage", () => {
+      if (closeMenu) closeMenu();
+      barDismissed = true;
+      barForm = null;
+      barSignature = null;
+      paintBar();
+    });
+    // Busca (studio-busca.js): marcas das ocorrências e a revelação da atual,
+    // inclusive em cena fora da janela virtualizada ou em zona omitida.
+    state.subscribe("busca", (busca) => {
+      marks.set("busca", new Set(busca?.chaves || []));
+      marks.set("busca-omitida", new Set(busca?.omitidas || []));
+      marks.set("busca-atual", new Set(busca?.atuais || []));
+      const target = busca?.revelar ? prose?.reveal(busca.revelar.chave, busca.revelar.fonte ?? null) : null;
+      paintMarks();
+      if (target && busca.focar) {
+        paintWordTabs(target);
+        target.focus({ preventScroll: true });
+      }
+    });
+    window.addEventListener("resize", scheduleBar);
+    window.addEventListener("scroll", scheduleBar, { passive: true });
+  }
 
   /** Acende só a palavra sob o playhead: troca duas classes, sem varrer a prosa. */
   function paintPlayhead(playhead) {
@@ -1343,23 +2442,32 @@ export function mountTexto({ state, api, player, confirm: confirmAction = (messa
     if (!el || el.hidden) return;
     const hit = wordAtPlayhead(state.get("project"), playhead);
     const target = hit
-      ? el.querySelector(`button.word[data-scene="${CSS.escape(hit.sceneId)}"][data-take="${CSS.escape(hit.takeId)}"]`
-        + `[data-word-id="${CSS.escape(hit.wordId)}"]`)
+      ? wordIndex(el).buttons.get(selectionKey(hit.sceneId, hit.takeId, hit.wordId))
       : null;
-    for (const btn of el.querySelectorAll("button.word.ativa")) btn.classList.toggle("ativa", btn === target);
+    if (activeWord !== target) activeWord?.classList.remove("ativa");
     target?.classList.add("ativa");
+    activeWord = target;
   }
   state.subscribe("playhead", (t) => paintPlayhead(t));
-  state.subscribe("selectedScene", paintCurrentScene);
+  state.subscribe("selectedScene", (sceneId) => {
+    prose?.ensure(sceneId);
+    paintCurrentScene();
+  });
 
   const el = root();
   if (el) {
     el.addEventListener("click", onClick);
     el.addEventListener("pointerdown", onPointerDown);
+    el.addEventListener("keydown", onWordKey);
+    el.addEventListener("focusin", (ev) => {
+      const word = ev.target.closest("button.word");
+      if (word) paintWordTabs(word);
+    });
+    document.addEventListener("pointermove", onPointerMove);
     document.addEventListener("pointerup", onPointerUp);
     document.addEventListener("pointercancel", () => { drag = null; });
+    // A barra acompanha a palavra-foco quando o texto rola.
+    if (bar) el.addEventListener("scroll", scheduleBar, { passive: true });
   }
   render(state.get("project"));
 }
-
-

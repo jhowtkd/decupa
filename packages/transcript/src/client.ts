@@ -14,6 +14,11 @@ export const PROGRESS_PREFIX = "DECUPA_PROGRESS ";
 /** Sem nenhuma linha de progresso por este tempo, o worker é dado como travado. */
 export const DEFAULT_WATCHDOG_MS = 10 * 60_000;
 
+/** Fechamento/cancelamento solicitado; falhas do processo continuam sendo erros. */
+export class SpeechWorkerInterruptedError extends Error {
+  readonly name = "SpeechWorkerInterruptedError";
+}
+
 export type SpeechSpawnOptions = {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
@@ -30,6 +35,7 @@ export type ResidentSpeechClient = {
   cancel: (taskId: string) => void;
   /** Encerra o processo atual; o próximo pedido sobe um worker novo. */
   restart: () => void;
+  /** Encerramento terminal: rejeita também pedidos enfileirados e futuros. */
   close: () => Promise<void>;
 };
 
@@ -84,6 +90,7 @@ export function createResidentSpeechClient(opts: {
     process.stderr.write(chunk);
   });
   let child: ChildProcess | null = null;
+  let closed = false;
   let buffer = "";
   let errBuffer = "";
   let chain: Promise<unknown> = Promise.resolve();
@@ -102,7 +109,9 @@ export function createResidentSpeechClient(opts: {
     if (!waiter) return;
     waiters.delete(rec.taskId);
     if (typeof rec.error === "string" && rec.error.length > 0) {
-      waiter.reject(new Error(rec.error));
+      waiter.reject(rec.error === `tarefa cancelada: ${rec.taskId}` || rec.error === "tarefa cancelada"
+        ? new SpeechWorkerInterruptedError(rec.error)
+        : new Error(rec.error));
       return;
     }
     try {
@@ -137,6 +146,7 @@ export function createResidentSpeechClient(opts: {
   };
 
   const ensure = (): ChildProcess => {
+    if (closed) throw new SpeechWorkerInterruptedError("worker de fala encerrou");
     if (child) return child;
     const proc = spawnFn("uv", ["run", "--no-sync", "python", "worker.py", "--serve"], { cwd: speechDir });
     child = proc;
@@ -185,6 +195,7 @@ export function createResidentSpeechClient(opts: {
   };
 
   const cancel = (taskId: string): void => {
+    if (closed) return;
     const proc = ensure();
     proc.stdin?.write(`${JSON.stringify({
       cmd: "cancel",
@@ -195,7 +206,7 @@ export function createResidentSpeechClient(opts: {
   const transcribe = (req: SpeechWorkerRequest): Promise<SidecarResult> => {
     const run = (): Promise<SidecarResult> => new Promise((resolvePromise, reject) => {
       if (req.signal?.aborted) {
-        reject(new Error(`tarefa cancelada: ${req.taskId}`));
+        reject(new SpeechWorkerInterruptedError(`tarefa cancelada: ${req.taskId}`));
         return;
       }
       const proc = ensure();
@@ -217,7 +228,7 @@ export function createResidentSpeechClient(opts: {
       const onAbort = (): void => {
         // Fechar e subir de novo: o cancelamento do worker só vale entre
         // etapas, e a transcrição de um vídeo longo é uma etapa só.
-        stop(new Error(`tarefa cancelada: ${req.taskId}`));
+        stop(new SpeechWorkerInterruptedError(`tarefa cancelada: ${req.taskId}`));
       };
       const done = (): void => {
         if (timer) clearTimeout(timer);
@@ -231,13 +242,14 @@ export function createResidentSpeechClient(opts: {
       req.signal?.addEventListener("abort", onAbort, { once: true });
       arm();
       proc.stdin.write(`${JSON.stringify({
-        cmd: "transcribe",
+        cmd: req.operation ?? "transcribe",
         args: {
           task_id: req.taskId,
           wav: req.wav,
           language: req.language,
-          model: req.model ?? "small",
-          ...(req.computeType ? { compute_type: req.computeType } : {}),
+          ...(req.operation === "align"
+            ? { text: req.text }
+            : { model: req.model ?? "small", ...(req.computeType ? { compute_type: req.computeType } : {}) }),
           ...(device ? { device } : {}),
         },
       })}\n`);
@@ -248,11 +260,12 @@ export function createResidentSpeechClient(opts: {
   };
 
   const restart = (): void => {
-    stop(new Error("worker de fala reiniciado"));
+    stop(new SpeechWorkerInterruptedError("worker de fala reiniciado"));
   };
 
   const close = async (): Promise<void> => {
-    stop(new Error("worker de fala encerrou"));
+    closed = true;
+    stop(new SpeechWorkerInterruptedError("worker de fala encerrou"));
   };
 
   return { transcribe, cancel, restart, close };

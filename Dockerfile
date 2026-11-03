@@ -69,6 +69,9 @@ RUN uv python install 3.11 3.12 \
 # --extra-index-url (PyPI) teria prioridade e esconderia as versões `+cpu`.
 # Na variante cuda o torch do lock já é a build CUDA do PyPI (com as rodas
 # nvidia-*-cu12); a conferência no fim falha o build se ele vier sem CUDA.
+# A troca dessincroniza o venv do uv.lock de propósito; por isso a imagem
+# valida a fala por import (DECUPA_SIDECAR_CHECK=functional) em vez de
+# `uv sync --check`, e o build falha se o import não resolver.
 RUN test "${DECUPA_VARIANT}" = cpu || test "${DECUPA_VARIANT}" = cuda \
     && if [ "${DECUPA_VARIANT}" = cpu ]; then \
       uv pip install --python services/speech/.venv/bin/python \
@@ -79,9 +82,10 @@ RUN test "${DECUPA_VARIANT}" = cpu || test "${DECUPA_VARIANT}" = cuda \
       awk -F= '/^(nvidia-|triton==)/ { print $1 }'); do \
       uv pip uninstall --python services/speech/.venv/bin/python "$package"; \
       done; \
+      services/speech/.venv/bin/python -c 'import whisperx, torch; assert torch.version.cuda is None'; \
     fi \
     && if [ "${DECUPA_VARIANT}" = cuda ]; then \
-      services/speech/.venv/bin/python -c 'import sys, torch; print(torch.__version__, torch.version.cuda); sys.exit(torch.version.cuda is None)'; \
+      services/speech/.venv/bin/python -c 'import sys, whisperx, torch; print(torch.__version__, torch.version.cuda); sys.exit(torch.version.cuda is None)'; \
     fi \
     && rm -rf /root/.cache/uv
 
@@ -98,6 +102,18 @@ RUN if id ubuntu >/dev/null 2>&1; then userdel --remove ubuntu; fi \
     && mkdir -p /home/decupa/.cache /home/decupa/.decupa /data/projects /data/media \
     && chown -R decupa:decupa /home/decupa /data /opt/decupa
 
+# Dados NLTK são separados dos pacotes Python. Instalar fora de /root permite
+# que o usuário de runtime encontre o tokenizador sem downloads na transcrição.
+COPY services/speech/prepare_nltk.py services/speech/prepare_nltk.py
+RUN services/speech/.venv/bin/python services/speech/prepare_nltk.py \
+    --download-dir /usr/local/share/nltk_data
+
+# MediaPipe carrega GLES/EGL mesmo com delegate CPU. O import Python não
+# exercita esse carregamento; o preparo dos modelos abaixo valida o grafo real.
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y libgles2 libegl1 \
+    && rm -rf /var/lib/apt/lists/*
+
 # O pnpm liga os pacotes do workspace em node_modules de cada pacote; sem
 # eles, `@decupa/*` não resolve. `packages/` desta etapa só tem package.json e
 # node_modules, e o código chega pelo `COPY . .` logo abaixo.
@@ -109,6 +125,7 @@ COPY --chown=decupa:decupa . .
 ENV HOME=/home/decupa \
     HF_HOME=/home/decupa/.cache/huggingface \
     TORCH_HOME=/home/decupa/.cache/torch \
+    DECUPA_SIDECAR_CHECK=functional \
     DECUPA_BIND_HOST=0.0.0.0 \
     DECUPA_TRUST_PROXY=1 \
     DECUPA_MEDIA_ROOT=/data/media \
@@ -119,6 +136,8 @@ ENV HOME=/home/decupa \
 VOLUME ["/home/decupa/.cache", "/home/decupa/.decupa", "/data/projects", "/data/media"]
 
 USER decupa
+RUN services/speech/.venv/bin/python services/speech/prepare_nltk.py --check \
+    && services/vision/.venv/bin/python services/vision/visual_index.py --prepare-models
 EXPOSE 7788
 HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=6 \
   CMD curl --fail --silent http://127.0.0.1:7788/healthz || exit 1

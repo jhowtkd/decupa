@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, open, readFile, stat, unlink } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join, resolve } from "node:path";
@@ -16,13 +17,18 @@ export class AbandonedError extends Error {
 export type CoordinatorRunOptions<T> = {
   id: string;
   stage: string;
+  /** Metadado de observação; não participa da identidade nem do single-flight. */
+  projectId?: string;
   priority?: TaskPriority;
   signal?: AbortSignal;
+  /** Falhas não são memorizadas: o executor recebe o erro e seguidores podem tentar de novo. */
   build: () => Promise<T> | T;
 };
 
 export type CoordinatorSlotOptions = {
   stage: string;
+  /** Metadado de observação; não participa da identidade nem do single-flight. */
+  projectId?: string;
   priority?: TaskPriority;
   signal?: AbortSignal;
 };
@@ -39,6 +45,8 @@ export type FileCoordinatorOptions = {
 export type FileCoordinator = {
   run<T>(opts: CoordinatorRunOptions<T>): Promise<T>;
   withSlot<T>(opts: CoordinatorSlotOptions, fn: () => Promise<T> | T): Promise<T>;
+  queue?(): Promise<CoordinatorQueueEntry[]>;
+  holders?(): Promise<CoordinatorHolderEntry[]>;
 };
 
 type TaskRecord = {
@@ -51,15 +59,23 @@ type TaskRecord = {
   result?: unknown;
 };
 
+export type CoordinatorHolderEntry = { projectId?: string; stage?: string; startedAt?: number };
+
+export type CoordinatorQueueEntry = { projectId?: string; stage?: string; position: number; at: number };
+
 type Waiter = {
+  projectId?: string;
+  stage?: string;
   waiterId: string;
   taskId: string;
   priority: TaskPriority;
   at: number;
   seenAt: number;
+  /** Já cedeu a vez a uma interação; novas interações passam a respeitar seu FIFO. */
+  bypassed?: boolean;
 };
 
-type Slot = { leaseId: string; until: number };
+type Slot = { leaseId: string; until: number; projectId?: string; stage?: string; startedAt?: number };
 
 type Claim =
   | { kind: "done"; result: unknown }
@@ -111,7 +127,22 @@ function lockIsStale(content: string, mtimeMs: number, staleMs: number): boolean
   return !pidAlive(pid);
 }
 
-export function createFileCoordinator(dir: string, opts: FileCoordinatorOptions = {}): FileCoordinator {
+/**
+ * O nome do arquivo ainda recebe `.json` e o sufixo temporário de `publishAtomic`,
+ * e NAME_MAX é 255 bytes. Um caminho longo como id estouraria esse limite; `=`
+ * não sai de `encodeURIComponent`, então o resumo não coincide com um id curto.
+ */
+const MAX_ENCODED_TASK_ID = 200;
+
+function taskFileName(id: string): string {
+  const encoded = encodeURIComponent(id);
+  const name = encoded.length <= MAX_ENCODED_TASK_ID
+    ? encoded
+    : `sha256=${createHash("sha256").update(id).digest("hex")}`;
+  return `${name}.json`;
+}
+
+export function createFileCoordinator(dir: string, opts: FileCoordinatorOptions = {}): FileCoordinator & Required<Pick<FileCoordinator, "queue" | "holders">> {
   const limit = opts.limit ?? DEFAULT_LIMIT;
   if (!Number.isInteger(limit) || limit < 1) {
     throw new Error("limite do coordenador precisa ser um inteiro >= 1");
@@ -135,9 +166,13 @@ export function createFileCoordinator(dir: string, opts: FileCoordinatorOptions 
       reject(cancelled(signal.reason));
       return;
     }
-    const timer = setTimeout(resolve, ms);
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
     const onAbort = (): void => {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       reject(cancelled(signal?.reason));
     };
     signal?.addEventListener("abort", onAbort, { once: true });
@@ -183,12 +218,15 @@ export function createFileCoordinator(dir: string, opts: FileCoordinatorOptions 
     }
   };
 
-  const taskPath = (id: string): string => join(paths.tasks, `${encodeURIComponent(id)}.json`);
+  const taskPath = (id: string): string => join(paths.tasks, taskFileName(id));
 
+  // Tarefas gravadas antes do limite continuam no nome sem resumo; perdê-las refaria a transcrição.
   const readTask = async (id: string): Promise<TaskRecord | null> => {
-    const inspection = await inspectArtifact(taskPath(id));
-    if (inspection.status !== "ready") return null;
-    return inspection.value as TaskRecord;
+    for (const path of new Set([taskPath(id), join(paths.tasks, `${encodeURIComponent(id)}.json`)])) {
+      const inspection = await inspectArtifact(path);
+      if (inspection.status === "ready") return inspection.value as TaskRecord;
+    }
+    return null;
   };
 
   const writeTask = async (record: TaskRecord): Promise<void> => {
@@ -256,11 +294,24 @@ export function createFileCoordinator(dir: string, opts: FileCoordinatorOptions 
     await unlink(join(paths.slots, `${index}.json`)).catch(() => undefined);
   };
 
-  const rank = (waiter: Waiter): number => (waiter.priority === "interactive" ? 0 : 1);
+  const rank = (waiter: Waiter): number => (waiter.priority === "interactive" || waiter.bypassed ? 0 : 1);
+
+  const orderedWaiters = (waiters: Waiter[]): Waiter[] => [...waiters].sort((a, b) => rank(a) - rank(b) || a.at - b.at || a.waiterId.localeCompare(b.waiterId));
 
   const isHead = (waiters: Waiter[], waiterId: string): boolean => {
-    const ordered = [...waiters].sort((a, b) => rank(a) - rank(b) || a.at - b.at || a.waiterId.localeCompare(b.waiterId));
+    const ordered = orderedWaiters(waiters);
     return ordered[0]?.waiterId === waiterId;
+  };
+
+  const afterClaim = (waiters: Waiter[], claimed: Waiter): Waiter[] => {
+    // A preferência interativa vale uma ultrapassagem. O marcador fica em
+    // disco para que clientes/processos diferentes também garantam progresso
+    // dos lotes, sem depender de um contador privado ou de novos limites.
+    return waiters.filter((waiter) => waiter.waiterId !== claimed.waiterId).map((waiter) => (
+      claimed.priority === "interactive" && waiter.priority === "batch"
+        ? { ...waiter, bypassed: true }
+        : waiter
+    ));
   };
 
   const refreshWaiter = (waiters: Waiter[], waiter: Waiter, t: number): boolean => {
@@ -289,6 +340,18 @@ export function createFileCoordinator(dir: string, opts: FileCoordinatorOptions 
         await writeWaiters(waiters.filter((w) => w.waiterId !== waiter.waiterId));
         return { kind: "done", result: existing.result };
       }
+      if (existing?.status === "running" && existing.leaseUntil > now()) {
+        // Segue o resultado sem disputar vaga nem segurar a cabeça da fila.
+        // Na falha/expiração, reentra com o instante e a prioridade preservados,
+        // mas só disputa uma vaga a partir do próximo poll.
+        const waiters = await readWaiters();
+        const queued = waiters.find((w) => w.waiterId === waiter.waiterId);
+        if (queued) {
+          if (queued.bypassed) waiter.bypassed = true;
+          await writeWaiters(waiters.filter((w) => w.waiterId !== waiter.waiterId));
+        }
+        return null;
+      }
       const waiters = await readWaiters();
       const changed = refreshWaiter(waiters, waiter, now());
       if (changed) await writeWaiters(waiters);
@@ -298,8 +361,8 @@ export function createFileCoordinator(dir: string, opts: FileCoordinatorOptions 
         const slot = await readSlot(i);
         if (slot && slot.until > t) continue;
         const leaseId = crypto.randomUUID();
-        await writeSlot(i, { leaseId, until: t + leaseMs });
-        await writeWaiters(waiters.filter((w) => w.waiterId !== waiter.waiterId));
+        await writeSlot(i, { leaseId, until: t + leaseMs, projectId: waiter.projectId, stage: waiter.stage, startedAt: t });
+        await writeWaiters(afterClaim(waiters, waiter));
         await writeTask({
           id: taskId,
           stage,
@@ -327,8 +390,8 @@ export function createFileCoordinator(dir: string, opts: FileCoordinatorOptions 
         const slot = await readSlot(i);
         if (slot && slot.until > t) continue;
         const leaseId = crypto.randomUUID();
-        await writeSlot(i, { leaseId, until: t + leaseMs });
-        await writeWaiters(waiters.filter((w) => w.waiterId !== waiter.waiterId));
+        await writeSlot(i, { leaseId, until: t + leaseMs, projectId: waiter.projectId, stage: waiter.stage, startedAt: t });
+        await writeWaiters(afterClaim(waiters, waiter));
         return { index: i, leaseId };
       }
       return null;
@@ -351,11 +414,26 @@ export function createFileCoordinator(dir: string, opts: FileCoordinatorOptions 
   };
 
   return {
+    async holders() {
+      const slots = await Promise.all(Array.from({ length: limit }, (_, index) => readSlot(index)));
+      return slots.filter((slot): slot is Slot => slot !== null && slot.until > now()).map(slot => ({
+        ...(typeof slot.projectId === "string" ? { projectId: slot.projectId } : {}),
+        ...(typeof slot.stage === "string" ? { stage: slot.stage } : {}),
+        ...(Number.isFinite(slot.startedAt) ? { startedAt: slot.startedAt } : {}),
+      }));
+    },
+    async queue() {
+      return orderedWaiters(await readWaiters()).map((waiter, index) => ({
+        ...(typeof waiter.projectId === "string" ? { projectId: waiter.projectId } : {}),
+        ...(typeof waiter.stage === "string" ? { stage: waiter.stage } : {}),
+        position: index + 1, at: waiter.at,
+      }));
+    },
     async run<T>(runOpts: CoordinatorRunOptions<T>): Promise<T> {
       const priority = runOpts.priority ?? "batch";
       const waiterId = crypto.randomUUID();
       const enteredAt = now();
-      const waiter = { waiterId, taskId: runOpts.id, priority, at: enteredAt, seenAt: enteredAt };
+      const waiter = { waiterId, taskId: runOpts.id, projectId: runOpts.projectId, stage: runOpts.stage, priority, at: enteredAt, seenAt: enteredAt };
       liveHere.add(waiterId);
       try {
         await enqueue(waiter);
@@ -392,7 +470,10 @@ export function createFileCoordinator(dir: string, opts: FileCoordinatorOptions 
               const current = await readTask(runOpts.id);
               if (current?.leaseId !== leaseId) return;
               await writeTask({ ...current, leaseUntil: now() + leaseMs });
-              await writeSlot(slot!.index, { leaseId, until: now() + leaseMs });
+              const currentSlot = await readSlot(slot!.index);
+              if (currentSlot?.leaseId === leaseId) {
+                await writeSlot(slot!.index, { ...currentSlot, leaseId, until: now() + leaseMs });
+              }
             }).catch(() => undefined);
           }, Math.max(10, Math.floor(leaseMs / 3)));
         }
@@ -421,14 +502,26 @@ export function createFileCoordinator(dir: string, opts: FileCoordinatorOptions 
         if (beat) clearInterval(beat);
         liveHere.delete(waiterId);
         await dequeue(waiterId);
-        if (slot) await freeSlot(slot.index, slot.leaseId);
+        if (slot) {
+          const claimed = slot;
+          await withLock(async () => {
+            try {
+              const current = await readTask(runOpts.id);
+              if (current?.status === "running" && current.leaseId === claimed.leaseId) {
+                await writeTask({ ...current, status: "failed", leaseId: null, leaseUntil: 0 });
+              }
+            } finally {
+              await freeSlot(claimed.index, claimed.leaseId);
+            }
+          }).catch(() => undefined); // Erro de limpeza não substitui o desfecho do build.
+        }
       }
     },
     async withSlot<T>(slotOpts: CoordinatorSlotOptions, fn: () => Promise<T> | T): Promise<T> {
       const priority = slotOpts.priority ?? "batch";
       const waiterId = crypto.randomUUID();
       const enteredAt = now();
-      const waiter = { waiterId, taskId: waiterId, priority, at: enteredAt, seenAt: enteredAt };
+      const waiter = { waiterId, taskId: waiterId, projectId: slotOpts.projectId, stage: slotOpts.stage, priority, at: enteredAt, seenAt: enteredAt };
       liveHere.add(waiterId);
       try {
         await enqueue(waiter);
@@ -457,7 +550,7 @@ export function createFileCoordinator(dir: string, opts: FileCoordinatorOptions 
             void withLock(async () => {
               const current = await readSlot(slot!.index);
               if (current?.leaseId !== leaseId) return;
-              await writeSlot(slot!.index, { leaseId, until: now() + leaseMs });
+              await writeSlot(slot!.index, { ...current, leaseId, until: now() + leaseMs });
             }).catch(() => undefined);
           }, Math.max(10, Math.floor(leaseMs / 3)));
         }
@@ -484,4 +577,15 @@ function cancelled(reason?: unknown): CancelledError {
   const error = new CancelledError();
   if (reason instanceof Error) error.cause = reason;
   return error;
+}
+
+/** Vincula observabilidade sem trocar chave, prioridade, lease ou cancelamento. */
+export function coordinatorForProject(coordinator: FileCoordinator | undefined, projectId: string): FileCoordinator | undefined {
+  if (!coordinator) return undefined;
+  return {
+    run: opts => coordinator.run({ ...opts, projectId: opts.projectId ?? projectId }),
+    withSlot: (opts, build) => coordinator.withSlot({ ...opts, projectId: opts.projectId ?? projectId }, build),
+    ...(coordinator.queue ? { queue: () => coordinator.queue!() } : {}),
+    ...(coordinator.holders ? { holders: () => coordinator.holders!() } : {}),
+  };
 }

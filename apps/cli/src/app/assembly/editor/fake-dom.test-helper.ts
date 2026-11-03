@@ -77,6 +77,7 @@ export class El {
   showCount = 0;
   clientWidth = 0;
   clientHeight = 0;
+  tabIndex = 0;
   currentTime = 0;
   duration = Number.NaN;
   seeking = false;
@@ -99,6 +100,11 @@ export class El {
       set: (_target, key, value) => {
         if (typeof key !== "string") return false;
         this.attrs.set(name(key), String(value));
+        return true;
+      },
+      // `delete el.dataset.x` remove o atributo, como no navegador.
+      deleteProperty: (_target, key) => {
+        if (typeof key === "string") this.attrs.delete(name(key));
         return true;
       },
     });
@@ -231,8 +237,9 @@ export class El {
   }
   contains(node: El | null) { for (let cur: El | null = node; cur; cur = cur.parentElement) if (cur === this) return true; return false; }
   closest(selector: string) {
-    return chainFrom(this).find((node) => matches(node, selector)) ?? null;
+    return chainFrom(this).find((node) => matchesList(node, selector)) ?? null;
   }
+  matches(selector: string) { return matchesList(this, selector); }
   querySelector(selector: string) { return queryAll(this, selector)[0] ?? null; }
   querySelectorAll(selector: string) { return queryAll(this, selector); }
 }
@@ -295,7 +302,13 @@ function parseHtml(root: El, html: string) {
   const re = /<!--[\s\S]*?-->|<\/([A-Za-z][\w:-]*)\s*>|<([A-Za-z][\w:-]*)([^>]*?)(\/?)>|([^<]+)/g;
   const stack = [root];
   for (const match of html.matchAll(re)) {
-    if (match[0].startsWith("<!--") || match[5]) continue;
+    if (match[0].startsWith("<!--")) continue;
+    if (match[5]) {
+      // Texto solto dentro de um elemento sem filhos vira o textContent dele (entidades ficam cruas).
+      const dono = stack[stack.length - 1]!;
+      if (dono !== root && dono.children.length === 0 && match[5].trim()) dono.textContent += match[5];
+      continue;
+    }
     if (match[1]) {
       const tag = match[1].toLowerCase();
       for (let index = stack.length - 1; index > 0; index -= 1) {
@@ -345,6 +358,41 @@ function matches(el: El, part: string) {
   return !tag || el.tag === tag;
 }
 
+/**
+ * Alternativas de uma lista de seletores (`a, b`), sem cortar vírgulas dentro de aspas, colchetes ou parênteses.
+ * Seletor vazio ou só vírgulas lança `SyntaxError`, como no navegador.
+ */
+function selectorList(selector: string): string[] {
+  const list: string[] = [];
+  let current = "";
+  let quote: string | null = null;
+  let depth = 0;
+  for (const ch of selector) {
+    if (quote) {
+      current += ch;
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "\"" || ch === "'") quote = ch;
+    if (ch === "[" || ch === "(") depth += 1;
+    if (ch === "]" || ch === ")") depth = Math.max(0, depth - 1);
+    if (ch === "," && depth === 0) {
+      list.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  list.push(current.trim());
+  const items = list.filter(Boolean);
+  if (!items.length) throw new SyntaxError(`seletor inválido: "${selector}"`);
+  return items;
+}
+
+function matchesList(el: El, selector: string) {
+  return selectorList(selector).some((part) => matches(el, part));
+}
+
 /** Partes de um seletor, sem cortar espaços dentro de aspas ou colchetes. */
 function selectorParts(selector: string): string[] {
   const parts: string[] = [];
@@ -375,9 +423,18 @@ function selectorParts(selector: string): string[] {
   return parts;
 }
 
-function queryAll(root: El, selector: string) {
+function queryAll(root: El, selector: string): El[] {
+  const list = selectorList(selector);
+  if (list.length === 1) return queryOne(root, list[0]!);
+  // Lista de seletores: união na ordem do documento, como no navegador.
+  const hits = new Set(list.flatMap((item) => queryOne(root, item)));
+  return descendants(root).filter((el) => hits.has(el));
+}
+
+/** Um item já normalizado da lista (sem vírgula de topo), parte a parte pelos descendentes. */
+function queryOne(root: El, item: string): El[] {
   let scope = [root];
-  for (const part of selectorParts(selector)) {
+  for (const part of selectorParts(item)) {
     scope = scope.flatMap((base) => descendants(base).filter((el) => matches(el, part)));
   }
   return scope;

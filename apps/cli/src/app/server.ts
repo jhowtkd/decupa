@@ -1,7 +1,13 @@
+import { readCoordinatorActivity, type RuntimeActivity } from "./hub-activity.ts";
+import { coordinatorForProject } from "@decupa/coordinator";
+import { reconcileProjectCleanups } from "./project-cleanup.ts";
+import { createProjectCleanupRoutes } from "./hub/cleanup-routes.ts";
+import { initializeResourceLedger, safeSyncProject, CleanedResourceError, type ResourceLedger } from "./resource-ledger.ts";
 import { createTemplateRuntime } from "./templates/routes.ts";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
-import { createTracer } from "@decupa/trace";
+import { CancelledError, createTracer } from "@decupa/trace";
+import { createOperationMetrics, instrumentCoordinator, instrumentSpeechWorker, type OperationMetrics } from "@decupa/bench";
 import { createCredentialsReader, installCompanyCredentials, readAnalysisCredentials, resolveAssemblyTextProvider, resolveVisualProvider, assemblyTextClientOptions } from "@decupa/triage";
 import { resolveAppTransports } from "./analysis-transports.ts";
 import { providerSetup } from "./provider-setup.ts";
@@ -25,6 +31,7 @@ import type { ReviewUnitFlag } from "./review.ts";
 import { editorialStats } from "./stats.ts";
 import { claimWorkDir, cleanupWorkDir, readSourceManifest } from "./session.ts";
 import { blankProject, createAssemblyRuntime, sourceFromMedia, withCanvasPolicy, type AssemblyDeps } from "./assembly/routes.ts";
+import { editorUiFromEnv, withStudioShell, type EditorUi } from "./assembly/editor-ui.ts";
 import type { Source } from "./assembly/types.ts";
 import { createProject } from "./assembly/store.ts";
 import type { VisualClient } from "./assembly/model.ts";
@@ -87,11 +94,13 @@ function escapeHtml(value: string): string {
   })[character]!);
 }
 
-function sendProjectRootPage(res: ServerResponse, page: string, identity: string | undefined, mediaEnabled: boolean): void {
+function sendProjectRootPage(res: ServerResponse, page: string, identity: string | undefined, mediaEnabled: boolean, driveEnabled: boolean): void {
   const rendered = page
     .replace("__DECUPA_USER__", () => escapeHtml(identity ?? "usuário local"))
     .replace('<meta name="decupa-media-enabled" content="">',
-      () => `<meta name="decupa-media-enabled" content="${mediaEnabled ? "true" : "false"}">`);
+      () => `<meta name="decupa-media-enabled" content="${mediaEnabled ? "true" : "false"}">`)
+    .replace('<meta name="decupa-drive-enabled" content="">',
+      () => `<meta name="decupa-drive-enabled" content="${driveEnabled ? "true" : "false"}">`);
   res.writeHead(200, {
     "content-type": "text/html; charset=utf-8",
     "content-length": Buffer.byteLength(rendered),
@@ -171,8 +180,10 @@ async function createAssemblyInProjectsRoot(
   projectsRoot: string,
   displayName: string,
   sources: Source[] = [],
+  bindProject?: (dir: string) => Promise<void>,
 ): Promise<{ id: string; url: string }> {
   return reserveProjectDirectory(projectsRoot, displayName, async (dir) => {
+    await bindProject?.(dir);
     const empty = blankProject(randomUUID(), displayName);
     const project = sources.length === 0 ? empty : withCanvasPolicy({
       ...empty,
@@ -188,13 +199,16 @@ async function createCleanupInProjectsRoot(
   media: Pick<MediaRuntime, "getMedia">,
   mediaId: string,
   now?: () => number,
+  bindProject?: (dir: string) => Promise<void>,
 ): Promise<{ id: string; url: string }> {
   const record = await media.getMedia(mediaId);
   if (!record) throw Object.assign(new Error("Mídia não encontrada no acervo"), { status: 404 });
   return reserveProjectDirectory(projectsRoot, displayName, async (dir) => {
+      await bindProject?.(dir);
       // source.json é o manifesto que faz o registro tratar a pasta como
       // Limpeza. A pasta continua na Raiz, mas o arquivo nunca é copiado.
       await claimWorkDir(dir, record.path, now, { flow: "limpeza", displayName });
+      await safeSyncProject(dir, { assembly: { sources: [{ sha256: mediaId }] } });
   });
 }
 
@@ -280,6 +294,8 @@ type StartAppOptions = {
   input?: string;
   projectDir?: string;
   projectsRoot?: string;
+  /** A CLI mantém o pai para as URLs legadas, mas só possui este Projeto. */
+  ledgerScope?: "project";
   projectId?: string;
   inputs?: string[];
   port?: number;
@@ -319,26 +335,46 @@ type StartAppOptions = {
   decisionLog?: (line: string) => void;
 };
 
+async function withBootLedger(opts: Parameters<typeof initializeResourceLedger>[0], start: (ledger: ResourceLedger) => Promise<AppHandle>): Promise<AppHandle> {
+  const ledger = await initializeResourceLedger({ ...opts, deferReconciliation: true });
+  try { return await start(ledger); }
+  catch (error) { ledger.cancelPendingReconciliation(); throw error; }
+}
+
 export async function startApp(opts: StartAppOptions): Promise<AppHandle> {
   resolveVisualProvider(opts.env ?? process.env);
+  const env = opts.env ?? process.env;
   if (opts.projectsRoot) {
+    const projectsRoot = resolve(opts.projectsRoot);
     const projectId = opts.projectId ?? (opts.projectDir ? basename(resolve(opts.projectDir)) : undefined);
-    return startProjectRootApp({ ...opts, projectId } as StartAppOptions & { projectsRoot: string });
+    if (projectId !== undefined && !PROJECT_ID_PATTERN.test(projectId)) throw new Error("id de Projeto inválido");
+    const initialDir = projectId ? resolve(opts.projectDir ?? join(projectsRoot, projectId)) : undefined;
+    if (initialDir && (dirname(initialDir) !== projectsRoot || basename(initialDir) !== projectId)) throw new Error("Projeto inicial fora da Raiz");
+    if (opts.ledgerScope === "project" && !initialDir) throw new Error("escopo do Projeto precisa de projectDir ou projectId");
+    const ledgerProjectDir = opts.ledgerScope === "project" ? initialDir : undefined;
+    return withBootLedger({
+      root: env.DECUPA_MEDIA_ROOT ?? ledgerProjectDir ?? projectsRoot,
+      ...(ledgerProjectDir ? { projectDir: ledgerProjectDir } : { projectsRoot }), now: opts.now, env,
+    }, ledger => startProjectRootApp({ ...opts, projectsRoot, projectId }, ledger));
   }
   if (opts.projectDir && !opts.input) {
-    return startAssemblyApp(opts as typeof opts & { projectDir: string });
+    const dir = resolve(opts.projectDir);
+    return withBootLedger({ root: env.DECUPA_MEDIA_ROOT ?? dir, projectDir: dir, now: opts.now, env },
+      ledger => startAssemblyApp({ ...opts, projectDir: dir }, ledger));
   }
   if (!opts.input) throw new Error("startApp precisa de input ou projectDir");
   return startCleanupApp({ ...opts, input: opts.input });
 }
 
-async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: string }): Promise<AppHandle> {
+async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: string }, ledger: ResourceLedger): Promise<AppHandle> {
   const env = opts.env ?? process.env;
   const network = resolveHostConfig(hostConfig(env));
   // Mesmo portão dos modos legados: este é o modo que a CLI usa, então
   // escutar fora do loopback sem senha não sobe.
   assertSafeBind(network, Boolean(env.DECUPA_AUTH_PASSWORD));
-  const auth = await createAuthRuntime({ env, configDir: opts.providerConfigDir, network, now: opts.now });
+  // Lida uma vez: a Montagem, o hub (com a gaveta), as Receitas e as outras telas seguem o mesmo shell.
+  const editorUi = editorUiFromEnv(env);
+  const auth = await createAuthRuntime({ env, configDir: opts.providerConfigDir, network, now: opts.now, editorUi });
   const media = await configuredMediaRuntime(opts.env, opts.now);
   const teamMode = auth.enabled || !isLoopbackBind(network.bindHost);
   if (opts.providerConfigDir) {
@@ -347,9 +383,7 @@ async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: strin
   const projectsRoot = resolve(opts.projectsRoot);
   await mkdir(projectsRoot, { recursive: true });
   if (opts.projectId) {
-    if (!PROJECT_ID_PATTERN.test(opts.projectId)) throw new Error("id de Projeto inválido");
     const initialDir = resolve(opts.projectDir ?? resolve(projectsRoot, opts.projectId));
-    if (dirname(initialDir) !== projectsRoot || basename(initialDir) !== opts.projectId) throw new Error("Projeto inicial fora da Raiz");
     if (opts.input) {
       await mkdir(initialDir, { recursive: true });
       await claimWorkDir(initialDir, resolve(opts.input), opts.now, {
@@ -377,22 +411,30 @@ async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: strin
   const globalLoadStored = () => readAnalysisCredentials(projectsRoot, visualDir, readStored);
   const globalStored = await globalLoadStored();
   const globalTransports = resolveAppTransports({ ...opts, stored: globalStored, loadStored: globalLoadStored });
-  const { page, projectPathJs, editReservationUiJs, pageCss, pageJs } = await loadAssemblyPageAssets();
-  const hubPage = await readFile(join(HERE, "hub", "page.html"), "utf8");
+  const { page, projectPathJs, editReservationUiJs, pageCss, studioCss, pageJs } = await loadAssemblyPageAssets(editorUi);
+  // Um script, dois shells: o do studio reorganiza a página com os mesmos ids.
+  const hubPage = await readFile(join(HERE, "hub", editorUi === "studio" ? "studio.html" : "page.html"), "utf8");
   const hubCss = await readFile(join(HERE, "hub", "page.css"), "utf8");
+  const hubStudioCss = editorUi === "studio" ? await readFile(join(HERE, "hub", "studio.css"), "utf8") : undefined;
   // O envio da gaveta é o cliente do editor da Montagem, servido daqui e não copiado:
   // retomada e mensagens de erro ficam iguais nos dois lugares.
   const hubScripts = new Map<string, string>([
     ["/hub/page.js", await readFile(join(HERE, "hub", "page.js"), "utf8")],
+    ["/hub/batch.js", await readFile(join(HERE, "hub", "batch.js"), "utf8")],
     ["/hub/gaveta.js", await readFile(join(HERE, "hub", "gaveta.js"), "utf8")],
     ["/hub/media-upload.js", await readFile(join(HERE, "assembly", "editor", "media-upload.js"), "utf8")],
   ]);
   const cleanupPage = await readFile(join(HERE, "page.html"), "utf8");
+  const cleanupStudioCss = editorUi === "studio" ? await readFile(join(HERE, "studio.css"), "utf8") : undefined;
   let boundPort = opts.port ?? 7788;
   const allowPaidModel = opts.allowPaidModel === true;
   const allowPaidVisual = opts.allowPaidVisual === true;
   const templatesRoot = opts.templatesRoot ?? join(opts.providerConfigDir ?? homedir(), ".decupa", "templates");
   const templates = createTemplateRuntime(templatesRoot, {
+    editorUi,
+    // Com projeto fixo, "/" leva à Montagem; senão, ao hub de Projetos.
+    voltar: opts.projectId ? "Montagem" : "Projetos",
+    getMedia: media ? id => media.getMedia(id) : undefined,
     port: () => boundPort,
     originConfig: network,
     selectFn: opts.selectFn,
@@ -408,10 +450,24 @@ async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: strin
     allowVisual: allowPaidVisual,
   });
 
+  // As rotas legadas podem abrir/criar outro Projeto por ação explícita.
+  // Vincula somente esse diretório, sem transformar o pai em raiz de busca.
+  const projectBindings = new Map<string, Promise<void>>();
+  const bindProject = opts.ledgerScope === "project" ? async (dir: string): Promise<void> => {
+    if (resolve(dir) === ledger.projectDir) return;
+    let binding = projectBindings.get(dir);
+    if (!binding) {
+      binding = initializeResourceLedger({ root: env.DECUPA_MEDIA_ROOT ?? dir, projectDir: dir, now: opts.now, env }).then(() => undefined);
+      projectBindings.set(dir, binding);
+    }
+    await binding;
+  } : undefined;
+  const projectCleanup = createProjectCleanupRoutes({ ledger, projectsRoot, now: opts.now, env, editorUi });
   const registry = createProjectRuntimeRegistry({
     projectsRoot,
     now: opts.now,
     createRuntime: async ({ id, dir, prefix, kind }) => {
+      await bindProject?.(dir);
       if (kind === "cleanup") {
         const manifest = await readSourceManifest(dir);
         if (!manifest?.path) throw new Error("manifesto da Limpeza sem caminho da Mídia");
@@ -420,14 +476,21 @@ async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: strin
           providerConfigDir: opts.providerConfigDir, fetchImpl: opts.fetchImpl, env,
           now: opts.now, speech: opts.speech, triageFn: opts.triageFn, autoStart: opts.autoStart,
           speechRuntime,
-          exec, coordinator, visualEnv, visualDir, readStored, loadStored: globalLoadStored,
+          exec, coordinator: coordinatorForProject(coordinator, dir), visualEnv, visualDir, readStored, loadStored: globalLoadStored,
           page: cleanupPage,
+          studioCss: cleanupStudioCss,
         });
         return {
-          handle: async (req, res) => { cleanupSetup.startIngest(); return cleanupSetup.runtime.handle(req, res); },
+          handle: async (req, res) => {
+            // Entrega de um plano persistido não reinicia o ingest ao abrir o runtime.
+            const outputRequest = /^\/jobs\/[^/]+\/(?:export|cancel|download)(?:\/|\?|$)/.test(req.url ?? "");
+            if (!outputRequest) cleanupSetup.startIngest();
+            return cleanupSetup.runtime.handle(req, res);
+          },
           onJevDisabled: cleanupSetup.onJevDisabled,
           isBusy: cleanupSetup.runtime.isBusy,
-          close: async () => { await cleanupSetup.runtime.close(); },
+          activity: cleanupSetup.activity,
+          close: cleanupSetup.close,
         };
       }
       const setup = await createAssemblyProjectRuntime({
@@ -437,7 +500,7 @@ async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: strin
         inputs: id === opts.projectId ? opts.inputs : undefined,
         speechRuntime,
         exec,
-        coordinator,
+        coordinator: coordinatorForProject(coordinator, dir),
         visualEnv,
         visualDir,
         readStored,
@@ -445,6 +508,7 @@ async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: strin
         projectPathJs,
         editReservationUiJs,
         pageCss,
+        studioCss,
         pageJs,
         media,
         teamMode,
@@ -457,6 +521,7 @@ async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: strin
       return {
         handle: setup.runtime.handle,
         isBusy: setup.runtime.isBusy,
+        activity: setup.runtime.activity,
         onJevDisabled: () => cancelAssemblyFillerNotes(dir),
         close: async () => {
           await setup.runtime.close();
@@ -485,30 +550,37 @@ async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: strin
         res.end(hubCss);
         return;
       }
+      if (req.method === "GET" && url.pathname === "/hub/studio.css" && hubStudioCss !== undefined) {
+        res.writeHead(200, { "content-type": "text/css; charset=utf-8", "cache-control": "no-store" });
+        res.end(hubStudioCss);
+        return;
+      }
       const hubScript = req.method === "GET" ? hubScripts.get(url.pathname) : undefined;
       if (hubScript !== undefined) {
         res.writeHead(200, { "content-type": "application/javascript; charset=utf-8", "cache-control": "no-store" });
         res.end(hubScript);
         return;
       }
+      if (await projectCleanup.handle(req, res, url)) return;
       if (url.pathname === "/api/projects") {
         if (req.method !== "GET") {
           sendJson(res, { error: "método inválido" }, 405);
           return;
         }
-        const entries = await listProjectRootEntries(projectsRoot, opts.now);
+        const entries = await listProjectRootEntries(projectsRoot, opts.now, { runtime: registry.activity, ...await readCoordinatorActivity(coordinator), env });
         sendJson(res, entries.map(project => ({
           id: project.id,
           nome: project.displayName,
           fluxo: project.flow,
           atualizadoEm: project.updatedAt,
           reserva: project.reservation,
+          ...(project.activity ? { atividade: project.activity } : {}),
           ...(project.problem ? { problema: project.problem } : {}),
         })));
         return;
       }
       if (media && await media.handle(req, res)) return;
-      if (await providerVisual(req, res, { dir: visualDir, env: visualEnv, loadStored: globalLoadStored, invalidateStored: readStored.invalidate, fetchImpl: opts.fetchImpl, loadUser: () => readStored(visualDir), includeAssemblyTextNotice: false, onJevDisabled: () => registry.notifyJevDisabled() })) return;
+      if (await providerVisual(req, res, { dir: visualDir, env: visualEnv, loadStored: globalLoadStored, invalidateStored: readStored.invalidate, fetchImpl: opts.fetchImpl, loadUser: () => readStored(visualDir), includeAssemblyTextNotice: false, onJevDisabled: () => registry.notifyJevDisabled(), editorUi })) return;
       if (opts.providerConfigDir && await providerSetup(req, res, opts.providerConfigDir, readStored)) return;
       if (await templates.handleTemplates(req, res)) return;
       const projectNew = req.method === "POST" && (url.pathname === "/project/new" || /^\/projects\/[^/]+\/project\/new$/.test(url.pathname));
@@ -569,8 +641,8 @@ async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: strin
           sources.push(...await Promise.all(unique.map((mediaId) => sourceFromMedia(media!, mediaId, `src-${randomUUID()}`))));
         }
         const created = body.fluxo === "limpeza"
-          ? await createCleanupInProjectsRoot(projectsRoot, displayName, media!, mediaIds[0]!.toLowerCase(), opts.now)
-          : await createAssemblyInProjectsRoot(projectsRoot, displayName, sources);
+          ? await createCleanupInProjectsRoot(projectsRoot, displayName, media!, mediaIds[0]!.toLowerCase(), opts.now, bindProject)
+          : await createAssemblyInProjectsRoot(projectsRoot, displayName, sources, bindProject);
         sendJson(res, { id: created.id, url: created.url }, 201);
         return;
       }
@@ -580,7 +652,7 @@ async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: strin
         return;
       }
       if (isRootRequest && req.method === "GET") {
-        sendProjectRootPage(res, hubPage, requestIdentity(req), media !== undefined);
+        sendProjectRootPage(res, hubPage, requestIdentity(req), media !== undefined, media?.driveEnabled === true);
         return;
       }
       if (await registry.handle(req, res)) return;
@@ -602,18 +674,24 @@ async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: strin
   const port = typeof address === "object" && address ? address.port : (opts.port ?? 7788);
   boundPort = port;
 
+  const reconciliationAbort = new AbortController();
+  const reconciliation = reconcileProjectCleanups(ledger, { signal: reconciliationAbort.signal }).catch(error => { if (!(error instanceof CleanedResourceError)) throw error; }).then(() => ledger.reconcile({ signal: reconciliationAbort.signal })).catch(error => {
+    if (reconciliationAbort.signal.aborted && error === reconciliationAbort.signal.reason) ledger.cancelPendingReconciliation();
+    else ledger.markIncomplete(error);
+  });
   return {
     port,
     address: network.bindHost,
     jobId: opts.projectId ?? "",
     close: async () => {
+      reconciliationAbort.abort();
       const killed = exec instanceof SpawnExecutor ? exec.terminateAll() : Promise.resolve();
-      const runtimesClosed = registry.close();
+      const runtimesClosed = projectCleanup.close().then(() => registry.close());
       const speechClosed = speechRuntime.close();
       const mediaClosed = media?.close() ?? Promise.resolve();
       const authClosed = auth.close();
       const closed = new Promise<void>((resolveClosed) => { server.close(() => resolveClosed()); server.closeAllConnections(); });
-      await Promise.all([killed, runtimesClosed, speechClosed, mediaClosed, authClosed, closed]);
+      await Promise.all([killed, runtimesClosed, speechClosed, mediaClosed, authClosed, closed, reconciliation]);
     },
     killChildren: () => {
       if (exec instanceof SpawnExecutor) exec.killNow();
@@ -682,6 +760,8 @@ type CleanupProjectRuntimeOptions = {
   readStored: ReturnType<typeof createCredentialsReader>;
   loadStored: () => ReturnType<typeof readAnalysisCredentials>;
   page: string;
+  /** Só no studio: a página vira o shell derivado e o runtime serve esta CSS. */
+  studioCss?: string;
 };
 
 type CleanupProjectRuntimeSetup = {
@@ -689,7 +769,9 @@ type CleanupProjectRuntimeSetup = {
   jobId: string;
   exec: Executor;
   closeSpeech: () => Promise<void>;
+  close: () => Promise<void>;
   startIngest: () => void;
+  activity: () => RuntimeActivity;
   onJevDisabled: () => void | Promise<void>;
 };
 
@@ -706,15 +788,62 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
   const speechSetup = opts.speechRuntime
     ? { ...opts.speechRuntime.attach(workDir), closeSpeech: async () => undefined }
     : attachResidentSpeech({ dir: workDir, speech: opts.speech, executorInjected: Boolean(opts.executor) });
-  const { speech, closeSpeech } = speechSetup;
+  const closeSpeech = speechSetup.closeSpeech;
+  const speech = speechSetup.speech ? { ...speechSetup.speech,
+    coordinator: opts.prefix ? coordinatorForProject(speechSetup.speech.coordinator, workDir) : speechSetup.speech.coordinator,
+  } : undefined;
   const ingestAbort = new AbortController();
 
   const store = new JobStore();
   const job = store.create({ videoPath: input, workDir, id: stableCleanupJobId(workDir) });
   const pipelineJob: PipelineJob = { id: job.id, videoPath: input, workDir, signal: store.signal(job.id) };
-  // Sem sink: o traces nunca foi lido (sink morto); o tracer segue ativo
-  // para as etapas do pipeline, sem coletar eventos em memória.
-  const tracer = createTracer();
+  // A journal stays owned until its final append completes, including closes
+  // launched by the tracer (which deliberately does not await its sink).
+  const journals = new Set<OperationMetrics>();
+  const journalCloses = new Map<OperationMetrics, Promise<void>>();
+  const openJournal = (operation: string, operationId?: string): OperationMetrics => {
+    const metrics = createOperationMetrics({ dir: join(workDir, ".decupa", "metrics"),
+      operationId, metadata: { jobId: job.id, operation } });
+    journals.add(metrics);
+    return metrics;
+  };
+  const closeJournal = (metrics: OperationMetrics): Promise<void> => {
+    const existing = journalCloses.get(metrics);
+    if (existing) return existing;
+    const closed = metrics.close().finally(() => {
+      journals.delete(metrics);
+      journalCloses.delete(metrics);
+    });
+    journalCloses.set(metrics, closed);
+    return closed;
+  };
+  let closing: Promise<void> | undefined;
+  const traceWork = new Set<Promise<unknown>>();
+  // Each traced attempt has its own journal, including later cleanup replans.
+  const traceOperations = new Map<string, OperationMetrics>();
+  const sinkTracer = createTracer({ emit(event) {
+    let metrics = traceOperations.get(event.attemptId);
+    if (!metrics) {
+      metrics = openJournal(event.stage, event.attemptId);
+      traceOperations.set(event.attemptId, metrics);
+    }
+    metrics.emit("trace", event);
+    if (event.phase === "finished") {
+      traceOperations.delete(event.attemptId);
+      return closeJournal(metrics);
+    }
+  } });
+  const tracer: typeof sinkTracer = {
+    run(stage, work, options) {
+      // Replans can reach the tracer after awaiting their input files.
+      if (closing) return Promise.reject(new CancelledError());
+      const pending = sinkTracer.run(stage, work, options);
+      traceWork.add(pending);
+      const settled = (): void => { traceWork.delete(pending); };
+      void pending.then(settled, settled);
+      return pending;
+    },
+  };
 
   const cleanup = createCleanupPlanning({ job: pipelineJob, exec, tracer, store,
     env: opts.env ?? process.env, fetchImpl: opts.fetchImpl, providerConfigDir: opts.providerConfigDir, loadStored: opts.loadStored,
@@ -725,21 +854,36 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
   // a página passa a usá-lo quando o poll avisa (`audio: true`).
   let audioReady = false;
   let ingestInFlight = false;
+  let ingestFlight: Promise<void> | undefined;
 
   async function ingest(): Promise<void> {
+    const metrics = openJournal("ingest");
+    const ingestExec: Executor = { run: call => {
+      // Preflight helpers may omit a signal; shutdown still owns every call.
+      const signal = call.signal ?? pipelineJob.signal;
+      return metrics.tracer.run(`process:${basename(call.command)}`, async () => {
+        const result = await exec.run({ ...call, signal });
+        metrics.emit("process-call", { command: basename(call.command), code: result.code });
+        return result;
+      }, { signal });
+    } };
+    const ingestSpeech = speech ? { ...speech,
+      worker: instrumentSpeechWorker(speech.worker, metrics),
+      coordinator: instrumentCoordinator(speech.coordinator, metrics),
+    } : undefined;
     ingestInFlight = true;
     void ensureAudioProxy(pipelineJob, exec).then((ok) => { audioReady = ok; }, () => {});
     try {
-      await preflight(pipelineJob, exec);
+      await metrics.tracer.run("preflight", () => preflight(pipelineJob, ingestExec));
       const ingestResult = await runIngest(
         pipelineJob,
-        exec,
-        (stage) => store.setStage(job.id, stage),
+        ingestExec,
+        (stage) => { metrics.emit("stage", { stage }); store.setStage(job.id, stage); },
         (line) => store.setProgress(job.id, line),
-        tracer,
-        speech,
+        metrics.tracer,
+        ingestSpeech,
         ingestAbort.signal,
-        { requireSpeech: true, coordinator: opts.coordinator },
+        { requireSpeech: true, coordinator: instrumentCoordinator(opts.coordinator, metrics) },
       );
       if (ingestResult.warning) store.setWarning(job.id, ingestResult.warning);
       if (store.get(job.id)?.stage === "cancelled") return;
@@ -751,6 +895,9 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
       store.fail(job.id, error instanceof Error ? error.message : String(error));
     } finally {
       ingestInFlight = false;
+      const stage = store.get(job.id)?.stage;
+      metrics.emit("ingest-result", { stage, category: stage === "cancelled" ? "cancelled" : stage === "error" ? "error" : "ok" });
+      await closeJournal(metrics);
     }
   }
 
@@ -827,25 +974,47 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
   }
 
   let ingestStarted = false;
+  // O script da Limpeza é inline: o studio é o mesmo HTML com a meta e a CSS do studio.
+  const shell = opts.studioCss === undefined ? opts.page : withStudioShell(opts.page, projectUrl("studio.css", opts.prefix ?? ""));
   const runtime = createCleanupRuntime({
     input, workDir, displayName: opts.displayName, provider: opts.provider, providerConfigDir: opts.providerConfigDir,
     fetchImpl: opts.fetchImpl, visualEnv, exec, pipelineJob, job, store, cleanup, ingestAbort,
     audioReady: () => audioReady, loadStored: opts.loadStored,
     prefix: opts.prefix,
-    page: async () => withCleanupProject(withVisualNotice(opts.page.replace("window.__JOB__", JSON.stringify(job.id)), keyProviderState(visualEnv, await opts.loadStored(), false).notice), opts.prefix ?? ""),
+    page: async () => withCleanupProject(withVisualNotice(shell.replace("window.__JOB__", JSON.stringify(job.id)), keyProviderState(visualEnv, await opts.loadStored(), false).notice), opts.prefix ?? ""),
+    studioCss: opts.studioCss,
     replan, triageReply, triageRequestKey, otioClipsForPlan,
     coordinator: opts.coordinator, now: opts.now, identity: requestIdentity,
     busy: () => ingestInFlight || (ingestStarted && Boolean(store.get(job.id)?.stage
       && !["ready", "error", "cancelled"].includes(store.get(job.id)!.stage))),
   });
   let initialIngestStarted = false;
+  let ingestStartedAt: number | null = null;
   const startIngest = (): void => {
-    if (opts.autoStart === false || initialIngestStarted) return;
+    if (closing || opts.autoStart === false || initialIngestStarted) return;
     initialIngestStarted = true;
+    ingestStartedAt = (opts.now ?? Date.now)();
     ingestStarted = true;
-    void ingest();
+    ingestFlight = ingest();
   };
-  return { runtime, jobId: job.id, exec, closeSpeech, startIngest,
+  const close = (): Promise<void> => {
+    if (closing) return closing;
+    // Cancel before the first await; the app also stops executors and speech
+    // synchronously. Let producers emit their terminal events before draining.
+    const runtimeClosed = runtime.close();
+    closing = (async () => {
+      const results = await Promise.allSettled([runtimeClosed, ingestFlight]);
+      while (traceWork.size) await Promise.allSettled(traceWork);
+      await Promise.all([...journals].map(closeJournal));
+      const failure = results.find(result => result.status === "rejected");
+      if (failure?.status === "rejected") throw failure.reason;
+    })();
+    return closing;
+  };
+  return { runtime, jobId: job.id, exec, closeSpeech, close, startIngest,
+    activity: () => ({ busy: runtime.isBusy(), cancellable: ingestInFlight && !ingestAbort.signal.aborted,
+      startedAt: ingestInFlight ? ingestStartedAt : null,
+      operation: { stage: ingestStarted ? store.get(job.id)?.stage ?? "idle" : "idle", progress: store.get(job.id)?.progress, error: store.get(job.id)?.error } }),
     onJevDisabled: () => { cleanup.cancelNotes(); return cleanup.refreshNotes(); } };
 }
 
@@ -869,7 +1038,8 @@ async function startCleanupApp(opts: {
   const env = opts.env ?? process.env;
   const network = resolveHostConfig(hostConfig(env));
   assertSafeBind(network, Boolean(env.DECUPA_AUTH_PASSWORD));
-  const auth = await createAuthRuntime({ env, configDir: opts.providerConfigDir, network, now: opts.now });
+  const editorUi = editorUiFromEnv(env);
+  const auth = await createAuthRuntime({ env, configDir: opts.providerConfigDir, network, now: opts.now, editorUi });
   if (opts.providerConfigDir) await installCompanyCredentials(opts.providerConfigDir, opts.env ?? process.env);
   const input = resolve(opts.input);
   const exec = opts.executor ?? new SpawnExecutor();
@@ -885,10 +1055,11 @@ async function startCleanupApp(opts: {
   const readStored = createCredentialsReader();
   const loadStored = () => readAnalysisCredentials(process.cwd(), visualDir, readStored);
   const page = await readFile(join(HERE, "page.html"), "utf8");
+  const studioCss = editorUi === "studio" ? await readFile(join(HERE, "studio.css"), "utf8") : undefined;
   const workDir = opts.workDir ?? cleanupWorkDir(input);
   const setup = await createCleanupProjectRuntime({ ...opts, input, workDir, exec, coordinator,
-    visualEnv, visualDir, readStored, loadStored, page, speechRuntime });
-  const { runtime, jobId, closeSpeech, startIngest } = setup;
+    visualEnv, visualDir, readStored, loadStored, page, studioCss, speechRuntime });
+  const { runtime, jobId, closeSpeech, close: closeRuntime, startIngest } = setup;
   let boundPort = opts.port ?? 7788;
   const media = await configuredMediaRuntime(opts.env, opts.now);
 
@@ -907,7 +1078,7 @@ async function startCleanupApp(opts: {
       if (await auth.handlePublic(req, res, url)) return;
       if (!auth.authorize(req, res, url)) return;
       if (media && await media.handle(req, res)) return;
-      if (await providerVisual(req, res, { dir: visualDir, env: visualEnv, loadStored, invalidateStored: readStored.invalidate, fetchImpl: opts.fetchImpl, loadUser: () => readStored(visualDir), includeAssemblyTextNotice: false, onJevDisabled: setup.onJevDisabled })) return;
+      if (await providerVisual(req, res, { dir: visualDir, env: visualEnv, loadStored, invalidateStored: readStored.invalidate, fetchImpl: opts.fetchImpl, loadUser: () => readStored(visualDir), includeAssemblyTextNotice: false, onJevDisabled: setup.onJevDisabled, editorUi })) return;
       if (opts.providerConfigDir && await providerSetup(req, res, opts.providerConfigDir, readStored)) return;
       startIngest();
       const handled = await runtime.handle(req, res);
@@ -938,7 +1109,7 @@ async function startCleanupApp(opts: {
       // Tudo é iniciado antes do primeiro await: no `exit` só o trecho
       // síncrono roda, e é nele que os filhos recebem o sinal.
       const killed = exec instanceof SpawnExecutor ? exec.terminateAll() : Promise.resolve();
-      const runtimeClosed = runtime.close();
+      const runtimeClosed = closeRuntime();
       const mediaClosed = media?.close() ?? Promise.resolve();
       const authClosed = auth.close();
       const speechClosed = closeSpeech();
@@ -975,6 +1146,7 @@ export function withProjectDir(
     .replace('<meta name="decupa-media-enabled" content="">',
       () => `<meta name="decupa-media-enabled" content="${opts.mediaEnabled === true ? "true" : "false"}">`)
     .replace("__DECUPA_PROJECT_CSS__", projectUrl("page.css", prefix))
+    .replace("__DECUPA_STUDIO_CSS__", projectUrl("studio.css", prefix))
     .replace("__DECUPA_PROJECT_JS__", projectUrl("page.js", prefix));
 }
 
@@ -984,17 +1156,24 @@ export function withCleanupProject(page: string, prefix = ""): string {
     () => `<meta name="decupa-project-prefix" content="${prefix}">`);
 }
 
-async function loadAssemblyPageAssets(): Promise<{
+/**
+ * Um bootstrap (page.js) e dois shells: `DECUPA_EDITOR_UI` só troca o HTML e,
+ * no studio, acrescenta studio.css. page.css segue servido nas duas variantes.
+ */
+async function loadAssemblyPageAssets(editorUi: EditorUi): Promise<{
   page: string;
   projectPathJs: string;
   editReservationUiJs: string;
   pageCss: string;
+  studioCss?: string;
   pageJs: string;
 }> {
+  const studio = editorUi === "studio";
   return {
-    page: await readFile(join(HERE, "assembly", "page.html"), "utf8"),
+    page: await readFile(join(HERE, "assembly", studio ? "studio.html" : "page.html"), "utf8"),
     projectPathJs: await readFile(join(HERE, "project-path.js"), "utf8"),
     pageCss: await readFile(join(HERE, "assembly", "page.css"), "utf8"),
+    ...(studio ? { studioCss: await readFile(join(HERE, "assembly", "studio.css"), "utf8") } : {}),
     pageJs: await readFile(join(HERE, "assembly", "page.js"), "utf8"),
     editReservationUiJs: await readFile(join(HERE, "edit-reservation-ui.js"), "utf8"),
   };
@@ -1012,6 +1191,7 @@ async function createAssemblyProjectRuntime(opts: Omit<StartAppOptions, "port"> 
   projectPathJs: string;
   editReservationUiJs: string;
   pageCss: string;
+  studioCss?: string;
   pageJs: string;
   templatesRoot: string;
   port: () => number;
@@ -1054,6 +1234,7 @@ async function createAssemblyProjectRuntime(opts: Omit<StartAppOptions, "port"> 
         mediaEnabled: Boolean(opts.media),
       }), keyProviderState(opts.visualEnv, await loadStored()).notice),
       pageCss: opts.pageCss,
+      studioCss: opts.studioCss,
       pageJs: opts.pageJs,
       projectPathJs: opts.projectPathJs,
       editReservationUiJs: opts.editReservationUiJs,
@@ -1069,7 +1250,7 @@ async function createAssemblyProjectRuntime(opts: Omit<StartAppOptions, "port"> 
       describeClient: opts.describeClient ?? ((opts.allowPaidVisual || opts.providerConfigDir) ? transports.visualClient : undefined),
       resolveOperationDeps,
       fillerFetchImpl: opts.fetchImpl,
-      speech: speech.speech,
+      speech: speech.speech ? { ...speech.speech, coordinator: opts.prefix ? coordinatorForProject(speech.speech.coordinator, opts.dir) : speech.speech.coordinator } : undefined,
       coordinator: opts.coordinator,
       now: opts.now,
       identity: requestIdentity,
@@ -1103,11 +1284,12 @@ async function startAssemblyApp(opts: {
   fetchImpl?: typeof fetch;
   decisionLog?: (line: string) => void;
   speechRuntime?: ServerSpeechRuntime;
-}, sharedMedia?: MediaRuntime): Promise<AppHandle> {
+}, ledger: ResourceLedger, sharedMedia?: MediaRuntime): Promise<AppHandle> {
   const env = opts.env ?? process.env;
   const network = resolveHostConfig(hostConfig(env));
   assertSafeBind(network, Boolean(env.DECUPA_AUTH_PASSWORD));
-  const auth = await createAuthRuntime({ env, configDir: opts.providerConfigDir, network, now: opts.now });
+  const editorUi = editorUiFromEnv(env);
+  const auth = await createAuthRuntime({ env, configDir: opts.providerConfigDir, network, now: opts.now, editorUi });
   if (opts.providerConfigDir) {
     await installCompanyCredentials(opts.providerConfigDir, opts.env ?? process.env);
   }
@@ -1123,7 +1305,7 @@ async function startAssemblyApp(opts: {
   const speechRuntime = opts.speechRuntime ?? createServerSpeechRuntime({
     speech: opts.speech, executorInjected: Boolean(opts.executor), env, now: opts.now,
   });
-  const { page, projectPathJs, editReservationUiJs, pageCss, pageJs } = await loadAssemblyPageAssets();
+  const { page, projectPathJs, editReservationUiJs, pageCss, studioCss, pageJs } = await loadAssemblyPageAssets(editorUi);
   let boundPort = opts.port ?? 7788;
   const allowPaidModel = opts.allowPaidModel === true;
   const allowPaidVisual = opts.allowPaidVisual === true;
@@ -1142,6 +1324,7 @@ async function startAssemblyApp(opts: {
     projectPathJs,
     editReservationUiJs,
     pageCss,
+    studioCss,
     pageJs,
     media,
     teamMode,
@@ -1153,6 +1336,8 @@ async function startAssemblyApp(opts: {
   });
   const { runtime, project, loadStored, transports, speech, closeSpeech } = setup;
   const templates=createTemplateRuntime(templatesRoot,{
+    editorUi,voltar:"Montagem",
+    getMedia: media ? id => media.getMedia(id) : undefined,
     port:()=>boundPort,originConfig:network,selectFn:opts.selectFn,exec,speech,
     send:transports.textSend,visualClient:transports.visualClient,
     modelKey:transports.textKey,legacyModelKey:transports.legacyModelKey,legacyVisualCompatible:transports.legacyVisualCompatible,
@@ -1171,7 +1356,7 @@ async function startAssemblyApp(opts: {
       if (await auth.handlePublic(req, res, url)) return;
       if (!auth.authorize(req, res, url)) return;
       if (media && await media.handle(req, res)) return;
-      if (await providerVisual(req, res, { dir: visualDir, env: visualEnv, loadStored, invalidateStored: readStored.invalidate, fetchImpl: opts.fetchImpl, loadUser: () => readStored(visualDir), onJevDisabled: () => cancelAssemblyFillerNotes(dir) })) return;
+      if (await providerVisual(req, res, { dir: visualDir, env: visualEnv, loadStored, invalidateStored: readStored.invalidate, fetchImpl: opts.fetchImpl, loadUser: () => readStored(visualDir), onJevDisabled: () => cancelAssemblyFillerNotes(dir), editorUi })) return;
       if (opts.providerConfigDir && await providerSetup(req, res, opts.providerConfigDir, readStored)) return;
       if(await templates.handleTemplates(req,res))return;
       const handled = await runtime.handle(req, res);
@@ -1194,9 +1379,15 @@ async function startAssemblyApp(opts: {
   const port = typeof address === "object" && address ? address.port : (opts.port ?? 7788);
   boundPort = port;
 
+  const reconciliationAbort = new AbortController();
+  const reconciliation = reconcileProjectCleanups(ledger, { signal: reconciliationAbort.signal }).catch(error => { if (!(error instanceof CleanedResourceError)) throw error; }).then(() => ledger.reconcile({ signal: reconciliationAbort.signal })).catch(error => {
+    if (reconciliationAbort.signal.aborted && error === reconciliationAbort.signal.reason) ledger.cancelPendingReconciliation();
+    else ledger.markIncomplete(error);
+  });
   return {
     port, address: network.bindHost, jobId: project.id,
     close: async () => {
+      reconciliationAbort.abort();
       // Tudo é iniciado antes do primeiro await: no `exit` só o trecho
       // síncrono roda, e é nele que os filhos e o worker de fala morrem.
       const killed = exec instanceof SpawnExecutor ? exec.terminateAll() : Promise.resolve();
@@ -1206,7 +1397,7 @@ async function startAssemblyApp(opts: {
       const speechClosed = closeSpeech();
       const serverSpeechClosed = speechRuntime.close();
       const closed = new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections(); });
-      await Promise.all([killed, runtimeClosed, mediaClosed, authClosed, speechClosed, serverSpeechClosed, closed]);
+      await Promise.all([killed, runtimeClosed, mediaClosed, authClosed, speechClosed, serverSpeechClosed, closed, reconciliation]);
     },
     killChildren: () => {
       if (exec instanceof SpawnExecutor) exec.killNow();
