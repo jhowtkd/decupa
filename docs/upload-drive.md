@@ -48,10 +48,11 @@ Sem a chave, o campo do Drive fica escondido na interface e a API responde 503. 
 
 ## Retomada e falhas
 
-- O download usa Range e retoma do byte confirmado após queda de rede; "Tentar de novo" repete sem baixar tudo outra vez.
+- O download usa Range e retoma do byte confirmado após queda de rede. Falha passageira (rede, cota, erro do Drive) é tentada de novo sozinha no servidor até 3 vezes, com espera de 2 s, 10 s e 30 s, sempre do offset gravado. Só depois disso o item fica em falha; "Tentar de novo" repete sem baixar tudo outra vez.
 - Tamanho, MD5 do Drive, SHA-256 e ffprobe são conferidos antes de publicar. Divergência de integridade (422) descarta o parcial e bloqueia retry: escolha outro arquivo.
 - Cota do Google excedida (503) pede nova tentativa mais tarde. Arquivo sem link público responde 404 com a orientação.
 - Remover o item cancela a importação no servidor e apaga o parcial. O arquivo original no Drive nunca é alterado.
-- Falha de validação (mídia ilegível) mantém o estado para leitura do erro até o TTL de uploads (24 horas por padrão); downloads parados expiram e liberam o parcial.
+- Downloads parados expiram com o TTL de uploads (`DECUPA_UPLOAD_TTL_HOURS`, 24 horas por padrão) e liberam o parcial.
+- Importação em falha (inclusive mídia ilegível) mantém o estado e o parcial para leitura do erro e "Tentar de novo" por um prazo próprio (`DECUPA_UPLOAD_FAILED_TTL_HOURS`, 168 horas por padrão); vencido o prazo, o parcial em `.tmp/<id>` é apagado.
 
 Referências: [Drive API files.get](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/get), [download de arquivos](https://developers.google.com/workspace/drive/api/guides/manage-downloads), [restringir chaves de API](https://cloud.google.com/docs/authentication/api-keys#securing_an_api_key).

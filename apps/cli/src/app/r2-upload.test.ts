@@ -113,6 +113,25 @@ it("preserva o objeto quando a validação falha e permite cancelar explicitamen
   await expect.poll(() => f.staging.objects.size).toBe(0);
 });
 
+it("apaga do staging e da VPS a importação em failed vencida; recente permanece", async () => {
+  const f = await fixture(Buffer.from("isto não é mídia"));
+  const upload = await f.create();
+  const key = await f.uploaded(upload.id);
+  expect(await settled(f.app.base, upload.id)).toMatchObject({ estado: "failed" });
+  const path = join(f.root, ".tmp", upload.id, "state.json");
+  const state = JSON.parse(await readFile(path, "utf8"));
+  // Mais velha que o TTL de uploads (24 h), mas dentro do prazo de falhas (168 h).
+  state.atualizadoEm = Date.now() - 25 * 60 * 60 * 1000;
+  await writeFile(path, JSON.stringify(state));
+  await new Promise(resolve => setTimeout(resolve, 150));
+  expect(f.staging.objects.has(key)).toBe(true);
+  expect(await readdir(join(f.root, ".tmp"))).toContain(upload.id);
+  state.atualizadoEm = Date.now() - 169 * 60 * 60 * 1000;
+  await writeFile(path, JSON.stringify(state));
+  await expect.poll(() => f.staging.objects.has(key)).toBe(false);
+  await expect.poll(() => readdir(join(f.root, ".tmp"))).not.toContain(upload.id);
+});
+
 it("recupera uma exclusão pendente após reiniciar e conserva o recibo", async () => {
   const f = await fixture(await readFile(join(FIXTURES, "clip.mp4")));
   const upload = await f.create();

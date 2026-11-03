@@ -61,7 +61,7 @@ As quatro variáveis vazias mantêm o upload local. Configuração parcial imped
 - Depois de concluir o objeto, a importação continua no servidor mesmo se a aba fechar. Reselecionar o mesmo arquivo permite recuperar o resultado.
 - Falha de rede, falta de espaço ou mídia inválida preservam o objeto completo no R2. Tentar novamente repete a importação, sem reenviar o arquivo. Remover/cancelar explicitamente o envio autoriza apagar sua cópia temporária.
 - Envios multipart abandonados são abortados após o TTL de uploads (24 horas por padrão). Para cobrir quedas antes da persistência da sessão, mantenha também uma regra do bucket para **abortar uploads multipart incompletos após 7 dias** (padrão do R2).
-- Não configure uma regra geral para excluir objetos completos: ela poderia apagar um arquivo que a VPS ainda não conseguiu validar. Objetos completos com importação malsucedida ficam preservados até nova tentativa ou cancelamento.
+- Não configure uma regra geral para excluir objetos completos: ela poderia apagar um arquivo que a VPS ainda não conseguiu validar. Objetos completos com importação malsucedida ficam preservados até nova tentativa, cancelamento ou o prazo de falhas (`DECUPA_UPLOAD_FAILED_TTL_HOURS`, 168 horas por padrão), quando a VPS apaga o objeto do staging e o estado do envio.
 - Desativar R2 não interrompe o acervo já importado. Preserve as credenciais até terminar importações e limpezas pendentes.
 
 Referências: [URLs temporárias](https://developers.cloudflare.com/r2/api/s3/presigned-urls/), [multipart e retomada](https://developers.cloudflare.com/r2/objects/upload-objects/), [CORS](https://developers.cloudflare.com/r2/buckets/cors/), [ciclo de vida](https://developers.cloudflare.com/r2/buckets/object-lifecycles/).

@@ -15,6 +15,8 @@ function driveFixture(input: Buffer) {
   const starts: number[] = [];
   let failRead = false;
   let failAfter: number | null = null;
+  let cuts = { times: 0, bytes: 0 };
+  let served = 0;
   let gate: (() => Promise<void>) | null = null;
   let md5 = createHash("md5").update(input).digest("hex");
   let tamanho = input.length;
@@ -24,6 +26,8 @@ function driveFixture(input: Buffer) {
   let folderIsId = false;
   return {
     starts,
+    get served() { return served; },
+    set cuts(value: { times: number; bytes: number }) { cuts = { ...value }; },
     set failRead(value: boolean) { failRead = value; },
     set failAfter(value: number | null) { failAfter = value; },
     set gate(value: (() => Promise<void>) | null) { gate = value; },
@@ -48,10 +52,19 @@ function driveFixture(input: Buffer) {
       const body = input.subarray(start);
       async function* chunks() {
         if (gate) await gate();
+        if (cuts.times > 0) {
+          cuts.times--;
+          const part = body.subarray(0, Math.min(cuts.bytes, body.length));
+          served += part.length;
+          yield part;
+          throw new Error("conexão cortada");
+        }
         if (failAfter !== null) {
+          served += Math.min(failAfter, body.length);
           yield body.subarray(0, Math.min(failAfter, body.length));
           throw new Error("rede caiu");
         }
+        served += body.length;
         yield body;
       }
       return { restarted: false, total, body: chunks() };
@@ -62,13 +75,14 @@ function driveFixture(input: Buffer) {
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
-async function fixture(input: Buffer, env: Record<string, string | undefined> = {}) {
+// Sem esperas de retentativa por padrão: a falha aparece na hora.
+async function fixture(input: Buffer, env: Record<string, string | undefined> = {}, driveRetryDelaysMs: number[] = []) {
   const root = await mkdtemp(join(tmpdir(), "drive-upload-"));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
   const drive = driveFixture(input);
   let runtime: MediaRuntime;
   async function boot() {
-    runtime = await createMediaRuntime({ root, env, drive, cleanupIntervalMs: 20, log: () => {} });
+    runtime = await createMediaRuntime({ root, env, drive, driveRetryDelaysMs, cleanupIntervalMs: 20, log: () => {} });
     const server = createServer((req, res) => { void runtime.handle(req, res).then(handled => { if (!handled) { res.writeHead(404); res.end(); } }).catch(() => { res.writeHead(500); res.end(); }); });
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
     const address = server.address() as { port: number };
@@ -177,6 +191,35 @@ it("retoma o download do ponto da falha sem baixar tudo de novo", async () => {
   expect(f.drive.starts).toEqual([0, at]);
 });
 
+it("tenta de novo sozinho após quedas passageiras, retomando do offset gravado", async () => {
+  const input = await readFile(join(FIXTURES, "clip.mp4"));
+  const f = await fixture(input, {}, [10, 10, 10]);
+  const step = Math.floor(input.length / 4);
+  f.drive.cuts = { times: 2, bytes: step };
+  const upload = await f.importDrive();
+  // Nenhum POST /retry: o servidor retoma sozinho.
+  const result = await settled(f.app.base, upload.id);
+  expect(result.mediaId).toBe(createHash("sha256").update(input).digest("hex"));
+  expect(f.drive.starts).toEqual([0, step, 2 * step]);
+  expect(f.drive.served).toBeLessThan(1.1 * input.length);
+});
+
+it("esgota as tentativas automáticas e falha conservando parcial e offset", async () => {
+  const input = await readFile(join(FIXTURES, "clip.mp4"));
+  // Esperas maiores que o intervalo de consulta: o status lido no meio não antecipa a tentativa.
+  const f = await fixture(input, {}, [60, 60, 60]);
+  const step = Math.floor(input.length / 5);
+  f.drive.cuts = { times: 4, bytes: step };
+  const upload = await f.importDrive();
+  expect(await settled(f.app.base, upload.id)).toMatchObject({ estado: "failed" });
+  expect(f.drive.starts).toEqual([0, step, 2 * step, 3 * step]);
+  const failed = await (await fetch(`${f.app.base}/api/uploads/${upload.id}`)).json() as { offset: number };
+  expect(failed.offset).toBe(4 * step);
+  const state = JSON.parse(await readFile(join(f.root, ".tmp", upload.id, "state.json"), "utf8"));
+  expect(state.recebido).toBe(4 * step);
+  expect(await readFile(join(f.root, ".tmp", upload.id, "data"))).toEqual(input.subarray(0, 4 * step));
+});
+
 it("hash divergente falha a validação, descarta o parcial e bloqueia retry", async () => {
   const input = await readFile(join(FIXTURES, "clip.mp4"));
   const f = await fixture(input);
@@ -240,7 +283,7 @@ it("retoma sozinho o download em andamento após reiniciar", async () => {
   expect(f.drive.starts.at(-1)).toBe(at);
 });
 
-it("expira download parado e conserva falha para retry explícito", async () => {
+it("expira download parado e conserva falha dentro do prazo próprio", async () => {
   const input = await readFile(join(FIXTURES, "clip.mp4"));
   const f = await fixture(input, { DECUPA_UPLOAD_TTL_HOURS: "0" });
   let release!: () => void;
@@ -261,10 +304,29 @@ it("expira download parado e conserva falha para retry explícito", async () => 
   await settled(failed.app.base, second.id);
   const path = join(failed.root, ".tmp", second.id, "state.json");
   const state = JSON.parse(await readFile(path, "utf8"));
-  state.atualizadoEm = 0;
+  // Mais velha que o TTL de uploads (24 h), mas dentro do prazo de falhas (168 h).
+  state.atualizadoEm = Date.now() - 25 * 60 * 60 * 1000;
   await writeFile(path, JSON.stringify(state));
   await new Promise(resolve => setTimeout(resolve, 150));
   expect(await readdir(join(failed.root, ".tmp"))).toContain(second.id);
+});
+
+it("falha vencida expira com o parcial; falha recente permanece", async () => {
+  const input = await readFile(join(FIXTURES, "clip.mp4"));
+  const f = await fixture(input);
+  const at = Math.floor(input.length / 2);
+  f.drive.failAfter = at;
+  const old = await f.importDrive();
+  const recent = await f.importDrive("https://drive.google.com/file/d/IdOutro456/view");
+  expect(await settled(f.app.base, old.id)).toMatchObject({ estado: "failed" });
+  expect(await settled(f.app.base, recent.id)).toMatchObject({ estado: "failed" });
+  const path = join(f.root, ".tmp", old.id, "state.json");
+  const state = JSON.parse(await readFile(path, "utf8"));
+  state.atualizadoEm = Date.now() - 169 * 60 * 60 * 1000;
+  await writeFile(path, JSON.stringify(state));
+  await expect.poll(() => readdir(join(f.root, ".tmp"))).not.toContain(old.id);
+  expect(await readdir(join(f.root, ".tmp"))).toContain(recent.id);
+  expect((await readFile(join(f.root, ".tmp", recent.id, "data"))).length).toBe(at);
 });
 
 it("rotas de outros transportes recusam o envio do Drive e vice-versa", async () => {
