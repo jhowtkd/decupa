@@ -21,6 +21,9 @@ const JSON_LIMIT = 1024 * 1024;
 const DEFAULT_MAX_GB = 20;
 const DEFAULT_PART_BYTES = 20 * 1024 * 1024;
 const DEFAULT_TTL_HOURS = 24;
+const DEFAULT_FAILED_TTL_HOURS = 168;
+// Espera antes de cada nova tentativa automática após falha passageira do Drive.
+const DRIVE_RETRY_DELAYS_MS = [2_000, 10_000, 30_000];
 
 type ImportStage = "download" | "validation";
 interface ImportQueueState {
@@ -256,6 +259,8 @@ export interface MediaRuntimeOptions {
   beforeRemoveUpload?: () => Promise<void>;
   staging?: R2Staging;
   drive?: DriveImport;
+  /** Gancho dos testes para encurtar a espera entre tentativas do Drive. */
+  driveRetryDelaysMs?: readonly number[];
 }
 
 /** FileHandle.write pode aceitar menos bytes do que o buffer pede. */
@@ -293,6 +298,8 @@ export async function createMediaRuntime(opts: MediaRuntimeOptions): Promise<Med
     positiveNumber(env.DECUPA_UPLOAD_PART_MB, DEFAULT_PART_BYTES / (1024 * 1024)) * 1024 * 1024,
   ));
   const ttlMs = nonNegativeNumber(env.DECUPA_UPLOAD_TTL_HOURS, DEFAULT_TTL_HOURS) * 60 * 60 * 1000;
+  const failedTtlMs = nonNegativeNumber(env.DECUPA_UPLOAD_FAILED_TTL_HOURS, DEFAULT_FAILED_TTL_HOURS) * 60 * 60 * 1000;
+  const driveRetryDelays = opts.driveRetryDelaysMs ?? DRIVE_RETRY_DELAYS_MS;
   await mkdir(pool, { recursive: true });
   await mkdir(temporary, { recursive: true });
   await mkdir(completed, { recursive: true });
@@ -320,6 +327,7 @@ export async function createMediaRuntime(opts: MediaRuntimeOptions): Promise<Med
   let closing = false;
   let cleanupTask: Promise<void> | undefined;
   let cleanupRequested = false;
+  const driveRetries = new Map<string, ReturnType<typeof setTimeout>>();
 
   function trackImport(id: string, job: ImportJob): void {
     imports.set(id, job);
@@ -885,15 +893,19 @@ export async function createMediaRuntime(opts: MediaRuntimeOptions): Promise<Med
   }
 
   // Download do Drive com retomada por Range. Falha de rede preserva o
-  // parcial e o offset; falha de integridade (422) descarta o parcial.
+  // parcial e o offset e é tentada de novo sozinha antes de virar failed;
+  // falha de integridade (422) descarta o parcial.
   // A conferência de espaço desconta o que já foi baixado.
-  function startDriveImport(id: string): void {
+  function startDriveImport(id: string, attempt = 0): void {
     if (closing || shared.jobs.has(id)) return;
+    clearTimeout(driveRetries.get(id));
+    driveRetries.delete(id);
     const controller = new AbortController();
     const { signal } = controller;
     let received = 0;
     let file: FileHandle | null = null;
     let releaseDownload: (() => void) | undefined;
+    let retryIn: number | undefined;
     const task = (async () => {
       try {
         const state = await withUploadLock(id, async () => {
@@ -993,6 +1005,15 @@ export async function createMediaRuntime(opts: MediaRuntimeOptions): Promise<Med
             current.recebido = 0;
           } else {
             current.recebido = received;
+            // Falha passageira: nova tentativa automática a partir do offset
+            // gravado; só depois das esperas vira failed e pede retry explícito.
+            if (attempt < driveRetryDelays.length) {
+              retryIn = driveRetryDelays[attempt];
+              current.fila = { etapa: "download", estado: "waiting", posicao: 1 };
+              current.atualizadoEm = now();
+              await writeState(id, current);
+              return;
+            }
           }
           current.drive.phase = "failed";
           current.drive.status = status;
@@ -1008,6 +1029,17 @@ export async function createMediaRuntime(opts: MediaRuntimeOptions): Promise<Med
       }
     })().catch(() => log(`falha na importação do Drive ${id}`, new Error("a importação pode ser retomada")));
     trackImport(id, { task, controller });
+    // Agenda depois que o job sai da lista; um retry explícito ou cancelamento
+    // no intervalo prevalece (o próximo início relê o estado).
+    void task.then(() => {
+      if (retryIn === undefined || closing) return;
+      const timer = setTimeout(() => {
+        driveRetries.delete(id);
+        startDriveImport(id, attempt + 1);
+      }, retryIn);
+      timer.unref?.();
+      driveRetries.set(id, timer);
+    });
   }
 
   function checkedParts(state: UploadState, parts: StagingPart[]): StagingPart[] {
@@ -1082,6 +1114,10 @@ export async function createMediaRuntime(opts: MediaRuntimeOptions): Promise<Med
 
   async function cleanExpired(localOnly = false): Promise<void> {
     const cutoff = now() - ttlMs;
+    const failedCutoff = now() - failedTtlMs;
+    // Falha aguarda retry explícito até o prazo próprio; o resto segue o TTL.
+    const expired = (state: UploadState) => state.atualizadoEm
+      <= (state.drive?.phase === "failed" || state.r2?.phase === "failed" ? failedCutoff : cutoff);
     for (const entry of await readdir(temporary, { withFileTypes: true })) {
       if (!entry.isDirectory() || !uploadId(entry.name)) continue;
       const state = await readFile(join(temporary, entry.name, "state.json"), "utf8")
@@ -1124,18 +1160,24 @@ export async function createMediaRuntime(opts: MediaRuntimeOptions): Promise<Med
       }
       // Sob o lock do envio: uma parte chegando agora não pode ter a pasta
       // apagada no meio da escrita.
-      if (state && state.atualizadoEm <= cutoff) {
+      if (state && expired(state)) {
         await withUploadLock(entry.name, async () => {
           const current = await readState(entry.name).catch(() => null);
-          if (current && current.atualizadoEm <= cutoff) {
+          if (current && expired(current)) {
             if (current.drive) {
-              // Falha aguarda retry explícito; download parado expira com o parcial.
-              if (current.drive.phase !== "downloading") return;
+              // Download parado ou falha vencida expira com o parcial.
+              if (current.drive.phase !== "downloading" && current.drive.phase !== "failed") return;
               shared.jobs.get(entry.name)?.controller.abort();
               await removeUpload(entry.name);
               return;
             }
             if (current.r2) {
+              // Objeto completo cuja importação falhou: o prazo autoriza apagá-lo.
+              if (current.r2.phase === "failed" && staging) {
+                await staging.delete(current.r2.key);
+                await removeUpload(entry.name);
+                return;
+              }
               if (current.r2.phase !== "uploading" || !staging) return;
               // Um objeto completo ainda não validado não deve ser apagado.
               if (await staging.head(current.r2.key)) {
@@ -1489,6 +1531,7 @@ export async function createMediaRuntime(opts: MediaRuntimeOptions): Promise<Med
       closing = true;
       shutdown.abort();
       clearInterval(interval);
+      for (const timer of driveRetries.values()) clearTimeout(timer);
       for (const job of imports.values()) job.controller.abort();
       staging?.close?.();
       await Promise.allSettled([...imports.values()].map(job => job.task));
