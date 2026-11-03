@@ -1,19 +1,24 @@
 # Plataformas suportadas e cobertura de CI
 
 O alvo de certificação do servidor é **Linux, Ubuntu 24.04, na VPS/Docker**.
-O workflow ordinário [ci.yml](../.github/workflows/ci.yml) executa lint,
-typecheck, smoke, a suíte JavaScript/TypeScript completa e os testes Python
-com mocks em Linux, macOS e Windows a cada PR e push em `main`. Os testes
-Python do render também rodam em Linux e macOS (dependem de `ps` e sinais
-POSIX). A certificação exige o job correspondente verde; configurar um job
-não é evidência de aprovação. O job do Windows roda só como sinal informativo:
-Windows nativo não é suportado e a falha desse job não reprova o run.
+A cada PR e push em `main`, a suíte básica ([ci-suite.yml](../.github/workflows/ci-suite.yml):
+lint, typecheck, smoke, a suíte JavaScript/TypeScript completa e os testes
+Python com mocks) roda em dois workflows:
+
+- [ci.yml](../.github/workflows/ci.yml): Linux (Boat CI) mais o e2e. Só ele
+  decide se o CI do commit passou.
+- [ci-plataformas.yml](../.github/workflows/ci-plataformas.yml): macOS e
+  Windows, nos runners do GitHub. Informativo: não altera a conclusão do `ci`.
+
+Os testes Python do render também rodam em Linux e macOS (dependem de `ps` e
+sinais POSIX). A certificação exige o job correspondente verde; configurar um
+job não é evidência de aprovação.
 
 | Ambiente | Estatuto | Cobertura e pendências |
 | --- | --- | --- |
 | Linux / Ubuntu 24.04 | Alvo certificado do servidor VPS/Docker | Node 22 e FFmpeg do Ubuntu, mesma base do Dockerfile. A suíte ordinária inclui sincronismo AV, Drive/R2 e sidecars com mocks. Cada run registra as versões efetivas de Node, pnpm, Python, FFmpeg e ffprobe no log e no resumo do job. |
-| macOS | Uso local, com pendência conhecida | Mantém o job completo. O aceite histórico do setup está no [guia](setup/GUIA.md#6-situação-por-plataforma). A fila de preparação falhou no SHA auditado; isso continua pendente, sem diagnóstico de causa e sem dispensa do teste. |
-| Windows nativo | Não suportado | O job roda a suíte completa só como sinal informativo (`continue-on-error`). Para uso em máquina Windows, ver os limites no [guia de setup](setup/GUIA.md#6-situação-por-plataforma). |
+| macOS | Uso local, com pendência conhecida | Mantém o job completo no `ci-plataformas`, onde vermelho continua vermelho, mas não reprova o `ci`. O aceite histórico do setup está no [guia](setup/GUIA.md#6-situação-por-plataforma). A fila de preparação falhou no SHA auditado; isso continua pendente, sem diagnóstico de causa e sem dispensa do teste. |
+| Windows nativo | Não suportado | O job roda a suíte completa no `ci-plataformas` só como sinal informativo (`continue-on-error`): a falha não reprova nem esse workflow. Para uso em máquina Windows, ver os limites no [guia de setup](setup/GUIA.md#6-situação-por-plataforma). |
 | WSL2 | Avaliação sem homologação própria | O job Linux não certifica integração de caminhos, Python ou Resolve com o host Windows. Ver os limites no [guia de setup](setup/GUIA.md#6-situação-por-plataforma). |
 
 O CI básico usa fixtures FFmpeg/lavfi e mocks de fala/visão, sem credenciais
@@ -40,6 +45,29 @@ do Windows nativo, que saiu do suporte por decisão de 30/10/2026: ele continua
 rodando, mas não reprova o run. Falhas também reproduzidas no Linux são tratadas
 como falhas do alvo suportado. Nos sistemas suportados, um job vermelho permanece
 vermelho até correção; a triagem acima delimita a evidência e não o isenta.
+
+## Conclusão do CI só pelo Linux (03/11/2026)
+
+Até 03/11/2026 os três sistemas rodavam no mesmo workflow `ci`, e o
+`continue-on-error` cobria só o Windows. Duas consequências na `main`:
+
+- O macOS foi **cancelado**, não reprovado, nos runs
+  [449](https://github.com/jhowtkd/decupa/actions/runs/41670613639) e
+  [451](https://github.com/jhowtkd/decupa/actions/runs/41673468742): o job
+  nunca recebeu máquina (`runner_name` vazio, nenhum passo) e terminou 15 min
+  depois com a anotação "The job was not acquired by Runner of type hosted even
+  after multiple attempts", ao lado de "Due to capacity constraints, jobs
+  targeting macOS arm64 runners may experience longer queue times". Falta de
+  capacidade dos runners macOS do GitHub, não falha do código; mesmo assim o
+  cancelamento reprovou o `ci` com Linux e e2e verdes.
+- No [run 443](https://github.com/jhowtkd/decupa/actions/runs/41644720331)
+  (merge do #206) a falha real do Linux ficou ao lado da falha esperada do
+  Windows. A causa foi disco: o runner hospedado tinha 72 GB com 12 GiB livres,
+  e o `space.ts` exige 15 GiB, então 91 testes receberam 507; o e2e, no mesmo tipo de
+  runner com 12 GiB livres, não concluiu a exportação. O #209 (limpeza de disco) e o Boat CI resolveram.
+
+Desde então o `ci` contém só jobs Linux, e macOS e Windows vivem no
+`ci-plataformas`, com os mesmos passos do `ci-suite.yml`.
 
 ## Sincronismo no corte duro
 
