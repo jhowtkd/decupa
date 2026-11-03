@@ -308,3 +308,7 @@ nomeados. Faça backup de `decupa-config`, `decupa-projects` e `decupa-media`.
 
 O smoke test reproduzível está em `scripts/docker-smoke.sh`; ele constrói a
 variante CPU e exercita todos os pedidos pelo Caddy.
+
+O perfil Tailscale tem o seu em `scripts/tailscale-smoke.sh`: sobe o `decupa` e o
+`tailscale` com um Headscale descartável no lugar do control server e pede pela
+tailnet a partir de um segundo nó, sem chave real e sem HTTPS.
