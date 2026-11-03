@@ -1087,7 +1087,8 @@ export async function createMediaRuntime(opts: MediaRuntimeOptions): Promise<Med
     if (session.phase === "failed") {
       return { ...result, estado: "failed", error: session.error, status: session.status, offset: state.recebido };
     }
-    startDriveImport(id);
+    // Consulta não antecipa nem zera uma retentativa automática já agendada.
+    if (!driveRetries.has(id)) startDriveImport(id);
     return { ...result, estado: "importing", offset: state.recebido };
   }
 

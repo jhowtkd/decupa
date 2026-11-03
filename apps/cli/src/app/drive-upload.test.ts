@@ -206,7 +206,8 @@ it("tenta de novo sozinho após quedas passageiras, retomando do offset gravado"
 
 it("esgota as tentativas automáticas e falha conservando parcial e offset", async () => {
   const input = await readFile(join(FIXTURES, "clip.mp4"));
-  const f = await fixture(input, {}, [10, 10, 10]);
+  // Esperas maiores que o intervalo de consulta: o status lido no meio não antecipa a tentativa.
+  const f = await fixture(input, {}, [60, 60, 60]);
   const step = Math.floor(input.length / 5);
   f.drive.cuts = { times: 4, bytes: step };
   const upload = await f.importDrive();
