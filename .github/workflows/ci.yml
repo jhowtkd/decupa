@@ -5,9 +5,9 @@ on:
     branches: [main]
   pull_request:
 
-# Só Linux decide a conclusão deste workflow: é o alvo de produção
-# (VPS/Docker). macOS e Windows rodam a mesma suíte no ci-plataformas.yml,
-# que não afeta este resultado. Política em docs/plataformas-suportadas.md.
+# Só Linux: o Decupa roda em Linux, e o alvo de produção é a VPS/Docker. A
+# verificação de macOS e Windows saiu em 03/11/2026. Política em
+# docs/plataformas-suportadas.md.
 jobs:
   test:
     # Linux roda no Boat CI (Ubuntu 24.04, 4 vCPU/8 GB). Passos em ci-suite.yml.
