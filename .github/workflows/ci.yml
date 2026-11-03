@@ -19,7 +19,17 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+        # Linux roda no Boat CI (Ubuntu 24.04, 4 vCPU/8 GB). macOS e Windows
+        # continuam nos runners do GitHub: o Boat só oferece Linux.
+        include:
+          - os: ubuntu-24.04
+            runner: boat
+          - os: macos-latest
+            runner: macos-latest
+          - os: windows-latest
+            runner: windows-latest
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.runner }}
     # Windows nativo está fora do suporte: o job continua rodando como sinal,
     # mas a falha dele não reprova o run. Política em
     # docs/plataformas-suportadas.md.
@@ -111,7 +121,7 @@ jobs:
     # aqui) e a prévia sai do motor real, clonado do bundle do repositório sem
     # rede. O p95 medido é relatório; o teto de 100 ms vale no ambiente de
     # referência (docs/superpowers/evidence/2026-10-23-studio-ensaios.md).
-    runs-on: ubuntu-24.04
+    runs-on: boat
     # Acima do globalTimeout do Playwright (25 min): ele para sozinho e grava os
     # relatórios antes de o job ser cancelado.
     timeout-minutes: 40
