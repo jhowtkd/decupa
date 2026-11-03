@@ -626,13 +626,19 @@ it("não admite sobre-reserva quando Drive reinicia e trunca parcial durante sta
   deviceControl.pool = 71;
 
   const restart = blocked();
+  const download = blocked();
+  downloadRelease = download.release;
   const readEntered = blocked();
   const drive: DriveImport = {
     async metadata(fileId) { return { id: fileId, nome: "drive.mp4", tamanho: 100, mimeType: "video/mp4" }; },
     async read() {
       readEntered.enter();
       await restart.gate;
-      return { restarted: true, total: 100, body: (async function* () { yield Buffer.alloc(100); })() };
+      return { restarted: true, total: 100, body: (async function* () {
+        // Observe o truncate antes de permitir escrita e publicação do parcial.
+        await download.gate;
+        yield Buffer.alloc(100);
+      })() };
     },
     async listMedia() { return { items: [], ignorados: 0 }; },
   };
