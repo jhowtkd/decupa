@@ -122,6 +122,12 @@ it("quando o Drive ignora o Range, sinaliza recomeço", async () => {
   expect(result.restarted).toBe(true);
 });
 
+it("Range além do fim (416) vira recusa própria, não erro genérico", async () => {
+  const { fetchImpl } = driveFetch(() => new Response("", { status: 416 }));
+  const drive = createDriveImport({ DECUPA_DRIVE_API_KEY: "chave-1" }, fetchImpl)!;
+  await expect(drive.read(ID, 12, 12)).rejects.toMatchObject({ status: 416, message: "o arquivo no Drive mudou durante a importação" });
+});
+
 it("quando o total muda no meio, falha a validação", async () => {
   const { fetchImpl } = driveFetch(() => new Response("xyz", { status: 206, headers: { "content-range": "bytes 0-2/99" } }));
   const drive = createDriveImport({ DECUPA_DRIVE_API_KEY: "chave-1" }, fetchImpl)!;

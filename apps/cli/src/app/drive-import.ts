@@ -118,6 +118,8 @@ async function throwDriveError(response: Response, fallback: string): Promise<ne
   if (response.status === 404) throw new DriveHttpError(404, "arquivo não encontrado no Drive ou sem link público");
   if (response.status === 403) throw new DriveHttpError(403, "o Google recusou o acesso (permissão ou cota)");
   if (response.status === 400) throw new DriveHttpError(400, "o Google recusou este arquivo; confira o link e a chave da API");
+  // Range além do fim: o arquivo no Drive ficou menor que o parcial gravado.
+  if (response.status === 416) throw new DriveHttpError(416, "o arquivo no Drive mudou durante a importação");
   throw new DriveHttpError(502, fallback);
 }
 
