@@ -2,8 +2,24 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { join, sep } from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+
+// Disco cheio só na publicação: o download termina e a escrita no acervo falha.
+const poolFull = vi.hoisted(() => ({ enabled: false }));
+vi.mock("node:fs/promises", async importOriginal => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    writeFile: vi.fn(async (...args: Parameters<typeof actual.writeFile>) => {
+      if (poolFull.enabled && String(args[0]).includes(`${sep}pool${sep}`)) {
+        throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+      }
+      return actual.writeFile(...args);
+    }),
+  };
+});
+
 import { FIXTURES } from "../../../../tests/fixtures/global-setup.ts";
 import { DriveHttpError } from "./drive-import.ts";
 import { createMediaRuntime, type MediaRuntime } from "./media-runtime.ts";
@@ -18,6 +34,7 @@ function driveFixture(input: Buffer) {
   let cuts = { times: 0, bytes: 0 };
   let served = 0;
   let gate: (() => Promise<void>) | null = null;
+  let onRead: ((start: number) => void) | null = null;
   let md5 = createHash("md5").update(input).digest("hex");
   let tamanho = input.length;
   let nome = "aula.mp4";
@@ -31,6 +48,7 @@ function driveFixture(input: Buffer) {
     set failRead(value: boolean) { failRead = value; },
     set failAfter(value: number | null) { failAfter = value; },
     set gate(value: (() => Promise<void>) | null) { gate = value; },
+    set onRead(value: ((start: number) => void) | null) { onRead = value; },
     set md5(value: string) { md5 = value; },
     set tamanho(value: number) { tamanho = value; },
     set nome(value: string) { nome = value; },
@@ -48,6 +66,7 @@ function driveFixture(input: Buffer) {
     },
     async read(_fileId: string, start: number, total: number) {
       starts.push(start);
+      onRead?.(start);
       if (failRead) throw new Error("rede caiu");
       const body = input.subarray(start);
       async function* chunks() {
@@ -73,7 +92,10 @@ function driveFixture(input: Buffer) {
 }
 
 const cleanups: (() => Promise<void>)[] = [];
-afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
+afterEach(async () => {
+  poolFull.enabled = false;
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
 
 // Sem esperas de retentativa por padrão: a falha aparece na hora.
 async function fixture(input: Buffer, env: Record<string, string | undefined> = {}, driveRetryDelaysMs: number[] = []) {
@@ -218,6 +240,45 @@ it("esgota as tentativas automáticas e falha conservando parcial e offset", asy
   const state = JSON.parse(await readFile(join(f.root, ".tmp", upload.id, "state.json"), "utf8"));
   expect(state.recebido).toBe(4 * step);
   expect(await readFile(join(f.root, ".tmp", upload.id, "data"))).toEqual(input.subarray(0, 4 * step));
+});
+
+it("falha na publicação depois do download completo não pede o Drive de novo e mantém o erro original", async () => {
+  const input = await readFile(join(FIXTURES, "clip.mp4"));
+  const f = await fixture(input, {}, [10, 10, 10]);
+  poolFull.enabled = true;
+  const upload = await f.importDrive();
+  expect(await settled(f.app.base, upload.id)).toMatchObject({ estado: "failed" });
+  const failed = await (await fetch(`${f.app.base}/api/uploads/${upload.id}`)).json() as { status: number; error: string; offset: number };
+  expect(failed).toMatchObject({ status: 507, error: "não há espaço suficiente no volume de Mídias", offset: input.length });
+  // Nenhuma tentativa automática: um Range a partir do total receberia 416.
+  await new Promise(resolve => setTimeout(resolve, 100));
+  expect(f.drive.starts).toEqual([0]);
+  // "Tentar de novo" com o parcial completo publica sem pedir o Drive de novo.
+  poolFull.enabled = false;
+  expect((await fetch(`${f.app.base}/api/uploads/${upload.id}/retry`, { method: "POST" })).status).toBe(202);
+  expect((await settled(f.app.base, upload.id)).mediaId).toBe(createHash("sha256").update(input).digest("hex"));
+  expect(f.drive.starts).toEqual([0]);
+});
+
+it("recusa 4xx do Drive sem tentar de novo; 416 descarta o parcial", async () => {
+  const input = await readFile(join(FIXTURES, "clip.mp4"));
+  const step = Math.floor(input.length / 4);
+  for (const { status, message, offset } of [
+    { status: 416, message: "o arquivo no Drive mudou durante a importação", offset: 0 },
+    { status: 403, message: "o Google recusou o acesso (permissão ou cota)", offset: step },
+    { status: 404, message: "arquivo não encontrado no Drive ou sem link público", offset: step },
+  ]) {
+    const f = await fixture(input, {}, [10, 10, 10]);
+    // Uma queda passageira e, na retomada, o Drive recusa.
+    f.drive.cuts = { times: 1, bytes: step };
+    f.drive.onRead = start => { if (start > 0) throw new DriveHttpError(status, message); };
+    const upload = await f.importDrive();
+    expect(await settled(f.app.base, upload.id), String(status)).toMatchObject({ estado: "failed" });
+    const failed = await (await fetch(`${f.app.base}/api/uploads/${upload.id}`)).json() as { status: number; error: string; offset: number };
+    expect(failed, String(status)).toMatchObject({ status, error: message, offset });
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(f.drive.starts, String(status)).toEqual([0, step]);
+  }
 });
 
 it("hash divergente falha a validação, descarta o parcial e bloqueia retry", async () => {

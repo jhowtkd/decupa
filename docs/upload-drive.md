@@ -48,7 +48,8 @@ Sem a chave, o campo do Drive fica escondido na interface e a API responde 503. 
 
 ## Retomada e falhas
 
-- O download usa Range e retoma do byte confirmado após queda de rede. Falha passageira (rede, cota, erro do Drive) é tentada de novo sozinha no servidor até 3 vezes, com espera de 2 s, 10 s e 30 s, sempre do offset gravado. Só depois disso o item fica em falha; "Tentar de novo" repete sem baixar tudo outra vez.
+- O download usa Range e retoma do byte confirmado após queda de rede. Queda passageira durante a transferência (rede, cota, erro 5xx do Drive), com o download ainda incompleto, é tentada de novo sozinha no servidor até 3 vezes, com espera de 2 s, 10 s e 30 s, sempre do offset gravado. Só depois disso o item fica em falha; "Tentar de novo" repete sem baixar tudo outra vez.
+- Recusa do Drive (403, 404, 416) e falha local ou da publicação (por exemplo, disco cheio) não são repetidas sozinhas: o item vai direto para falha com o erro original. 416 indica que o arquivo no Drive mudou e descarta o parcial. Com o download já completo, "Tentar de novo" publica o parcial sem pedir o Drive outra vez.
 - Tamanho, MD5 do Drive, SHA-256 e ffprobe são conferidos antes de publicar. Divergência de integridade (422) descarta o parcial e bloqueia retry: escolha outro arquivo.
 - Cota do Google excedida (503) pede nova tentativa mais tarde. Arquivo sem link público responde 404 com a orientação.
 - Remover o item cancela a importação no servidor e apaga o parcial. O arquivo original no Drive nunca é alterado.

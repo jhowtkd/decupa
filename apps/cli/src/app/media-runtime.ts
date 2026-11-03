@@ -892,9 +892,10 @@ export async function createMediaRuntime(opts: MediaRuntimeOptions): Promise<Med
     trackImport(id, { task, controller });
   }
 
-  // Download do Drive com retomada por Range. Falha de rede preserva o
-  // parcial e o offset e é tentada de novo sozinha antes de virar failed;
-  // falha de integridade (422) descarta o parcial.
+  // Download do Drive com retomada por Range. Queda na transferência ainda
+  // incompleta preserva o parcial e o offset e é tentada de novo sozinha antes
+  // de virar failed; 4xx do Drive e falhas locais ou da publicação vão direto
+  // para failed com o erro original. Integridade (422) e 416 descartam o parcial.
   // A conferência de espaço desconta o que já foi baixado.
   function startDriveImport(id: string, attempt = 0): void {
     if (closing || shared.jobs.has(id)) return;
@@ -903,6 +904,9 @@ export async function createMediaRuntime(opts: MediaRuntimeOptions): Promise<Med
     const controller = new AbortController();
     const { signal } = controller;
     let received = 0;
+    // Ligado só enquanto o Drive é pedido ou lido; o trabalho local entre os
+    // pedaços (gravar o parcial, persistir o progresso) fica de fora.
+    let transferring = false;
     let file: FileHandle | null = null;
     let releaseDownload: (() => void) | undefined;
     let retryIn: number | undefined;
@@ -938,16 +942,22 @@ export async function createMediaRuntime(opts: MediaRuntimeOptions): Promise<Med
           }
         }
         await withUploadLock(id, () => reserve(id));
-        const stream = await remote.read(state.drive.fileId, received, total, signal);
+        // Parcial completo (falha depois do download): não há o que pedir ao
+        // Drive, e um Range a partir do total receberia 416.
+        transferring = true;
+        const stream = received < total ? await remote.read(state.drive.fileId, received, total, signal) : null;
+        transferring = false;
         signal.throwIfAborted();
-        if (stream.restarted) {
+        if (stream?.restarted) {
           received = 0;
           sha = createHash("sha256");
           md5 = createHash("md5");
           await resetPartial(id, 0, signal);
         }
         let lastPersisted = received;
-        for await (const chunk of stream.body) {
+        transferring = true;
+        for await (const chunk of stream?.body ?? []) {
+          transferring = false;
           signal.throwIfAborted();
           const buffer = Buffer.from(chunk as Uint8Array);
           if (received + buffer.byteLength > total) throw new UploadHttpError(422, "tamanho da importação não confere");
@@ -965,7 +975,9 @@ export async function createMediaRuntime(opts: MediaRuntimeOptions): Promise<Med
               await writeState(id, current);
             });
           }
+          transferring = true;
         }
+        transferring = false;
         if (received !== total) throw new UploadHttpError(422, "importação incompleta");
         if (expectedMd5 && md5.digest("hex") !== expectedMd5) throw new UploadHttpError(422, "hash do Drive não confere");
         await file.sync();
@@ -995,19 +1007,22 @@ export async function createMediaRuntime(opts: MediaRuntimeOptions): Promise<Med
           if (closing || signal.aborted) return;
           const current = await readState(id).catch(() => null);
           if (!current?.drive || current.drive.phase === "canceling") return;
-          const fatal = (error instanceof UploadHttpError && error.status === 422)
-            || (error instanceof DriveHttpError && error.status === 422);
-          const status = error instanceof UploadHttpError || error instanceof DriveHttpError ? error.status : 502;
-          const message = error instanceof UploadHttpError || error instanceof DriveHttpError ? error.message
+          const known = error instanceof UploadHttpError || error instanceof DriveHttpError;
+          const noSpace = (error as NodeJS.ErrnoException | null)?.code === "ENOSPC";
+          const status = known ? error.status : noSpace ? 507 : 502;
+          const message = known ? error.message
+            : noSpace ? "não há espaço suficiente no volume de Mídias"
             : "não foi possível importar do Drive; tente novamente";
-          if (fatal) {
+          if (known && (status === 422 || status === 416)) {
             await rm(partialPath(id), { force: true });
             current.recebido = 0;
           } else {
             current.recebido = received;
-            // Falha passageira: nova tentativa automática a partir do offset
-            // gravado; só depois das esperas vira failed e pede retry explícito.
-            if (attempt < driveRetryDelays.length) {
+            // Queda passageira na transferência: nova tentativa automática a
+            // partir do offset gravado; só depois das esperas vira failed e
+            // pede retry explícito. Recusa do Drive (4xx) não se repete.
+            const refused = error instanceof DriveHttpError && status < 500;
+            if (transferring && !refused && received < current.tamanhoTotal && attempt < driveRetryDelays.length) {
               retryIn = driveRetryDelays[attempt];
               current.fila = { etapa: "download", estado: "waiting", posicao: 1 };
               current.atualizadoEm = now();
