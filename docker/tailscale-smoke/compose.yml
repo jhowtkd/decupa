@@ -1,0 +1,42 @@
+# Só para scripts/tailscale-smoke.sh: troca o control server da Tailscale por um
+# Headscale descartável e acrescenta um segundo nó, que pede pela tailnet.
+services:
+  tailscale:
+    depends_on:
+      headscale:
+        condition: service_started
+    environment:
+      TS_EXTRA_ARGS: --login-server=http://headscale:8080
+    volumes:
+      - ${DECUPA_TAILSCALE_SMOKE_SERVE:?}:/config:ro
+
+  headscale:
+    image: headscale/headscale:stable@sha256:11f81665e842809db9fe3006a38c56a66e968baa5abd4bac498e86445572b970
+    command: serve
+    volumes:
+      - ./docker/tailscale-smoke/headscale.yaml:/etc/headscale/config.yaml:ro
+      - headscale-lib:/var/lib/headscale
+      - headscale-run:/var/run/headscale
+
+  cliente:
+    image: tailscale/tailscale:stable
+    depends_on:
+      headscale:
+        condition: service_started
+    cap_add: [NET_ADMIN]
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      TS_HOSTNAME: cliente
+      TS_AUTHKEY: "${DECUPA_TAILSCALE_AUTHKEY:-}"
+      TS_EXTRA_ARGS: --login-server=http://headscale:8080
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "false"
+      TS_ACCEPT_DNS: "false"
+    volumes:
+      - cliente-state:/var/lib/tailscale
+
+volumes:
+  headscale-lib:
+  headscale-run:
+  cliente-state:

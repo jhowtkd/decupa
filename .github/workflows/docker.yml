@@ -13,6 +13,7 @@ on:
       - docker/**
       - scripts/docker-smoke.sh
       - scripts/tailscale-primeira-subida.sh
+      - scripts/tailscale-smoke.sh
       - .github/workflows/docker.yml
   workflow_dispatch:
 
@@ -25,8 +26,9 @@ jobs:
       - name: smoke do compose CPU
         run: bash scripts/docker-smoke.sh
 
-  # O perfil Tailscale não sobe aqui: o login exige uma chave da tailnet. A CI
-  # confere a composição; a subida real segue docs/implantacao-docker.md.
+  # Confere a composição do perfil Tailscale. O caminho até o decupa é provado
+  # em tailscale-serve; o HTTPS real exige uma chave da tailnet e segue
+  # docs/implantacao-docker.md.
   tailscale-config:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -52,6 +54,17 @@ jobs:
         run: |
           jq -e '.Web["${TS_CERT_DOMAIN}:443"].Handlers["/"].Proxy == "http://decupa:7788"' docker/tailscale/serve.json
           jq -e 'has("AllowFunnel") | not' docker/tailscale/serve.json
+
+  # Sobe o perfil com um Headscale no lugar do control server, sem chave real:
+  # o tailscale espera o healthcheck do decupa e o serve em espaço de usuário
+  # alcança decupa:7788 a partir de outro nó da tailnet. Sem HTTPS.
+  tailscale-serve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: serve alcança o decupa pela tailnet
+        run: bash scripts/tailscale-smoke.sh
 
   # Só o build da variante cuda. O runner não tem GPU, então o contêiner não é
   # executado aqui: a execução em GPU é manual (docs/implantacao-docker.md).
