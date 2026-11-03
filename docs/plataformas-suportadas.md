@@ -3,22 +3,20 @@
 O alvo de certificação do servidor é **Linux, Ubuntu 24.04, na VPS/Docker**.
 A cada PR e push em `main`, a suíte básica ([ci-suite.yml](../.github/workflows/ci-suite.yml):
 lint, typecheck, smoke, a suíte JavaScript/TypeScript completa e os testes
-Python com mocks) roda em dois workflows:
+Python com mocks) roda só em Linux, no [ci.yml](../.github/workflows/ci.yml):
+Ubuntu 24.04 no runner `boat` (Boat CI), mais o e2e no mesmo runner. Esse é o
+único workflow que verifica o código a cada commit. macOS e Windows não têm job
+de CI desde 03/11/2026 (ver [Verificação só em Linux](#verificação-só-em-linux-03112026)).
 
-- [ci.yml](../.github/workflows/ci.yml): Linux (Boat CI) mais o e2e. Só ele
-  decide se o CI do commit passou.
-- [ci-plataformas.yml](../.github/workflows/ci-plataformas.yml): macOS e
-  Windows, nos runners do GitHub. Informativo: não altera a conclusão do `ci`.
-
-Os testes Python do render também rodam em Linux e macOS (dependem de `ps` e
-sinais POSIX). A certificação exige o job correspondente verde; configurar um
-job não é evidência de aprovação.
+Os testes Python do render rodam no job Linux (dependem de `ps` e sinais
+POSIX). A certificação exige o job correspondente verde; configurar um job não
+é evidência de aprovação.
 
 | Ambiente | Estatuto | Cobertura e pendências |
 | --- | --- | --- |
 | Linux / Ubuntu 24.04 | Alvo certificado do servidor VPS/Docker | Node 22 e FFmpeg do Ubuntu, mesma base do Dockerfile. A suíte ordinária inclui sincronismo AV, Drive/R2 e sidecars com mocks. Cada run registra as versões efetivas de Node, pnpm, Python, FFmpeg e ffprobe no log e no resumo do job. |
-| macOS | Uso local, com pendência conhecida | Mantém o job completo no `ci-plataformas`, onde vermelho continua vermelho, mas não reprova o `ci`. O aceite histórico do setup está no [guia](setup/GUIA.md#6-situação-por-plataforma). A fila de preparação falhou no SHA auditado; isso continua pendente, sem diagnóstico de causa e sem dispensa do teste. |
-| Windows nativo | Não suportado | O job roda a suíte completa no `ci-plataformas` só como sinal informativo (`continue-on-error`): a falha não reprova nem esse workflow. Para uso em máquina Windows, ver os limites no [guia de setup](setup/GUIA.md#6-situação-por-plataforma). |
+| macOS | Sem verificação automática | Sem job de CI desde 03/11/2026: o Decupa roda em Linux. O aceite histórico do setup está no [guia](setup/GUIA.md#6-situação-por-plataforma). A fila de preparação falhou no SHA auditado; isso ficou sem diagnóstico de causa. |
+| Windows nativo | Não suportado | Fora do escopo desde 30/10/2026 e sem job de CI desde 03/11/2026. Para uso em máquina Windows, ver os limites no [guia de setup](setup/GUIA.md#6-situação-por-plataforma). |
 | WSL2 | Avaliação sem homologação própria | O job Linux não certifica integração de caminhos, Python ou Resolve com o host Windows. Ver os limites no [guia de setup](setup/GUIA.md#6-situação-por-plataforma). |
 
 O CI básico usa fixtures FFmpeg/lavfi e mocks de fala/visão, sem credenciais
@@ -40,11 +38,11 @@ testou `22bfd8a1e823fd026d91b4d07f931c82ee1d054f` em 17/10/2026:
 | Windows | 1 em `drive-upload.test.ts`, 6 em `r2-upload.test.ts`, 1 em `pipeline-sidecar.test.ts` | Registro histórico: lacunas de compatibilidade Windows, hoje fora do suporte. O resultado desse job sozinho não demonstra oito defeitos de produção na VPS. Drive/R2 e sidecar continuam obrigatórios e bloqueantes no job Linux. |
 
 Não se removem testes, não se usa `continue-on-error` e não se relaxa a
-tolerância AV para tornar verde um sistema suportado. A única exceção é o job
-do Windows nativo, que saiu do suporte por decisão de 30/10/2026: ele continua
-rodando, mas não reprova o run. Falhas também reproduzidas no Linux são tratadas
-como falhas do alvo suportado. Nos sistemas suportados, um job vermelho permanece
-vermelho até correção; a triagem acima delimita a evidência e não o isenta.
+tolerância AV para tornar verde um sistema suportado. Falhas também reproduzidas
+no Linux são tratadas como falhas do alvo suportado. Um job Linux vermelho
+permanece vermelho até correção; a triagem acima delimita a evidência e não o
+isenta. Os jobs de macOS e Windows dessa tabela não existem mais desde
+03/11/2026.
 
 ## Conclusão do CI só pelo Linux (03/11/2026)
 
@@ -66,8 +64,18 @@ Até 03/11/2026 os três sistemas rodavam no mesmo workflow `ci`, e o
   e o `space.ts` exige 15 GiB, então 91 testes receberam 507; o e2e, no mesmo tipo de
   runner com 12 GiB livres, não concluiu a exportação. O #209 (limpeza de disco) e o Boat CI resolveram.
 
-Desde então o `ci` contém só jobs Linux, e macOS e Windows vivem no
-`ci-plataformas`, com os mesmos passos do `ci-suite.yml`.
+Com o #211 o `ci` passou a conter só jobs Linux, e macOS e Windows foram para
+um workflow informativo, `ci-plataformas.yml`, com os mesmos passos do
+`ci-suite.yml`.
+
+## Verificação só em Linux (03/11/2026)
+
+Em 03/11/2026 Jhonatan decidiu: "o Decupa roda no Linux, então pode tirar essas
+conferências de Mac e do Windows". O `ci-plataformas.yml` foi removido, e o
+`ci-suite.yml` deixou de ter entradas e condições para macOS e Windows, sem
+mudar nenhum passo da suíte Linux. A verificação automática passa a ser só
+Linux: Ubuntu 24.04 no runner `boat`, nos jobs `test (ubuntu-24.04) / suíte` e
+`e2e` do `ci`. Windows nativo continua fora do escopo (decisão de 30/10/2026).
 
 ## Sincronismo no corte duro
 

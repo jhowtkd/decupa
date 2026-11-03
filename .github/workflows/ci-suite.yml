@@ -1,9 +1,8 @@
 name: ci-suite
 
-# Suíte básica (lint, typecheck, smoke, testes JS e Python com mocks) em um
-# sistema. Um só lugar para os passos: o ci.yml chama para o Linux, alvo de
-# produção e bloqueante; o ci-plataformas.yml chama para macOS e Windows, só
-# informativo. Cobertura e política por SO: docs/plataformas-suportadas.md.
+# Suíte básica (lint, typecheck, smoke, testes JS e Python com mocks) em Linux.
+# O ci.yml chama para o Ubuntu 24.04 do Boat CI, alvo de produção e bloqueante.
+# Cobertura e política por SO: docs/plataformas-suportadas.md.
 #
 # A suíte é portátil: os fixtures saem do FFmpeg (lavfi) e nada mais chama
 # `say`. O motor de condense não é clonado antes da suíte JS — os testes de
@@ -14,19 +13,14 @@ on:
   workflow_call:
     inputs:
       runner:
-        description: rótulo do runner (boat, macos-latest, windows-latest)
+        description: rótulo do runner Linux (boat)
         required: true
         type: string
-      informativo:
-        description: a falha do job não reprova o workflow que chamou
-        type: boolean
-        default: false
 
 jobs:
   suite:
     name: suíte
     runs-on: ${{ inputs.runner }}
-    continue-on-error: ${{ inputs.informativo }}
     # Chaves de IA vazias de propósito: nenhum teste pode depender de credencial
     # real, e tests/assembly-flow.test.ts exige que elas sejam falsy.
     env:
@@ -43,30 +37,18 @@ jobs:
       # parte dos runners Ubuntu do GitHub sobe com disco de 72 GB (~12 GiB
       # livres): sem isto, 91 testes falham com 507. Mesma limpeza do
       # build-cuda; runner próprio (self-hosted) fica intocado.
-      - name: liberar disco do runner (Linux)
-        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+      - name: liberar disco do runner
+        if: runner.environment == 'github-hosted'
         run: |
           df -h /
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           docker system prune -af
           df -h /
 
-      - name: instalar ffmpeg (Linux)
-        if: runner.os == 'Linux'
+      - name: instalar ffmpeg
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y ffmpeg
-
-      - name: instalar ffmpeg (macOS)
-        if: runner.os == 'macOS'
-        run: brew install ffmpeg
-
-      - name: instalar ffmpeg (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          choco install ffmpeg --no-progress -y
-          Add-Content $env:GITHUB_PATH 'C:\ProgramData\chocolatey\bin'
 
       - uses: pnpm/action-setup@v4
         with:
@@ -102,19 +84,17 @@ jobs:
 
       # Testes Python com mocks: não baixam modelo nem precisam dos venvs dos
       # sidecars (WhisperX, MediaPipe), só da biblioteca padrão.
-      # Um passo por comando: no Windows o pwsh só olha o código do último
-      # comando do script, e a falha da fala sumiria atrás do passo da visão.
+      # Um passo por comando, para a falha da fala não sumir atrás do passo da
+      # visão.
       - name: testes Python da fala
         run: python -m unittest discover -s services/speech -p "test_*.py"
 
       - name: testes Python da visão
         run: python -m unittest discover -s services/vision -p "test_*.py"
 
-      # O render importa o motor, clonado do bundle do repositório sem rede.
-      # Linux e macOS: a prova de recursos lê a árvore pelo `ps` e usa sinais
-      # POSIX. Windows continua com os testes JS e Python dos sidecars.
+      # O render importa o motor, clonado do bundle do repositório sem rede. A
+      # prova de recursos lê a árvore pelo `ps` e usa sinais POSIX.
       - name: testes Python do render
-        if: runner.os != 'Windows'
         run: |
           node scripts/setup.mjs --engine-only
           python -m unittest discover -s scripts -p "test_render_*.py"
