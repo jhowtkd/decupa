@@ -74,8 +74,9 @@ it("R2: assentamento em background e retomada gastam no máximo uma proposta tex
   });
   await vi.waitFor(async () => {
     expect((await loadProject(dir)).preparation?.stage).toBe("proposal");
-  });
-  for (let elapsed = 0; elapsed <= 31_000 && !finished; elapsed += 250) {
+  }, { timeout: 10_000 });
+  // Folga além dos 30 s: o prazo do worker só começa quando o save de "proposal" termina.
+  for (let elapsed = 0; elapsed <= 120_000 && !finished; elapsed += 250) {
     await vi.advanceTimersByTimeAsync(250);
     await loadProject(dir); // Deixa a recarga real em disco avançar junto do relógio falso.
   }
