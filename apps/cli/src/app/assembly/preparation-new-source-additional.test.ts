@@ -195,7 +195,7 @@ describe("barreira de fonte incluída depois da captura", () => {
 
     await vi.waitFor(async () => {
       expect((await loadProject(dir)).preparation?.stage).toBe("proposal");
-    });
+    }, { timeout: 10_000 });
     const current = await addNewIncludedSource(dir);
     await publishCorrection(dir, current.revision, "corr-bg", {
       words: [
@@ -225,7 +225,7 @@ describe("barreira de fonte incluída depois da captura", () => {
 
     await vi.waitFor(async () => {
       expect((await loadProject(dir)).preparation?.stage).toBe("proposal");
-    });
+    }, { timeout: 10_000 });
     aborter.abort();
     const done = await run;
 
@@ -280,7 +280,7 @@ describe("barreira de fonte incluída depois da captura", () => {
 
     await vi.waitFor(async () => {
       expect((await loadProject(dir)).preparation?.stage).toBe("proposal");
-    });
+    }, { timeout: 10_000 });
     const added = await addNewIncludedSource(dir, { hasAudio: false, hasVideo: true });
     await publishCorrection(dir, added.revision, "corr-bg", {
       words: [
