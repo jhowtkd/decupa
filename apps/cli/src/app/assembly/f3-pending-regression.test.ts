@@ -9,7 +9,7 @@ import { createResidentSpeechClient } from "@decupa/transcript";
 import { fixtureAssembly } from "./fixture.ts";
 import { blankProject, createAssemblyRuntime, publishCorrection } from "./routes.ts";
 import { createProject, loadProject } from "./store.ts";
-import { runPreparation } from "./preparation.ts";
+import { CORRECTION_SETTLE_TIMEOUT_MS, runPreparation } from "./preparation.ts";
 import type { Source } from "./types.ts";
 
 vi.mock("./analysis.ts", () => ({
@@ -75,8 +75,8 @@ it("R2: assentamento em background e retomada gastam no máximo uma proposta tex
   await vi.waitFor(async () => {
     expect((await loadProject(dir)).preparation?.stage).toBe("proposal");
   }, { timeout: 10_000 });
-  // Folga além dos 30 s: o prazo do worker só começa quando o save de "proposal" termina.
-  for (let elapsed = 0; elapsed <= 120_000 && !finished; elapsed += 250) {
+  // Folga além do teto de assentamento: o prazo do worker só começa quando o save de "proposal" termina.
+  for (let elapsed = 0; elapsed <= 4 * CORRECTION_SETTLE_TIMEOUT_MS && !finished; elapsed += 250) {
     await vi.advanceTimersByTimeAsync(250);
     await loadProject(dir); // Deixa a recarga real em disco avançar junto do relógio falso.
   }
