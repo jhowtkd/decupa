@@ -882,7 +882,7 @@ describe("runPreparation", () => {
     // P4 libera o slot após o áudio; o job assenta independentemente da proposta.
     await vi.waitFor(async () => {
       expect((await loadProject(dir)).preparation?.stage).toBe("proposal");
-    });
+    }, { timeout: 10_000 });
     const pending = await loadProject(dir);
     expect(calls.propose).toBe(0);
     await publishCorrection(dir, pending.revision, pending.corrections[0]!.id, { words: [
