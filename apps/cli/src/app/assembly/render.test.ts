@@ -153,22 +153,32 @@ it("concorrentes válido + inválido preservam referência válida (V1)", async 
   const assembly = await assemblyWithMedia(dir);
   const good: Executor = {
     async run(call) {
-      await new Promise((r) => setTimeout(r, 30));
       await writeTimelineReference(call);
       return { code: 0, stdout: "ok", stderr: "" };
     },
   };
+  let entered!: () => void;
+  const badEntered = new Promise<void>((r) => { entered = r; });
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
   const bad: Executor = {
     async run(call) {
+      entered();
+      await gate;
       const work = call.env?.CLAUDE_PROJECT_DIR ?? call.cwd ?? "";
       await writeFile(join(work, "reference.mp4"), "lixo");
       return { code: 0, stdout: "ok", stderr: "" };
     },
   };
-  const results = await Promise.allSettled([
-    renderAssembly(assembly, dir, good),
-    renderAssembly(assembly, dir, bad),
-  ]);
+  // A mesma montagem tem a mesma chave de cache: se o válido publicasse antes
+  // de o inválido consultar o cache, o inválido devolveria a prévia pronta
+  // (dois fulfilled). Com o inválido já no executor, ele passou do cache e
+  // ocupa a fila de mídia; o válido só publica depois que ele termina.
+  const badRun = renderAssembly(assembly, dir, bad);
+  await badEntered;
+  const goodRun = renderAssembly(assembly, dir, good);
+  release();
+  const results = await Promise.allSettled([goodRun, badRun]);
   expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
   expect(results.filter((r) => r.status === "rejected")).toHaveLength(1);
   const dest = join(dir, "rev-1", "reference.mp4");
