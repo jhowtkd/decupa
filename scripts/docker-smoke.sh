@@ -37,6 +37,22 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Chamada da API do produto: registra o status de cada passo e, quando falha,
+# o corpo da resposta, para o log do CI dizer qual pedido quebrou e por quê.
+api() {
+  local label="$1"; shift
+  local out status body
+  out="$(curl --silent --show-error -w '\n%{http_code}' "$@")"
+  status="${out##*$'\n'}"
+  body="${out%$'\n'*}"
+  echo "smoke: $label -> HTTP $status" >&2
+  if ((status < 200 || status >= 400)); then
+    echo "smoke: $label corpo: ${body:0:2000}" >&2
+    return 22
+  fi
+  printf '%s' "$body"
+}
+
 cd "$ROOT"
 env "${COMPOSE_ENV[@]}" "${COMPOSE[@]}" build --pull decupa
 env "${COMPOSE_ENV[@]}" "${COMPOSE[@]}" up -d
@@ -57,11 +73,11 @@ status="$(curl --silent --show-error --max-redirs 0 -D "$WORK/login.headers" -o 
   --data "{\"senha\":\"$SMOKE_PASSWORD\",\"nome\":\"Smoke\"}" -w '%{http_code}' "$BASE/login")"
 [[ "$status" == 303 ]] || { echo "login respondeu $status" >&2; exit 1; }
 
-created="$(curl --fail --silent -b "$COOKIE" -H 'Content-Type: application/json' \
+created="$(api "POST /project/new" -b "$COOKIE" -H 'Content-Type: application/json' \
   --data '{"nome":"Projeto Smoke","fluxo":"montagem"}' "$BASE/project/new")"
 project_id="$(node -e 'console.log(JSON.parse(process.argv[1]).id)' "$created")"
 project_url="${BASE}/projects/${project_id}/"
-curl --fail --silent -b "$COOKIE" "$project_url" >/dev/null
+api "GET projeto" -b "$COOKIE" "$project_url" >/dev/null
 
 # O fixture é criado dentro da imagem para não depender de FFmpeg no host.
 env "${COMPOSE_ENV[@]}" "${COMPOSE[@]}" exec -T decupa \
@@ -71,18 +87,18 @@ env "${COMPOSE_ENV[@]}" "${COMPOSE[@]}" exec -T decupa \
 env "${COMPOSE_ENV[@]}" "${COMPOSE[@]}" cp decupa:/tmp/decupa-smoke.mp4 "$WORK/fixture.mp4"
 
 size="$(wc -c < "$WORK/fixture.mp4")"
-upload="$(curl --fail --silent -b "$COOKIE" -H 'Content-Type: application/json' \
+upload="$(api "POST /api/uploads" -b "$COOKIE" -H 'Content-Type: application/json' \
   --data "{\"nome\":\"fixture.mp4\",\"tamanho\":$size}" "$BASE/api/uploads")"
 upload_id="$(node -e 'console.log(JSON.parse(process.argv[1]).id)' "$upload")"
 last=$((size - 1))
-published="$(curl --fail --silent -b "$COOKIE" -X PATCH \
+published="$(api "PATCH /api/uploads/:id" -b "$COOKIE" -X PATCH \
   -H "Content-Range: bytes 0-${last}/${size}" --data-binary "@$WORK/fixture.mp4" \
   "$BASE/api/uploads/$upload_id")"
 media_id="$(node -e 'console.log(JSON.parse(process.argv[1]).mediaId)' "$published")"
 
-revision="$(curl --fail --silent -b "$COOKIE" "${project_url}project" \
+revision="$(api "GET project" -b "$COOKIE" "${project_url}project" \
   | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).project.revision))')"
-added="$(curl --fail --silent -b "$COOKIE" -H 'Content-Type: application/json' \
+added="$(api "POST project/media" -b "$COOKIE" -H 'Content-Type: application/json' \
   --data "{\"baseRevision\":$revision,\"mediaId\":\"$media_id\"}" \
   "${project_url}project/media")"
 source_id="$(node -e 'console.log(JSON.parse(process.argv[1]).source.id)' "$added")"
