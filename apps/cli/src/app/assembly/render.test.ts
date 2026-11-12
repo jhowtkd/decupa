@@ -163,7 +163,9 @@ it("concorrentes válido + inválido preservam referência válida (V1)", async 
       return { code: 0, stdout: "ok", stderr: "" };
     },
   };
+  // Atribuído antes de o inválido ser disparado; o executor inválido depende disso.
   let goodRun!: Promise<string>;
+  let badRun: Promise<string> | undefined;
   const bad: Executor = {
     async run(call) {
       // A fila de mídia cobre só o executor: o válido ainda valida e publica
@@ -183,14 +185,17 @@ it("concorrentes válido + inválido preservam referência válida (V1)", async 
       goodEntered,
       goodRun.then(() => { throw new Error("render válido terminou sem chegar ao executor"); }),
     ]);
-    const badRun = renderAssembly(assembly, dir, bad);
-    await vi.waitFor(() => expect(mediaWork.waiting).toBeGreaterThanOrEqual(1), { timeout: 10_000 });
+    const waitingBefore = mediaWork.waiting;
+    badRun = renderAssembly(assembly, dir, bad);
+    await vi.waitFor(() => expect(mediaWork.waiting).toBeGreaterThan(waitingBefore), { timeout: 10_000 });
     release();
     const [goodResult, badResult] = await Promise.allSettled([goodRun, badRun]);
     expect(goodResult.status).toBe("fulfilled");
     expect(badResult.status).toBe("rejected");
   } finally {
     release();
+    // Não deixa render pendente ocupando a fila global para o próximo teste.
+    await Promise.allSettled([goodRun, badRun]);
   }
   const dest = join(dir, "rev-1", "reference.mp4");
   const { probe } = await import("@decupa/media");
