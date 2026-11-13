@@ -187,11 +187,19 @@ it("concorrentes válido + inválido preservam referência válida (V1)", async 
     ]);
     const waitingBefore = mediaWork.waiting;
     badRun = renderAssembly(assembly, dir, bad);
-    await vi.waitFor(() => expect(mediaWork.waiting).toBeGreaterThan(waitingBefore), { timeout: 10_000 });
+    // A espera corre contra o próprio render: se ele falhar antes da fila, o
+    // teste mostra o erro real na hora e a rejeição já tem quem a trate.
+    await Promise.race([
+      vi.waitFor(() => expect(mediaWork.waiting).toBeGreaterThan(waitingBefore), { timeout: 10_000 }),
+      badRun.then(() => { throw new Error("render inválido terminou sem entrar na fila"); }),
+    ]);
     release();
     const [goodResult, badResult] = await Promise.allSettled([goodRun, badRun]);
     expect(goodResult.status).toBe("fulfilled");
     expect(badResult.status).toBe("rejected");
+    // Rejeitado pela validação do artefato, não por outro motivo (ex.: o lixo
+    // gravado fora do diretório de trabalho do render).
+    expect(String((badResult as PromiseRejectedResult).reason)).toMatch(/prévia sem integridade/);
   } finally {
     release();
     // Não deixa render pendente ocupando a fila global para o próximo teste.
