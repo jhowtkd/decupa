@@ -124,20 +124,34 @@ export type TriageFrameExtractor = (videoPath: string) => Promise<TriageFrames>;
 
 const run = promisify(execFile);
 
-/** Fotogramas do proxy de triagem, um a cada 5 s, no máximo 60 por chamada (espaçados por igual). */
+const FRAME_SCALE = "scale='min(480,iw)':'min(480,ih)':force_original_aspect_ratio=decrease";
+
+/**
+ * Fotogramas do proxy de triagem, um a cada 5 s, no máximo 60 por chamada (espaçados por igual).
+ * Vídeo ou janela de poucos segundos não chega a cruzar o primeiro intervalo e o `fps=1/5`
+ * não emite nada: nesse caso o primeiro quadro é a reserva, para que um vídeo válido
+ * nunca fique sem imagem. Só um arquivo realmente vazio ou ilegível ainda falha.
+ */
 export const extractTriageFrames: TriageFrameExtractor = async (videoPath) => {
   const dir = await mkdtemp(join(tmpdir(), "decupa-triage-frames-"));
-  try {
+  const frameNames = async () => (await readdir(dir)).filter((name) => /^frame-\d+\.jpg$/.test(name)).sort();
+  const extractWith = async (filter: string, extra: string[]) => {
     try {
       await run("ffmpeg", [
-        "-v", "error", "-i", videoPath,
-        "-vf", `fps=1/${TRIAGE_FRAME_INTERVAL_SECONDS},scale='min(480,iw)':'min(480,ih)':force_original_aspect_ratio=decrease`,
+        "-v", "error", "-i", videoPath, "-vf", filter, ...extra,
         "-an", "-q:v", "5", join(dir, "frame-%04d.jpg"),
       ], { timeout: 120_000, maxBuffer: 1024 * 1024 });
     } catch (error) {
       throw new Error(`não consegui extrair fotogramas do vídeo da triagem: ${error instanceof Error ? error.message.split("\n")[0] : "ffmpeg falhou"}`);
     }
-    const names = (await readdir(dir)).filter((name) => /^frame-\d+\.jpg$/.test(name)).sort();
+  };
+  try {
+    await extractWith(`fps=1/${TRIAGE_FRAME_INTERVAL_SECONDS},${FRAME_SCALE}`, []);
+    let names = await frameNames();
+    if (names.length === 0) {
+      await extractWith(FRAME_SCALE, ["-frames:v", "1"]);
+      names = await frameNames();
+    }
     if (names.length === 0) throw new Error("a extração de fotogramas do vídeo da triagem não produziu nenhum quadro");
     const step = Math.max(1, Math.ceil(names.length / MAX_TRIAGE_FRAMES));
     const picked = names.filter((_, index) => index % step === 0);
@@ -172,7 +186,10 @@ export class OpenAiTriageModel implements TriageModel {
 
   private async ask(videoPath: string, instructions: string, text: string): Promise<string> {
     const { dataUrls, everySeconds } = await this.framesOf(videoPath);
-    const note = `Em vez do vídeo você recebe ${dataUrls.length} fotogramas dele, em ordem, um a cada ${everySeconds} segundos. ` +
+    const what = dataUrls.length === 1
+      ? "1 fotograma dele (o primeiro quadro; o trecho é curto)"
+      : `${dataUrls.length} fotogramas dele, em ordem, um a cada ${everySeconds} segundos`;
+    const note = `Em vez do vídeo você recebe ${what}. ` +
       "Eles dão só contexto visual; as unidades de fala abaixo são a referência.";
     return this.client.send([
       ...dataUrls.map((url) => ({ type: "image_url", image_url: { url } })),

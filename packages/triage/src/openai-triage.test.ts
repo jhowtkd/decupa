@@ -230,6 +230,17 @@ describe("OpenAiTriageModel", () => {
     expect(JSON.stringify(call.body)).not.toContain(KEY);
   });
 
+  it("com um único fotograma (trecho curto) o aviso ao modelo não fala em intervalo", async () => {
+    const corpos: Array<{ messages: Array<{ content: Array<{ type: string; text?: string }> }> }> = [];
+    const fetchImpl = (async (_url: string, init: RequestInit) => { corpos.push(JSON.parse(String(init.body))); return ok(); }) as typeof fetch;
+    const extractFrames: TriageFrameExtractor = async () => ({ dataUrls: ["data:image/jpeg;base64,AAAA"], everySeconds: 5 });
+    const model = new OpenAiTriageModel({ apiKey: KEY, fetchImpl, extractFrames });
+    await model.structure({ unitsBlock: "u001 oi", videoPath: "/x/curto.mp4" });
+    const text = corpos[0]!.messages[0]!.content.at(-1)!.text!;
+    expect(text).toContain("1 fotograma dele (o primeiro quadro; o trecho é curto)");
+    expect(text).not.toContain("um a cada");
+  });
+
   it("extrai os fotogramas uma vez por caminho de vídeo", async () => {
     const extract = vi.fn(fakeFrames);
     const model = new OpenAiTriageModel({ apiKey: KEY, fetchImpl: (async () => ok('{"claims":[],"candidates":[]}')) as typeof fetch, extractFrames: extract });
@@ -310,6 +321,16 @@ describe("extractTriageFrames (ffmpeg real)", () => {
       expect(out.dataUrls.length).toBeGreaterThanOrEqual(4);
       expect(out.dataUrls.length).toBeLessThanOrEqual(5);
       expect(out.dataUrls.every(u => u.startsWith("data:image/jpeg;base64,"))).toBe(true);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  }, 60_000);
+
+  it.each([2, 1, 0.5])("clipe curto de %s s ainda gera pelo menos um fotograma (o primeiro é a reserva do fps=1/5)", async (seconds) => {
+    const { dir, path } = await clip(seconds);
+    try {
+      const out = await extractTriageFrames(path);
+      expect(out.dataUrls).toHaveLength(1);
+      expect(out.dataUrls[0]!.startsWith("data:image/jpeg;base64,")).toBe(true);
+      expect(out.dataUrls[0]!.length).toBeGreaterThan(200);
     } finally { await rm(dir, { recursive: true, force: true }); }
   }, 60_000);
 

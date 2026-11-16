@@ -1,8 +1,10 @@
+import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { MAX_VIDEO_PAYLOAD_BYTES, parseSpeechIndex, OpenAiTriageModel, type StructureRequest } from "@decupa/triage";
+import { extractTriageFrames, MAX_VIDEO_PAYLOAD_BYTES, parseSpeechIndex, OpenAiTriageModel, type StructureRequest } from "@decupa/triage";
 import { runTriage } from "./triage.ts";
 import { defaultCutWindow, planTriageWindows, prepareTriageWindows } from "./triage-windows.ts";
 
@@ -446,4 +448,17 @@ describe("cancelamento no recorte de janela", () => {
       index: indice1h(fala(0, 3600)), videoPath, videoSha: "a".repeat(64), outDir: dir, cutWindow, signal: ac.signal,
     })).rejects.toMatchObject({ name: "CancelledError" });
   });
+});
+
+describe("janela curta recortada de verdade (ffmpeg real)", () => {
+  it.each([2, 1])("janela de %s s recortada pelo recortador real ainda entrega pelo menos um fotograma à triagem", async (segundos) => {
+    const dir = await diretorioTemporario("triage-janela-curta-");
+    const origem = join(dir, "origem.mp4");
+    await promisify(execFile)("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc=size=270x480:rate=5:duration=12", "-pix_fmt", "yuv420p", origem]);
+    const janela = join(dir, `janela-${segundos}.mp4`);
+    await defaultCutWindow(origem, janela, 4, segundos);
+    const quadros = await extractTriageFrames(janela);
+    expect(quadros.dataUrls.length).toBeGreaterThanOrEqual(1);
+    expect(quadros.dataUrls.every((u) => u.startsWith("data:image/jpeg;base64,"))).toBe(true);
+  }, 60_000);
 });
