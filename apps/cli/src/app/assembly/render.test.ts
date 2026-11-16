@@ -151,26 +151,60 @@ it("render inválido não substitui a prévia válida anterior (V1)", async () =
 it("concorrentes válido + inválido preservam referência válida (V1)", async () => {
   const dir = await mkdtemp(join(tmpdir(), "assembly-render-"));
   const assembly = await assemblyWithMedia(dir);
+  let entered!: () => void;
+  const goodEntered = new Promise<void>((r) => { entered = r; });
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
   const good: Executor = {
     async run(call) {
-      await new Promise((r) => setTimeout(r, 30));
+      entered();
+      await gate;
       await writeTimelineReference(call);
       return { code: 0, stdout: "ok", stderr: "" };
     },
   };
+  // Atribuído antes de o inválido ser disparado; o executor inválido depende disso.
+  let goodRun!: Promise<string>;
+  let badRun: Promise<string> | undefined;
   const bad: Executor = {
     async run(call) {
+      // A fila de mídia cobre só o executor: o válido ainda valida e publica
+      // fora dela. O inválido escreve depois que o válido publicou; se vazasse
+      // para dest, seria o último escritor e o probe final o acusaria.
+      await goodRun.catch(() => {});
       const work = call.env?.CLAUDE_PROJECT_DIR ?? call.cwd ?? "";
       await writeFile(join(work, "reference.mp4"), "lixo");
       return { code: 0, stdout: "ok", stderr: "" };
     },
   };
-  const results = await Promise.allSettled([
-    renderAssembly(assembly, dir, good),
-    renderAssembly(assembly, dir, bad),
-  ]);
-  expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
-  expect(results.filter((r) => r.status === "rejected")).toHaveLength(1);
+  // O válido entra primeiro e segura a fila de mídia; o inválido passa do
+  // cache (nada publicado ainda) e espera atrás dele na fila.
+  try {
+    goodRun = renderAssembly(assembly, dir, good);
+    await Promise.race([
+      goodEntered,
+      goodRun.then(() => { throw new Error("render válido terminou sem chegar ao executor"); }),
+    ]);
+    const waitingBefore = mediaWork.waiting;
+    badRun = renderAssembly(assembly, dir, bad);
+    // A espera corre contra o próprio render: se ele falhar antes da fila, o
+    // teste mostra o erro real na hora e a rejeição já tem quem a trate.
+    await Promise.race([
+      vi.waitFor(() => expect(mediaWork.waiting).toBeGreaterThan(waitingBefore), { timeout: 10_000 }),
+      badRun.then(() => { throw new Error("render inválido terminou sem entrar na fila"); }),
+    ]);
+    release();
+    const [goodResult, badResult] = await Promise.allSettled([goodRun, badRun]);
+    expect(goodResult.status).toBe("fulfilled");
+    expect(badResult.status).toBe("rejected");
+    // Rejeitado pela validação do artefato, não por outro motivo (ex.: o lixo
+    // gravado fora do diretório de trabalho do render).
+    expect(String((badResult as PromiseRejectedResult).reason)).toMatch(/prévia sem integridade/);
+  } finally {
+    release();
+    // Não deixa render pendente ocupando a fila global para o próximo teste.
+    await Promise.allSettled([goodRun, badRun]);
+  }
   const dest = join(dir, "rev-1", "reference.mp4");
   const { probe } = await import("@decupa/media");
   const info = await probe(dest);
