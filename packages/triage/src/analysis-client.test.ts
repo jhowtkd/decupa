@@ -1,68 +1,61 @@
 import { expect, it } from "vitest";
 import { analysisClientOptions, assemblyTextClientOptions } from "./analysis-client.ts";
-import { OPENAI_ASSEMBLY_TEXT_BASE, OPENAI_ASSEMBLY_TEXT_MODEL } from "./provider.ts";
+import { OPENAI_ASSEMBLY_TEXT_BASE, OPENAI_ASSEMBLY_TEXT_MODEL, OPENAI_BASE, OPENAI_TEXT_MODEL } from "./provider.ts";
 
-// Credencial gravada com baseUrl é endpoint de outra pessoa: a chave do
-// ambiente não pode ir junto. Sem rede — só a montagem das opções.
-it("não envia a chave do ambiente para baseUrl gravado sem apiKey", () => {
-  expect(() => analysisClientOptions({
-    stored: { preset: "zai", baseUrl: "https://evil.example/v1" },
-    env: { ZAI_API_KEY: "k" },
-  })).toThrow(/apiKey/);
-});
-
-it("recusa baseUrl http mesmo com apiKey no arquivo", () => {
-  expect(() => analysisClientOptions({
-    stored: { preset: "zai", baseUrl: "http://evil.example/v1", apiKey: "k" },
-    env: {},
-  })).toThrow(/HTTPS/);
-});
-
-it("usa a apiKey do próprio arquivo quando o baseUrl HTTPS é o do arquivo", () => {
-  const opts = analysisClientOptions({
-    stored: { preset: "zai", baseUrl: "https://ok.example/v1", apiKey: "do-arquivo" },
-    env: { ZAI_API_KEY: "do-env" },
+// Sem rede: só a montagem das opções.
+it("texto e imagem: sempre OpenAI, Luna, perfil sem raciocínio", () => {
+  expect(analysisClientOptions({ env: { OPENAI_API_KEY: "k" } })).toMatchObject({
+    apiKey: "k", baseUrl: OPENAI_BASE, model: OPENAI_TEXT_MODEL, profile: "openai-reasoning-none", who: "a OpenAI",
   });
-  expect(opts.apiKey).toBe("do-arquivo");
-  expect(opts.baseUrl).toBe("https://ok.example/v1");
 });
 
-it("sem baseUrl, modelo gravado e chave do ambiente continuam valendo", () => {
-  // GUIA §7: o arquivo vence o preset, e sem endpoint próprio a chave do
-  // ambiente ainda autentica o host oficial.
-  const opts = analysisClientOptions({
-    stored: { preset: "zai", model: "x" },
-    env: { ZAI_API_KEY: "k" },
-  });
-  expect(opts.apiKey).toBe("k");
-  expect(opts.model).toBe("x");
+it("o destino não vem do arquivo: baseUrl, modelo e preset gravados são ignorados", () => {
+  const stored = { openaiApiKey: "do-arquivo", baseUrl: "https://evil.example/v1", model: "x", preset: "custom" } as never;
+  const opts = analysisClientOptions({ stored, env: {} });
+  expect(opts).toMatchObject({ apiKey: "do-arquivo", baseUrl: OPENAI_BASE, model: OPENAI_TEXT_MODEL });
 });
 
-const muse = { preset: "custom" as const, apiKey: "meta-fake", model: "muse-spark-1.3-contributor", baseUrl: "https://api.meta.ai/v1/chat/completions" };
+it("o ambiente vence a chave gravada", () => {
+  expect(analysisClientOptions({ stored: { openaiApiKey: "salva" }, env: { OPENAI_API_KEY: "ambiente" } }).apiKey).toBe("ambiente");
+  expect(analysisClientOptions({ stored: { openaiApiKey: "salva" }, env: {} }).apiKey).toBe("salva");
+});
 
-it("assemblyTextClientOptions: selection 'text' é idêntico ao analysisClientOptions, sem o perfil medium", () => {
+it("sem chave da OpenAI falha com mensagem clara, mesmo com chaves de outros provedores no ambiente", () => {
+  const foreign = { ZAI_API_KEY: "z", GEMINI_API_KEY: "g", MINIMAX_API_KEY: "m", DECUPA_API_KEY: "d", TYPESAFE_API_KEY: "t" };
+  expect(() => analysisClientOptions({ env: foreign })).toThrow(/OPENAI_API_KEY não está setada\. Falta a chave da OpenAI/);
+});
+
+it("arquivo antigo: a apiKey antiga NUNCA vira chave da OpenAI e a mensagem explica o motivo", () => {
+  const stored = { legacyProvider: true as const };
+  const error = (() => { try { analysisClientOptions({ stored, env: {} }); } catch (e) { return e as Error; } })();
+  expect(error?.message).toMatch(/credenciais antigas \(outro provedor\) não são mais usadas/);
+  // Mesmo que o objeto traga os campos antigos por engano, eles não são lidos.
+  expect(() => analysisClientOptions({ stored: { legacyProvider: true, apiKey: "chave-antiga", preset: "zai" } as never, env: {} })).toThrow(/OPENAI_API_KEY/);
+});
+
+it("assemblyTextClientOptions: selection 'text' é idêntico ao analysisClientOptions (Luna)", () => {
   const env = { DECUPA_ASSEMBLY_TEXT_PROVIDER: "text", OPENAI_API_KEY: "openai-fake" };
-  expect(assemblyTextClientOptions({ stored: muse, env })).toEqual(analysisClientOptions({ stored: muse, env }));
-  expect(assemblyTextClientOptions({ stored: muse, env }).profile).toBeUndefined();
+  expect(assemblyTextClientOptions({ env })).toEqual(analysisClientOptions({ env }));
+  expect(assemblyTextClientOptions({ env }).profile).toBe("openai-reasoning-none");
 });
 
-it("assemblyTextClientOptions: selection 'openai' usa gpt-6.1-sol no perfil medium, chave do Luna, e o endpoint da visão", () => {
-  const opts = assemblyTextClientOptions({ stored: muse, env: { OPENAI_API_KEY: "openai-fake" }, selection: { provider: "openai", source: "environment", configured: true, notice: null } });
+it("assemblyTextClientOptions: selection 'openai' usa gpt-6.1-sol no perfil medium com a mesma chave", () => {
+  const opts = assemblyTextClientOptions({ env: { OPENAI_API_KEY: "openai-fake" }, selection: { provider: "openai", source: "environment", configured: true } });
   expect(opts).toMatchObject({ model: OPENAI_ASSEMBLY_TEXT_MODEL, baseUrl: OPENAI_ASSEMBLY_TEXT_BASE, profile: "openai-reasoning-medium", apiKey: "openai-fake", who: "a OpenAI" });
 });
 
-it("assemblyTextClientOptions: ambiente vence a credencial salva, e a chave do Muse nunca vai para a OpenAI", () => {
-  const stored = { ...muse, openaiApiKey: "saved-openai" };
-  expect(assemblyTextClientOptions({ stored, env: {}, selection: { provider: "openai", source: "credentials", configured: true, notice: null } }).apiKey).toBe("saved-openai");
-  expect(assemblyTextClientOptions({ stored, env: { OPENAI_API_KEY: "env-openai" }, selection: { provider: "openai", source: "environment", configured: true, notice: null } }).apiKey).toBe("env-openai");
+it("assemblyTextClientOptions: ambiente vence a credencial salva", () => {
+  const stored = { openaiApiKey: "saved-openai" };
+  expect(assemblyTextClientOptions({ stored, env: {}, selection: { provider: "openai", source: "credentials", configured: true } }).apiKey).toBe("saved-openai");
+  expect(assemblyTextClientOptions({ stored, env: { OPENAI_API_KEY: "env-openai" }, selection: { provider: "openai", source: "environment", configured: true } }).apiKey).toBe("env-openai");
 });
 
-it("assemblyTextClientOptions: sem chave OpenAI e seleção 'openai', falha explícita (sem cair para o texto)", () => {
-  expect(() => assemblyTextClientOptions({ stored: muse, env: {}, selection: { provider: "openai", source: "environment", configured: false, notice: null } }))
-    .toThrow(/OPENAI_API_KEY/);
+it("assemblyTextClientOptions: sem chave e seleção 'openai', falha explícita (sem cair para outro modelo)", () => {
+  expect(() => assemblyTextClientOptions({ env: {}, selection: { provider: "openai", source: "environment", configured: false } })).toThrow(/OPENAI_API_KEY/);
 });
 
-it("assemblyTextClientOptions: sem selection explícita, resolve pela função de escolha (padrão desligado continua no texto)", () => {
-  expect(assemblyTextClientOptions({ stored: muse, env: {} }).apiKey).toBe("meta-fake");
-  expect(assemblyTextClientOptions({ stored: muse, env: {} }).model).toBe(muse.model);
+it("assemblyTextClientOptions: sem selection explícita, o padrão continua no Luna", () => {
+  const opts = assemblyTextClientOptions({ env: { OPENAI_API_KEY: "k" } });
+  expect(opts.model).toBe(OPENAI_TEXT_MODEL);
+  expect(opts.profile).toBe("openai-reasoning-none");
 });

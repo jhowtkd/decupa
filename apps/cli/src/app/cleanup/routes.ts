@@ -249,7 +249,7 @@ export function createCleanupRuntime(opts: CleanupRuntimeDeps): CleanupRuntime {
       if (parts[2] === "triage" && req.method === "POST") {
         if (opts.providerConfigDir) {
           try { analysisClientOptions({ env: opts.visualEnv, stored: await loadStored() }); }
-          catch { sendJson(res, { error: "Configure o provedor de texto primeiro" }, 428); return true; }
+          catch { sendJson(res, { error: "Configure a chave da OpenAI primeiro" }, 428); return true; }
         }
         const mismatch = await sourceMismatch(workDir, input);
         if (mismatch) { sendJson(res, { error: mismatch }, 409); return true; }

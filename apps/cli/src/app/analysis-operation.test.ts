@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { operationResolver } from "./analysis-operation.ts";
 
-const muse = { preset: "custom" as const, apiKey: "meta-fake", model: "muse-spark-1.3-contributor", baseUrl: "https://api.meta.ai/v1/chat/completions" };
+const muse = { openaiApiKey: "meta-fake" };
 const success = (text: string) => new Response(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: text } }] }));
 
 async function dir() { return mkdtemp(join(tmpdir(), "operation-resolver-")); }
@@ -15,13 +15,13 @@ it("sem enableText nem proposeSend injetado, a Montagem não ganha proposeSend (
   expect(deps).not.toHaveProperty("proposeSend");
 });
 
-it("enableText:true resolve proposeSend a partir do texto da Montagem (Muse por padrão)", async () => {
+it("enableText:true resolve proposeSend a partir do texto da Montagem (Luna por padrão)", async () => {
   const calls: string[] = [];
   const fetchImpl = (async url => { calls.push(String(url)); return success("{}"); }) as typeof fetch;
   const resolve = operationResolver({ dir: await dir(), loadStored: async () => muse, env: {}, fetchImpl, enableVisual: false, enableText: true });
   const deps = await resolve();
   await deps.proposeSend!([{ type: "text", text: "proposta" }]);
-  expect(calls).toEqual([muse.baseUrl]);
+  expect(calls).toEqual(["https://api.openai.com/v1/chat/completions"]);
 });
 
 it("DECUPA_ASSEMBLY_TEXT_PROVIDER=openai com chave: proposeSend da Montagem vai ao Sol", async () => {

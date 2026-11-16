@@ -36,7 +36,6 @@ function indexingAndRender(): Executor {
 }
 
 it("não usa chave live nos testes de modelo", () => {
-  expect(Boolean(process.env.ZAI_API_KEY)).toBe(false);
   expect(Boolean(process.env.OPENAI_API_KEY)).toBe(false);
 });
 

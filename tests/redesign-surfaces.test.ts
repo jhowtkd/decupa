@@ -8,7 +8,8 @@ it("provider-setup usa os tokens sem mudar copy de custódia", async () => {
     expect(html).toContain(token);
   }
   expect(html).toContain("protegida neste usuário do computador");
-  expect(html).toContain('id="preset"');
+  expect(html).toContain('id="openaiKey"');
+  expect(html).not.toMatch(/id="preset"|zai|gemini|minimax/i);
   expect(html).toContain("/provider");
 });
 

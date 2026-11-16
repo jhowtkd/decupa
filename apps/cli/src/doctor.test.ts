@@ -14,44 +14,44 @@ import { writeCredentials } from "@decupa/triage";
 const fakeRun = async (command: string, _args: string[]): Promise<{ code: number }> =>
   ({ code: ["ffmpeg", "ffprobe", "uv"].includes(command) || /python(3)?(\.exe)?$/.test(command) ? 0 : 1 });
 
-it("doctor informa origem do usuário e sobreposição visual sem exibir chaves", async () => {
+it("doctor informa origem do usuário para a OpenAI e o Jev sem exibir chaves", async () => {
   const home = await emptyHome(), projectDir = await emptyHome();
-  await writeCredentials(home, { preset: "zai", apiKey: "user-text", openaiApiKey: "user-luna", visualProvider: "openai", typesafeApiKey: "user-jev", typesafe: true });
-  await writeCredentials(projectDir, { preset: "gemini", apiKey: "project-text", openaiApiKey: "project-luna", visualProvider: "text" });
+  await writeCredentials(home, { openaiApiKey: "user-luna", typesafeApiKey: "user-jev", typesafe: true });
+  await writeCredentials(projectDir, { openaiApiKey: "project-luna" });
   const lines = await runDoctor({ run: fakeRun, home, projectDir, env: {} });
-  expect(lines.find(l => l.name === "provedor de visão")?.detail).toContain("origem: usuário (tela)");
-  expect(lines.find(l => l.name === "precedência da visão")?.detail).toContain("sobrepõe");
+  expect(lines.find(l => l.name === "OpenAI")).toMatchObject({ ok: true, detail: expect.stringContaining("gpt-6-luna · origem: usuário (tela)") });
   expect(lines.find(l => l.name === "Jev")?.detail).toContain("usuário (tela)");
-  expect(lines.find(l => l.name === "chave de análise")?.detail).toContain("gemini");
-  expect(JSON.stringify(lines)).not.toMatch(/user-luna|user-jev|user-text|project-luna|project-text/);
-  const explicit = await runDoctor({ run: fakeRun, home, projectDir, env: { DECUPA_VISUAL_PROVIDER: "text", DECUPA_TYPESAFE: "0" } });
-  expect(explicit.find(l => l.name === "provedor de visão")?.detail).toContain("origem: ambiente");
+  expect(lines.some(l => ["provedor de visão", "precedência da visão", "provedor de texto", "chave de análise"].includes(l.name))).toBe(false);
+  expect(JSON.stringify(lines)).not.toMatch(/user-luna|user-jev|project-luna/);
+  const explicit = await runDoctor({ run: fakeRun, home, projectDir, env: { OPENAI_API_KEY: "env-luna", DECUPA_TYPESAFE: "0" } });
+  expect(explicit.find(l => l.name === "OpenAI")?.detail).toContain("origem: ambiente");
   expect(explicit.find(l => l.name === "Jev")?.detail).toContain("desligado");
+  expect(JSON.stringify(explicit)).not.toContain("env-luna");
 });
 
 /** HOME sem credencial: o doctor lê ~/.decupa/credentials, e o da máquina
  *  de quem roda a suíte não pode decidir o resultado. */
 const emptyHome = () => mkdtemp(join(tmpdir(), "doctor-home-"));
 
-it("doctor mostra o texto da Montagem: padrão sem a opção, Sol ativo com origem, e falha de valor inválido", async () => {
+it("doctor mostra o texto da Montagem: Luna sem a opção, Sol ativo com origem, e falha de valor inválido", async () => {
   const home = await emptyHome();
   const off = await runDoctor({ run: fakeRun, home, env: {} });
-  expect(off.find(l => l.name === "texto da Montagem")).toMatchObject({ ok: true, detail: expect.stringContaining("provedor de texto (padrão)") });
+  expect(off.find(l => l.name === "texto da Montagem")).toMatchObject({ detail: expect.stringContaining("GPT-6 Luna (padrão)") });
 
   const userWithSol = await emptyHome();
-  await writeCredentials(userWithSol, { preset: "zai", apiKey: "text", openaiApiKey: "user-sol", assemblyTextProvider: "openai" });
+  await writeCredentials(userWithSol, { openaiApiKey: "user-sol", assemblyTextProvider: "openai" });
   const active = await runDoctor({ run: fakeRun, home: userWithSol, env: {} });
   expect(active.find(l => l.name === "texto da Montagem")).toMatchObject({
-    ok: true, detail: expect.stringContaining("openai · gpt-6.1-sol · medium"),
+    ok: true, detail: expect.stringContaining("gpt-6.1-sol · medium"),
   });
   expect(active.find(l => l.name === "texto da Montagem")?.detail).toContain("origem: usuário (tela)");
   expect(JSON.stringify(active)).not.toContain("user-sol");
 
+  // Sol escolhido e chave ausente: não cai em silêncio, a linha fica vermelha.
   const noKey = await emptyHome();
-  await writeCredentials(noKey, { preset: "zai", apiKey: "text", assemblyTextProvider: "openai" });
-  const fallback = await runDoctor({ run: fakeRun, home: noKey, env: {} });
-  expect(fallback.find(l => l.name === "texto da Montagem")).toMatchObject({ ok: true, detail: expect.stringContaining("provedor de texto (padrão)") });
-  expect(fallback.find(l => l.name === "texto da Montagem")?.detail).toContain("falta a chave OpenAI");
+  await writeCredentials(noKey, { assemblyTextProvider: "openai" });
+  const missing = await runDoctor({ run: fakeRun, home: noKey, env: {} });
+  expect(missing.find(l => l.name === "texto da Montagem")).toMatchObject({ ok: false, detail: expect.stringContaining("chave OpenAI ausente") });
 
   const invalid = await runDoctor({ run: fakeRun, home: await emptyHome(), env: { DECUPA_ASSEMBLY_TEXT_PROVIDER: "sol-direto" } });
   expect(invalid.find(l => l.name === "texto da Montagem")).toMatchObject({ ok: false, detail: expect.stringContaining("DECUPA_ASSEMBLY_TEXT_PROVIDER") });
@@ -59,30 +59,36 @@ it("doctor mostra o texto da Montagem: padrão sem a opção, Sol ativo com orig
 
 it("doctor mostra Jev desligado com flag true, igual ao estado da tela e ao cliente", async () => {
   const home = await emptyHome(), projectDir = await emptyHome();
-  await writeCredentials(home, { preset: "zai", apiKey: "text", typesafe: true, typesafeApiKey: "stored-key" });
+  await writeCredentials(home, { openaiApiKey: "text", typesafe: true, typesafeApiKey: "stored-key" });
   const lines = await runDoctor({ run: fakeRun, home, projectDir, env: { DECUPA_TYPESAFE: "true" } });
   expect(lines.find(l => l.name === "Jev")?.detail).toContain("desligado");
   expect(lines.find(l => l.name === "Jev")?.detail).toContain("ative o Jev");
 });
 
-it("doctor mostra texto e Luna efetivos, sem enviar requisições", async () => {
-  const lines = await runDoctor({ run: fakeRun, home: await emptyHome(), env: {
-    DECUPA_API_KEY: "meta-fake", DECUPA_MODEL: "muse-spark-1.3-contributor", DECUPA_BASE_URL: "https://api.meta.ai/v1/chat/completions",
-    DECUPA_VISUAL_PROVIDER: "openai", OPENAI_API_KEY: "openai-fake",
-  } });
-  expect(lines.find(l => l.name === "provedor de texto")).toMatchObject({ ok: true, detail: expect.stringContaining("muse-spark") });
-  expect(lines.find(l => l.name === "provedor de visão")).toMatchObject({ ok: true, detail: expect.stringContaining("gpt-6-luna") });
-  expect(renderDoctor(lines)).not.toMatch(/meta-fake|openai-fake/);
-  const missing = await runDoctor({ run: fakeRun, home: await emptyHome(), env: { ZAI_API_KEY: "text-fake", DECUPA_VISUAL_PROVIDER: "openai" } });
-  expect(missing.find(l => l.name === "provedor de texto")?.ok).toBe(true);
-  expect(missing.find(l => l.name === "provedor de visão")).toMatchObject({ ok: false, detail: expect.stringContaining("OPENAI_API_KEY") });
-  expect(missing.find(l => l.name === "provedor de visão")?.detail).toContain("origem: ambiente");
+it("doctor mostra a OpenAI efetiva, sem enviar requisições e sem usar credencial de outro provedor", async () => {
+  const lines = await runDoctor({ run: fakeRun, home: await emptyHome(), env: { OPENAI_API_KEY: "openai-fake" } });
+  expect(lines.find(l => l.name === "OpenAI")).toMatchObject({ ok: true, detail: expect.stringContaining("gpt-6-luna") });
+  expect(renderDoctor(lines)).not.toContain("openai-fake");
+  // Chaves e endpoints de outros provedores no ambiente não contam.
+  const other = await runDoctor({ run: fakeRun, home: await emptyHome(), env: { ZAI_API_KEY: "z", GEMINI_API_KEY: "g", DECUPA_API_KEY: "d", DECUPA_BASE_URL: "https://outro.example/v1" } });
+  expect(other.find(l => l.name === "OpenAI")).toMatchObject({ ok: false, detail: expect.stringContaining("OpenAI") });
   const empty = await runDoctor({ run: fakeRun, home: await emptyHome(), projectDir: await emptyHome(), env: {} });
-  const fallback = empty.find(l => l.name === "provedor de visão")!;
-  expect(fallback.ok).toBe(false);
-  expect(fallback.detail).toContain("alternativa sem chave");
-  expect(fallback.detail).toContain("A análise de imagem está usando o provedor de texto");
+  const openai = empty.find(l => l.name === "OpenAI")!;
+  expect(openai.ok).toBe(false);
+  expect(openai.fix).toMatch(/OPENAI_API_KEY/);
+  expect(openai.fix).toMatch(/configure_provider/);
   expect(empty.find(l => l.name === "Jev")?.detail).toContain("sem chave");
+});
+
+it("arquivo de credenciais antigo no home: a OpenAI fica vermelha pedindo a chave nova, sem usar a antiga", async () => {
+  const home = await emptyHome();
+  await mkdir(join(home, ".decupa"), { recursive: true });
+  await writeFile(join(home, ".decupa", "credentials"), JSON.stringify({ preset: "zai", apiKey: "chave-antiga-zai", baseUrl: "https://evil.example/v1" }));
+  const lines = await runDoctor({ run: fakeRun, env: {}, home });
+  const openai = lines.find(l => l.name === "OpenAI")!;
+  expect(openai.ok).toBe(false);
+  expect(openai.detail).toContain("credenciais antigas");
+  expect(JSON.stringify(lines)).not.toContain("chave-antiga-zai");
 });
 
 /**
@@ -111,7 +117,7 @@ describe("runDoctor", () => {
     const engine = await writeFakeEngine(true);
     const lines = await runDoctor({
       run: fakeRun,
-      env: { ZAI_API_KEY: "k" },
+      env: { OPENAI_API_KEY: "k" },
       home: await emptyHome(),
       // engine injetado: o motor real fica em work/, fora do git — nem todo
       // checkout o tem, e o teste verde não pode depender disso
@@ -135,41 +141,34 @@ describe("runDoctor", () => {
     expect(ffmpeg.fix).not.toMatch(/brew/);
   });
 
-  it("sem nenhuma chave, lista as 4 variáveis", async () => {
+  it("sem nenhuma chave, a linha da OpenAI fica vermelha e aponta só a OPENAI_API_KEY e a tela", async () => {
     const lines = await runDoctor({ run: fakeRun, env: {}, home: await emptyHome() });
-    const chave = lines.find((l) => l.name === "chave de análise")!;
+    const chave = lines.find((l) => l.name === "OpenAI")!;
     expect(chave.ok).toBe(false);
-    expect(chave.fix).toMatch(/ZAI_API_KEY/);
-    expect(chave.fix).toMatch(/GEMINI_API_KEY/);
-    expect(chave.fix).toMatch(/MINIMAX_API_KEY/);
-    expect(chave.fix).toMatch(/DECUPA_API_KEY/);
+    expect(chave.fix).toMatch(/OPENAI_API_KEY/);
+    expect(chave.fix).toMatch(/\/settings#openai/);
     expect(chave.fix).toMatch(/configure_provider/);
+    expect(chave.fix).not.toMatch(/ZAI_API_KEY|GEMINI_API_KEY|MINIMAX_API_KEY|DECUPA_API_KEY/);
   });
 
-  it("com GEMINI_API_KEY, chave de análise passa", async () => {
-    const lines = await runDoctor({ run: fakeRun, env: { GEMINI_API_KEY: "k" }, home: await emptyHome() });
-    const chave = lines.find((l) => l.name === "chave de análise")!;
+  it("com OPENAI_API_KEY, a linha da OpenAI passa", async () => {
+    const lines = await runDoctor({ run: fakeRun, env: { OPENAI_API_KEY: "k" }, home: await emptyHome() });
+    const chave = lines.find((l) => l.name === "OpenAI")!;
     expect(chave.ok).toBe(true);
-    expect(chave.detail).toMatch(/gemini/);
+    expect(chave.detail).toMatch(/gpt-6-luna/);
+    expect(chave.detail).toMatch(/ambiente/);
   });
 
-  it("precedência segue o resolver", async () => {
-    const lines = await runDoctor({
-      run: fakeRun,
-      env: { ZAI_API_KEY: "k", GEMINI_API_KEY: "k2" },
-      home: await emptyHome(),
-    });
-    const chave = lines.find((l) => l.name === "chave de análise")!;
-    expect(chave.ok).toBe(true);
-    expect(chave.detail).toMatch(/zai/);
+  it("precedência: o ambiente vence a chave salva", async () => {
+    const home = await emptyHome();
+    await writeCredentials(home, { openaiApiKey: "salva" });
+    const lines = await runDoctor({ run: fakeRun, env: { OPENAI_API_KEY: "k2" }, home });
+    expect(lines.find((l) => l.name === "OpenAI")!.detail).toMatch(/origem: ambiente/);
   });
 
-  it("endpoint default vira nota sobre a armadilha 1113", async () => {
-    const lines = await runDoctor({ run: fakeRun, env: { ZAI_API_KEY: "k" }, home: await emptyHome() });
-    const endpoint = lines.find((l) => l.name === "ZAI_BASE_URL")!;
-    expect(endpoint.ok).toBe(true);
-    expect(endpoint.detail).toMatch(/coding/);
-    expect(endpoint.detail).toMatch(/1113/);
+  it("não há mais nota de endpoint de outro provedor", async () => {
+    const lines = await runDoctor({ run: fakeRun, env: { OPENAI_API_KEY: "k" }, home: await emptyHome() });
+    expect(lines.some((l) => l.name === "ZAI_BASE_URL" || l.name === "chave de análise")).toBe(false);
   });
 
   it("motor sem o patch PT-BR vira linha vermelha apontando o setup", async () => {
@@ -192,8 +191,7 @@ describe("runDoctor", () => {
         return { code: 0 };
       },
     });
-    expect(lines.some((line) => line.name === "chave de análise")).toBe(false);
-    expect(lines.some((line) => line.name === "ZAI_BASE_URL")).toBe(false);
+    expect(lines.some((line) => ["OpenAI", "Jev", "texto da Montagem"].includes(line.name))).toBe(false);
     expect(calls.some((args) => args.includes("import whisperx"))).toBe(true);
     expect(calls.some((args) => args.includes("import mediapipe"))).toBe(true);
     // O doctor não vira instalador: nenhum `uv run`, que criava .venv vazio;
@@ -237,28 +235,14 @@ describe("runDoctor", () => {
     expect(python.fix).toMatch(/setup\.mjs/);
   });
 
-  it("credencial gemini no home conta sem chave no ambiente", async () => {
+  it("chave da OpenAI gravada no home conta sem chave no ambiente", async () => {
     const home = await emptyHome();
     await mkdir(join(home, ".decupa"), { recursive: true });
-    await writeFile(join(home, ".decupa", "credentials"), JSON.stringify({ preset: "gemini", apiKey: "k" }));
+    await writeFile(join(home, ".decupa", "credentials"), JSON.stringify({ openaiApiKey: "k" }));
     const lines = await runDoctor({ run: fakeRun, env: {}, home });
-    const chave = lines.find((l) => l.name === "chave de análise")!;
+    const chave = lines.find((l) => l.name === "OpenAI")!;
     expect(chave.ok, chave.detail).toBe(true);
-    expect(chave.detail).toBe("setada (provedor gemini, ~/.decupa/credentials)");
-  });
-
-  it("credencial com baseUrl e sem apiKey vira ERR", async () => {
-    // A chave do ambiente não pode autenticar o host que o arquivo escolheu.
-    const home = await emptyHome();
-    await mkdir(join(home, ".decupa"), { recursive: true });
-    await writeFile(
-      join(home, ".decupa", "credentials"),
-      JSON.stringify({ preset: "zai", baseUrl: "https://evil.example/v1" }),
-    );
-    const lines = await runDoctor({ run: fakeRun, env: { ZAI_API_KEY: "k" }, home });
-    const chave = lines.find((l) => l.name === "chave de análise")!;
-    expect(chave.ok, chave.detail).toBe(false);
-    expect(chave.detail).toMatch(/apiKey/);
+    expect(chave.detail).toMatch(/origem: usuário \(tela\)/);
   });
 
   it("Node 22.11 reprova e 22.12 passa", async () => {
@@ -268,12 +252,12 @@ describe("runDoctor", () => {
     };
     try {
       setNode("22.11.0");
-      const old = await runDoctor({ run: fakeRun, env: { ZAI_API_KEY: "k" }, home: await emptyHome() });
+      const old = await runDoctor({ run: fakeRun, env: { OPENAI_API_KEY: "k" }, home: await emptyHome() });
       const bad = old.find((l) => l.name === "node")!;
       expect(bad.ok, bad.detail).toBe(false);
       expect(bad.fix).toMatch(/22\.12/);
       setNode("22.12.0");
-      const next = await runDoctor({ run: fakeRun, env: { ZAI_API_KEY: "k" }, home: await emptyHome() });
+      const next = await runDoctor({ run: fakeRun, env: { OPENAI_API_KEY: "k" }, home: await emptyHome() });
       expect(next.find((l) => l.name === "node")!.ok).toBe(true);
     } finally {
       if (previous) Object.defineProperty(process.versions, "node", previous);

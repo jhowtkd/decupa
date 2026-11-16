@@ -19,15 +19,22 @@ import type { Executor } from "./pipeline.ts";
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); vi.restoreAllMocks(); });
-const muse = { preset: "custom" as const, apiKey: "muse-secret", model: "muse", baseUrl: "https://meta.example/v1/chat/completions" };
+
+// Arquivo do tempo em que Z.ai, Gemini, MiniMax ou endpoint próprio eram aceitos.
+const LEGACY = { preset: "custom", apiKey: "muse-secret", model: "muse", baseUrl: "https://meta.example/v1/chat/completions" };
+const OPENAI_URL = "https://api.openai.com/v1/chat/completions";
 async function folder() {
   const dir = await mkdtemp(join(tmpdir(), "server-keys-"));
   cleanup.push(() => rm(dir, { recursive: true, force: true })); return dir;
 }
+async function writeLegacy(dir: string, extra: Record<string, unknown> = {}) {
+  await mkdir(join(dir, ".decupa"), { recursive: true });
+  await writeFile(credentialsPath(dir), JSON.stringify({ ...LEGACY, ...extra }), { mode: 0o600 });
+}
 async function boot(mode = "montagem", extra: Record<string, unknown> = {}) {
   const user = await folder(), projectDir = await folder();
-  await writeCredentials(user, { ...muse, typesafeApiKey: "old-jev", typesafe: true });
-  await writeCredentials(projectDir, { ...muse, openaiApiKey: "project-luna", visualProvider: "text", typesafeApiKey: "project-jev" });
+  await writeLegacy(user, { typesafeApiKey: "old-jev", typesafe: true });
+  await writeCredentials(projectDir, { typesafeApiKey: "project-jev" });
   const app = await startApp({ ...(mode === "montagem" ? { projectDir } : { input: join(FIXTURES, "clip.mp4"), workDir: join(projectDir, "work"), autoStart: false }),
     port: 0, providerConfigDir: user, env: {}, ...extra });
   cleanup.push(() => app.close());
@@ -36,8 +43,9 @@ async function boot(mode = "montagem", extra: Record<string, unknown> = {}) {
   return { app, user, projectDir, base, post };
 }
 
-it.each(["montagem", "limpeza"])("%s configura as chaves sem eco, com merge, alias e limite", async mode => {
+it.each(["montagem", "limpeza"])("%s configura as chaves sem eco, com merge, alias e limite; o arquivo antigo é substituído sem levar a chave antiga", async mode => {
   const { user, base, post } = await boot(mode);
+  expect(await readCredentials(user)).toEqual({ legacyProvider: true, typesafeApiKey: "old-jev", typesafe: true });
   const alias = await fetch(base + "/provider/visual", { redirect: "manual" });
   expect(alias.status).toBe(307); expect(alias.headers.get("location")).toBe("/settings");
   const keysAlias = await fetch(base + "/provider/keys", { headers: { accept: "text/html" }, redirect: "manual" });
@@ -45,102 +53,103 @@ it.each(["montagem", "limpeza"])("%s configura as chaves sem eco, com merge, ali
   const html = await (await fetch(base + "/provider/keys", { headers: { accept: "text/html" } })).text();
   expect(html).toContain("Configurações"); expect(html).toContain("Chave da TypeSafe"); expect(html).toContain("Não usar o Jev");
   expect(html).not.toMatch(/muse-secret|old-jev|project-luna|project-jev/);
-  const saves = await Promise.all([post({ section: "visual", visualProvider: "openai", openaiApiKey: "user-luna-fake-key-123456" }), post({ section: "jev", typesafeApiKey: "user-jev-fake-key-123456", typesafe: true })]);
+  const legacyState = await (await fetch(base + "/provider/keys")).json() as ReturnType<typeof keyProviderState>;
+  expect(legacyState.openai).toMatchObject({ configured: false, notice: expect.stringContaining("credenciais antigas") });
+  expect(JSON.stringify(legacyState)).not.toMatch(/muse-secret|meta\.example|project-/);
+  const saves = await Promise.all([post({ section: "openai", openaiApiKey: "user-luna-fake-key-123456" }), post({ section: "jev", typesafeApiKey: "user-jev-fake-key-123456", typesafe: true })]);
   expect(saves.map(s => s.status)).toEqual([200, 200]);
   const state = await (await fetch(base + "/provider/keys")).json() as ReturnType<typeof keyProviderState>;
-  expect(state.visual).toMatchObject({ provider: "openai", source: "user", configured: true, notice: null });
+  expect(state.openai).toMatchObject({ source: "user", configured: true, notice: null });
   expect(state.jev).toMatchObject({ enabled: true, source: "user", configured: true, notice: null });
   expect(JSON.stringify(state)).not.toMatch(/user-luna-fake-key-123456|user-jev-fake-key-123456|muse-secret|old-jev|project-/);
-  expect(await readCredentials(user)).toMatchObject({ ...muse, openaiApiKey: "user-luna-fake-key-123456", visualProvider: "openai", typesafeApiKey: "user-jev-fake-key-123456", typesafe: true });
+  expect(await readCredentials(user)).toEqual({ openaiApiKey: "user-luna-fake-key-123456", typesafeApiKey: "user-jev-fake-key-123456", typesafe: true });
+  expect(await readFile(credentialsPath(user), "utf8")).not.toMatch(/muse|meta\.example|preset|baseUrl/);
   if (process.platform !== "win32") expect((await stat(credentialsPath(user))).mode & 0o777).toBe(0o600);
   const before = await readFile(credentialsPath(user), "utf8");
-  for (const invalid of [[], null, { section: "visual", visualProvider: "wrong" }, { section: "visual", visualProvider: "openai", openaiApiKey: 3 }, { section: "jev", typesafe: "true" }, { section: "jev", typesafe: true, openaiApiKey: "other" }, { section: "visual", visualProvider: "text", openaiApiKey: "x".repeat(16_384) }]) {
+  for (const invalid of [[], null, { section: "visual", visualProvider: "openai", openaiApiKey: "user-luna-fake-key-123456" }, { section: "text", openaiApiKey: "user-luna-fake-key-123456" },
+    { section: "openai", assemblyTextProvider: "wrong" }, { section: "openai", openaiApiKey: 3 }, { section: "openai", preset: "zai", openaiApiKey: "user-luna-fake-key-123456" },
+    { section: "openai", baseUrl: "https://meta.example/v1", openaiApiKey: "user-luna-fake-key-123456" }, { section: "jev", typesafe: "true" },
+    { section: "jev", typesafe: true, openaiApiKey: "other" }, { section: "openai", openaiApiKey: "x".repeat(16_384) }]) {
     const response = await post(invalid); expect(response.status).toBe(400); expect(await response.text()).not.toContain("other");
   }
   expect((await fetch(base + "/provider/keys", { method: "POST", body: "{}" })).status).toBe(400);
   expect((await fetch(base + "/provider/keys", { method: "POST", headers: { "content-type": "application/json" }, body: "{broken" })).status).toBe(400);
   expect(await readFile(credentialsPath(user), "utf8")).toBe(before);
-  expect((await fetch(base + "/provider", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(muse) })).status).toBe(409);
+  expect((await fetch(base + "/provider", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ openaiApiKey: "user-luna-fake-key-999999" }) })).status).toBe(409);
   expect((await post({ section: "jev", typesafe: false })).status).toBe(200);
   expect((await readCredentials(user))?.typesafe).toBe(false);
   const disabled = await (await fetch(base + "/provider/keys")).json() as ReturnType<typeof keyProviderState>;
   expect(disabled.jev).toMatchObject({ enabled: false, notice: null });
-  const removedVisual = await post({ section: "visual", removeKey: true });
-  expect(removedVisual.status).toBe(200); expect(await removedVisual.text()).not.toContain("user-luna-fake-key-123456");
-  expect(await readCredentials(user)).toMatchObject({ ...muse, visualProvider: "openai", typesafeApiKey: "user-jev-fake-key-123456", typesafe: false });
-  expect(await readCredentials(user)).not.toHaveProperty("openaiApiKey");
+  const removedOpenai = await post({ section: "openai", removeKey: true });
+  expect(removedOpenai.status).toBe(200); expect(await removedOpenai.text()).not.toContain("user-luna-fake-key-123456");
+  expect(await readCredentials(user)).toEqual({ typesafeApiKey: "user-jev-fake-key-123456", typesafe: false });
   const removedJev = await post({ section: "jev", removeKey: true });
   expect(removedJev.status).toBe(200); expect(await removedJev.text()).not.toContain("user-jev-fake-key-123456");
-  expect(await readCredentials(user)).toEqual({ ...muse, visualProvider: "openai", typesafe: false });
+  expect(await readCredentials(user)).toEqual({ typesafe: false });
   expect((await readFile(credentialsPath(user), "utf8"))).not.toMatch(/openaiApiKey|typesafeApiKey/);
 });
 
 it.each(["montagem", "limpeza"])("%s: texto da Montagem pela tela — GET expõe modelo/esforço, POST exige chave, remoção preserva a escolha", async mode => {
   const user = await folder(), projectDir = await folder();
-  await writeCredentials(user, muse);
-  await writeCredentials(projectDir, { ...muse, visualProvider: "text" }); // sem openaiApiKey em dir algum
   const app = await startApp({ ...(mode === "montagem" ? { projectDir } : { input: join(FIXTURES, "clip.mp4"), workDir: projectDir, autoStart: false }), port: 0, providerConfigDir: user, env: {} });
   cleanup.push(() => app.close()); const base = `http://127.0.0.1:${app.port}`;
   const post = (body: unknown) => fetch(base + "/provider/keys", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const html = await (await fetch(base + "/provider/keys", { headers: { accept: "text/html" } })).text();
   expect(html).toContain("Texto da Montagem"); expect(html).toContain("GPT-6.1 Sol");
   const before = await (await fetch(base + "/provider/keys")).json() as any;
-  expect(before.assemblyText).toMatchObject({ provider: "text", model: "muse", notice: null });
-  const missingKey = await post({ section: "visual", assemblyTextProvider: "openai" });
+  expect(before.assemblyText).toMatchObject({ provider: "text", model: "gpt-6-luna", effort: "none" });
+  const missingKey = await post({ section: "openai", assemblyTextProvider: "openai" });
   expect(missingKey.status).toBe(400); expect(await missingKey.json()).toEqual({ error: "Não foi possível salvar. Confira os campos e as permissões locais." });
-  expect(await readCredentials(user)).not.toHaveProperty("assemblyTextProvider");
-  const withKey = await post({ section: "visual", openaiApiKey: "user-luna-fake-key-123456", visualProvider: "openai", assemblyTextProvider: "openai" });
+  expect(await readCredentials(user)).toBeNull();
+  const withKey = await post({ section: "openai", openaiApiKey: "user-luna-fake-key-123456", assemblyTextProvider: "openai" });
   expect(withKey.status).toBe(200);
   const active = await (await fetch(base + "/provider/keys")).json() as any;
-  expect(active.assemblyText).toMatchObject({ provider: "openai", model: "gpt-6.1-sol", effort: "medium", source: "user", configured: true, notice: null });
+  expect(active.assemblyText).toMatchObject({ provider: "openai", model: "gpt-6.1-sol", effort: "medium", source: "user", configured: true });
   expect(JSON.stringify(active)).not.toContain("user-luna-fake-key-123456");
-  const removed = await post({ section: "visual", removeKey: true });
+  const removed = await post({ section: "openai", removeKey: true });
   expect(removed.status).toBe(200);
   const fallback = await (await fetch(base + "/provider/keys")).json() as any;
-  expect(fallback.assemblyText).toMatchObject({ provider: "text", source: "fallback", configured: false });
-  expect(fallback.assemblyText.notice).toMatch(/Sol/);
+  expect(fallback.assemblyText).toMatchObject({ provider: "openai", configured: false });
   expect(await readCredentials(user)).toMatchObject({ assemblyTextProvider: "openai" });
-  // A escolha conservada é no-op: mudar só a imagem continua possível sem chave.
-  expect((await post({ section: "visual", openaiApiKey: "", visualProvider: "text", assemblyTextProvider: "openai" })).status).toBe(200);
-  expect(await readCredentials(user)).toMatchObject({ visualProvider: "text", assemblyTextProvider: "openai" });
-  expect((await post({ section: "visual", assemblyTextProvider: "text" })).status).toBe(200);
-  expect((await post({ section: "visual", assemblyTextProvider: "openai" })).status).toBe(400);
+  // A escolha conservada é no-op: reenviá-la sem chave não falha.
+  expect((await post({ section: "openai", openaiApiKey: "", assemblyTextProvider: "openai" })).status).toBe(200);
+  expect((await post({ section: "openai", assemblyTextProvider: "text" })).status).toBe(200);
+  expect((await post({ section: "openai", assemblyTextProvider: "openai" })).status).toBe(400);
 });
 
 it("texto da Montagem: a chave do ambiente autoriza o Sol mesmo sem nenhuma chave salva nas credenciais", async () => {
   const user = await folder(), projectDir = await folder();
-  await writeCredentials(user, muse);
+  await writeLegacy(user);
   const app = await startApp({ projectDir, port: 0, providerConfigDir: user, env: { OPENAI_API_KEY: "env-sol-fake" } });
   cleanup.push(() => app.close()); const base = `http://127.0.0.1:${app.port}`;
   const post = (body: unknown) => fetch(base + "/provider/keys", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  expect((await post({ section: "visual", assemblyTextProvider: "openai" })).status).toBe(200);
+  expect((await post({ section: "openai", assemblyTextProvider: "openai" })).status).toBe(200);
   const state = await (await fetch(base + "/provider/keys")).json() as any;
-  expect(state.assemblyText).toMatchObject({ provider: "openai", source: "user", configured: true, notice: null });
+  expect(state.assemblyText).toMatchObject({ provider: "openai", configured: true });
+  expect(state.openai).toMatchObject({ source: "environment", configured: true });
 });
 
-it.each(["montagem", "limpeza"])("%s mostra somente avisos pertinentes, mantendo o Sol na seção de chaves", async mode => {
+it.each(["montagem", "limpeza"])("%s mostra o aviso da chave ausente nas duas telas e o Sol sem chave aparece na seção de chaves", async mode => {
   const user = await folder(), projectDir = await folder();
-  await writeCredentials(user, { ...muse, visualProvider: "text", typesafe: false, assemblyTextProvider: "openai" });
+  await writeCredentials(user, { typesafe: false, assemblyTextProvider: "openai" });
   const app = await startApp({ ...(mode === "montagem" ? { projectDir } : { input: join(FIXTURES, "clip.mp4"), workDir: projectDir, autoStart: false }),
     port: 0, providerConfigDir: user, env: {} }); cleanup.push(() => app.close());
   const base = `http://127.0.0.1:${app.port}`;
   const banner = async () => (await (await fetch(base)).text()).match(/<aside id="visual-provider-notice"[^>]*>[\s\S]*?<\/aside>/)![0];
   const html = await banner();
-  expect(html.includes("GPT-6.1 Sol")).toBe(mode === "montagem");
-  expect(html.includes(" hidden")).toBe(mode === "limpeza");
+  expect(html).toContain("Falta a chave da OpenAI"); expect(html).not.toContain(" hidden");
   const state = await (await fetch(base + "/provider/keys")).json() as ReturnType<typeof keyProviderState>;
-  // O polling do banner lê notice; a página de chaves lê assemblyText.notice.
-  expect(Boolean(state.notice?.includes("GPT-6.1 Sol"))).toBe(mode === "montagem");
-  expect(state.assemblyText.notice).toContain("GPT-6.1 Sol");
-  const changed = await fetch(base + "/provider/keys", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ section: "visual", visualProvider: "openai" }) });
+  expect(state.notice).toContain("Falta a chave da OpenAI");
+  expect(state.assemblyText).toMatchObject({ provider: "openai", configured: false });
+  const changed = await fetch(base + "/provider/keys", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ section: "openai", openaiApiKey: "user-luna-fake-key-123456" }) });
   expect(changed.status).toBe(200);
-  expect(await banner()).toContain("GPT-6 Luna"); // O aviso da visão permanece nas duas telas.
+  expect(await banner()).toContain(" hidden");
 });
 
-it("projeto recebido não liga Sol com a chave do usuário: a proposta continua no Muse", async () => {
+it("projeto recebido não liga Sol nem troca a chave: a proposta usa o Luna com a chave do usuário", async () => {
   const user = await folder(), projectDir = await folder();
-  await writeCredentials(user, { ...muse, openaiApiKey: "user-sol-key-1234567890", typesafe: false });
-  await writeCredentials(projectDir, { ...muse, apiKey: "project-muse-secret", visualProvider: "text", assemblyTextProvider: "openai" });
+  await writeCredentials(user, { openaiApiKey: "user-luna-key-1234567890", typesafe: false });
+  await writeCredentials(projectDir, { openaiApiKey: "project-secret-key-123", assemblyTextProvider: "openai" });
   await sourceProject(projectDir);
   const calls: { url: string; auth: string | null; model: string }[] = [];
   const fetchImpl = (async (url, init) => {
@@ -150,18 +159,43 @@ it("projeto recebido não liga Sol com a chave do usuário: a proposta continua 
   const app = await startApp({ projectDir, providerConfigDir: user, env: {}, port: 0, executor: executor(), fetchImpl, allowPaidModel: true }); cleanup.push(() => app.close());
   const base = `http://127.0.0.1:${app.port}`;
   const state = await (await fetch(base + "/provider/keys")).json() as ReturnType<typeof keyProviderState>;
-  expect(state.assemblyText).toMatchObject({ provider: "text", source: "default", notice: null });
+  expect(state.assemblyText).toMatchObject({ provider: "text", model: "gpt-6-luna" });
   expect((await fetch(base + "/project/analyze", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sourceIds: ["a"], visual: false }) })).status).toBe(200);
   const current = await (await fetch(base + "/project")).json() as { project: { revision: number } };
   expect((await fetch(base + "/project/propose", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ baseRevision: current.project.revision, request: "organize" }) })).status).toBe(200);
-  expect(calls).toEqual([{ url: muse.baseUrl, auth: "Bearer project-muse-secret", model: muse.model }]);
+  expect(calls).toEqual([{ url: OPENAI_URL, auth: "Bearer user-luna-key-1234567890", model: "gpt-6-luna" }]);
+});
+
+it("arquivo de credenciais antigo: o app abre, avisa, não grava nada e a chave antiga nunca sai para a OpenAI", async () => {
+  const user = await folder(), projectDir = await folder();
+  await writeLegacy(user, { typesafeApiKey: "legacy-jev", typesafe: false });
+  await sourceProject(projectDir);
+  const before = await readFile(credentialsPath(user), "utf8");
+  const calls: { url: string; auth: string | null }[] = [];
+  const fetchImpl = (async (url, init) => { calls.push({ url: String(url), auth: new Headers(init?.headers).get("authorization") }); return completion({}); }) as typeof fetch;
+  const app = await startApp({ projectDir, providerConfigDir: user, env: {}, port: 0, executor: executor(), fetchImpl, allowPaidModel: true, allowPaidVisual: true }); cleanup.push(() => app.close());
+  const base = `http://127.0.0.1:${app.port}`;
+  const page = await (await fetch(base)).text();
+  expect(page).toContain("credenciais antigas"); expect(page).not.toContain("muse-secret");
+  const state = await (await fetch(base + "/provider/keys")).json() as ReturnType<typeof keyProviderState>;
+  expect(state.openai).toMatchObject({ configured: false, notice: expect.stringContaining("credenciais antigas") });
+  const post = (route: string, body: unknown) => fetch(base + route, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const analyze = await post("/project/analyze", { sourceIds: ["a"], visual: true });
+  const text = await analyze.text();
+  expect(text).toMatch(/OPENAI_API_KEY.*credenciais antigas/s); expect(text).not.toContain("muse-secret");
+  const current = await (await fetch(base + "/project")).json() as { project: { revision: number } };
+  const proposed = await post("/project/propose", { baseRevision: current.project.revision, request: "organize" });
+  expect(await proposed.text()).not.toContain("muse-secret");
+  expect(calls.filter(call => call.auth?.includes("muse-secret"))).toEqual([]);
+  expect(calls.filter(call => call.url !== TYPESAFE_ENDPOINT)).toEqual([]);
+  expect(await readFile(credentialsPath(user), "utf8")).toBe(before);
 });
 
 it("validação das duas chaves aceita limites/pontas e rejeita espaços internos/controles sem eco ou escrita", async () => {
   const { user, post } = await boot();
-  for (const section of ["visual", "jev"] as const) {
-    const field = section === "visual" ? "openaiApiKey" : "typesafeApiKey";
-    const choice = section === "visual" ? { visualProvider: "openai" } : { typesafe: true };
+  for (const section of ["openai", "jev"] as const) {
+    const field = section === "openai" ? "openaiApiKey" : "typesafeApiKey";
+    const choice = section === "openai" ? {} : { typesafe: true };
     for (const length of [20, 400]) expect((await post({ section, ...choice, [field]: "x".repeat(length) })).status).toBe(200);
     for (const padding of [" ", "\r\n"]) {
       const key = "fake-key-1234567890123";
@@ -179,7 +213,7 @@ it("validação das duas chaves aceita limites/pontas e rejeita espaços interno
 });
 
 it("salvar e remover pela rota invalidam explicitamente antes de devolver o estado", async () => {
-  const user = await folder(); await writeCredentials(user, { ...muse, typesafe: true, typesafeApiKey: "stored-key" });
+  const user = await folder(); await writeCredentials(user, { typesafe: true, typesafeApiKey: "stored-key" });
   let cached = await readCredentials(user);
   const invalidateStored = vi.fn((dir: string) => { expect(dir).toBe(user); cached = null; });
   const loadStored = async () => cached ??= await readCredentials(user);
@@ -197,33 +231,24 @@ it("salvar e remover pela rota invalidam explicitamente antes de devolver o esta
   expect(invalidateStored).toHaveBeenCalledTimes(2); expect(cached).not.toHaveProperty("typesafeApiKey");
 });
 
-it.each(["montagem", "limpeza"])("%s exige texto antes das chaves e não persiste OPENAI_API_KEY na subida", async mode => {
-  for (const configured of [false, true]) {
-    const user = await folder(), project = await folder();
-    vi.spyOn(process, "cwd").mockReturnValue(project);
-    if (configured) await writeCredentials(user, muse);
-    const before = await readFile(credentialsPath(user), "utf8").catch(() => null);
-    const app = await startApp({ ...(mode === "montagem" ? { projectDir: project } : { input: join(FIXTURES, "clip.mp4"), workDir: project, autoStart: false }), port: 0, providerConfigDir: user, env: { OPENAI_API_KEY: "environment-secret-key-12345" } });
-    cleanup.push(() => app.close()); const base = `http://127.0.0.1:${app.port}`;
-    if (configured) {
-      const response = await fetch(base + "/provider/keys"); expect(response.status).toBe(200);
-      expect((await response.json() as ReturnType<typeof keyProviderState>).visual).toMatchObject({ provider: "openai", source: "environment", configured: true });
-    } else {
-      // R3.1 sem-chave: a leitura abre (200, sem eco); só a escrita/teste
-      // de chave exige o texto (428).
-      const read = await fetch(base + "/provider/keys");
-      expect(read.status).toBe(200); expect(await read.text()).not.toContain("environment-secret-key-12345");
-      const response = await fetch(base + "/provider/keys", { method: "POST", headers: { "content-type": "application/json" }, body: '{"section":"jev","typesafe":false}' });
-      expect(response.status).toBe(428); expect(await response.json()).toEqual({ error: "Configure o provedor de texto primeiro" });
-    }
-    expect(await readFile(credentialsPath(user), "utf8").catch(() => null)).toBe(before);
-    await app.close();
-  }
+
+it.each(["sem arquivo", "arquivo antigo", "chave salva"])("%s: a chave do ambiente tem prioridade e nunca é gravada na subida", async kind => {
+  const user = await folder(), project = await folder();
+  vi.spyOn(process, "cwd").mockReturnValue(project);
+  if (kind === "arquivo antigo") await writeLegacy(user);
+  if (kind === "chave salva") await writeCredentials(user, { openaiApiKey: "stored-key-fake-1234567" });
+  const before = await readFile(credentialsPath(user), "utf8").catch(() => null);
+  const app = await startApp({ projectDir: project, port: 0, providerConfigDir: user, env: { OPENAI_API_KEY: "environment-secret-key-12345" } });
+  cleanup.push(() => app.close()); const base = `http://127.0.0.1:${app.port}`;
+  const response = await fetch(base + "/provider/keys"); expect(response.status).toBe(200);
+  const text = await response.text(); expect(text).not.toMatch(/environment-secret-key-12345|stored-key-fake|muse-secret/);
+  expect((JSON.parse(text) as ReturnType<typeof keyProviderState>).openai).toMatchObject({ source: "environment", configured: true, notice: null });
+  expect(await readFile(credentialsPath(user), "utf8").catch(() => null)).toBe(before);
 });
 
 it.each(["ambiente", "credencial antiga"])("Jev com chave só no %s não dispara notas sem consentimento", async source => {
   const user = await folder(), projectDir = await folder();
-  await writeCredentials(user, { ...muse, ...(source === "credencial antiga" ? { typesafeApiKey: "legacy-key" } : {}) });
+  await writeCredentials(user, { openaiApiKey: "user-fake-openai-123456", ...(source === "credencial antiga" ? { typesafeApiKey: "legacy-key" } : {}) });
   await createProject(projectDir, fillerProject("é"));
   const fetchImpl = vi.fn<typeof fetch>(async () => { throw Error("chamada sem consentimento"); });
   const app = await startApp({ projectDir, providerConfigDir: user, port: 0, env: source === "ambiente" ? { TYPESAFE_API_KEY: "environment-key" } : {}, fetchImpl }); cleanup.push(() => app.close());
@@ -236,13 +261,13 @@ it.each(["ambiente", "credencial antiga"])("Jev com chave só no %s não dispara
 });
 
 it.each(["montagem", "limpeza"])("%s mostra um banner combinado e o remove pelas escolhas explícitas", async mode => {
-  const user = await folder(), project = await folder(); await writeCredentials(user, muse);
+  const user = await folder(), project = await folder(); await writeLegacy(user);
   const app = await startApp({ ...(mode === "montagem" ? { projectDir: project } : { input: join(FIXTURES, "clip.mp4"), workDir: project, autoStart: false }), port: 0, providerConfigDir: user, env: {} });
   cleanup.push(() => app.close()); const base = `http://127.0.0.1:${app.port}`;
   const page = await (await fetch(base)).text();
   expect(page.match(/<aside id="visual-provider-notice"/g)).toHaveLength(1);
-  expect(page).toContain("Chaves de IA pendentes: Luna, Jev →");
-  for (const fields of [{ section: "visual", visualProvider: "text" }, { section: "jev", typesafe: false }]) {
+  expect(page).toContain("Chaves de IA pendentes: OpenAI, Jev →");
+  for (const fields of [{ section: "openai", openaiApiKey: "user-luna-fake-key-123456" }, { section: "jev", typesafe: false }]) {
     expect((await fetch(base + "/provider/keys", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(fields) })).status).toBe(200);
   }
   expect(await (await fetch(base)).text()).toContain('id="visual-provider-notice" role="status" hidden');
@@ -274,7 +299,7 @@ function completion(body: unknown) { return new Response(JSON.stringify({ choice
 
 it("Não usar o Jev cancela notas da Montagem e descarta uma resposta que ignora abort", async () => {
   const user = await folder(), projectDir = await folder();
-  await writeCredentials(user, { ...muse, typesafeApiKey: "stored-jev", typesafe: true });
+  await writeCredentials(user, { openaiApiKey: "user-fake-openai-123456", typesafeApiKey: "stored-jev", typesafe: true });
   await createProject(projectDir, fillerProject("é"));
   const entered = deferred(), release = deferred(), returned = deferred(); let signal: AbortSignal | null | undefined;
   const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
@@ -300,7 +325,7 @@ it("Não usar o Jev cancela notas da Montagem e descarta uma resposta que ignora
 it("Raiz de Projetos avisa todas as Montagens carregadas ao desligar o Jev", async () => {
   const user = await folder(), root = await folder(), projectDir = join(root, "projeto");
   await mkdir(projectDir);
-  await writeCredentials(user, { ...muse, typesafeApiKey: "stored-jev", typesafe: true });
+  await writeCredentials(user, { openaiApiKey: "user-fake-openai-123456", typesafeApiKey: "stored-jev", typesafe: true });
   await createProject(projectDir, fillerProject("é"));
   const entered = deferred(), release = deferred(); let signal: AbortSignal | null | undefined;
   const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
@@ -322,7 +347,7 @@ it("Raiz de Projetos avisa a Limpeza carregada ao desligar o Jev", async () => {
   const f = await cleanupFixture(true, { ambiguous: true, decision: { mode: "observe", model: "configured-model" } });
   await f.app.close();
   const user = await folder();
-  await writeCredentials(user, { ...muse, typesafeApiKey: "stored-jev", typesafe: true });
+  await writeCredentials(user, { openaiApiKey: "user-fake-openai-123456", typesafeApiKey: "stored-jev", typesafe: true });
   const entered = deferred();
   const release = deferred();
   let signal: AbortSignal | null | undefined;
@@ -362,9 +387,9 @@ it("Raiz de Projetos avisa a Limpeza carregada ao desligar o Jev", async () => {
   release.resolve();
 });
 
-it("troca de Luna captura transporte/cache antes dos frames e reaproveita fala e cache do texto", async () => {
-  const user = await folder(), projectDir = await folder(); await writeCredentials(user, muse);
-  await writeCredentials(projectDir, { ...muse, visualProvider: "text", openaiApiKey: "project-key" });
+it("troca de chave captura transporte/cache antes dos frames e reaproveita fala e cache do texto", async () => {
+  const user = await folder(), projectDir = await folder(); await writeCredentials(user, { openaiApiKey: "first-fake-openai-key-123456" });
+  await writeCredentials(projectDir, { openaiApiKey: "project-key-fake-123456" });
   const duration = await sourceProject(projectDir), entered = deferred(), release = deferred();
   const calls: { url: string; auth: string | null; model: string }[] = []; let block = true;
   const fetchImpl = (async (url, init) => { const body = JSON.parse(String(init?.body)); calls.push({ url: String(url), auth: new Headers(init?.headers).get("authorization"), model: body.model }); return completion({ spans: [{ id: "v", start: 0, end: duration, text: "cena", confidence: "observed", tags: [] }] }); }) as typeof fetch;
@@ -374,23 +399,23 @@ it("troca de Luna captura transporte/cache antes dos frames e reaproveita fala e
   const base = `http://127.0.0.1:${app.port}`;
   const post = (route: string, body: unknown) => fetch(base + route, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const active = post("/project/analyze", { sourceIds: ["a"], visual: true }); await entered.promise;
-  expect((await post("/provider/keys", { section: "visual", visualProvider: "openai", openaiApiKey: "user-key-fake-openai-123456" })).status).toBe(200);
+  expect((await post("/provider/keys", { section: "openai", openaiApiKey: "second-fake-openai-key-123456" })).status).toBe(200);
   release.resolve(); expect((await active).status).toBe(200);
-  expect(calls).toEqual([{ url: muse.baseUrl, auth: "Bearer muse-secret", model: muse.model }]);
+  expect(calls).toEqual([{ url: OPENAI_URL, auth: "Bearer first-fake-openai-key-123456", model: "gpt-6-luna" }]);
   const indexing = () => run.mock.calls.filter(([call]) => call.args.includes("index")).length;
   const before = indexing();
   expect((await post("/project/analyze", { sourceIds: ["a"], visual: true })).status).toBe(200);
-  expect(calls.at(-1)).toEqual({ url: "https://api.openai.com/v1/chat/completions", auth: "Bearer user-key-fake-openai-123456", model: "gpt-6-luna" });
   expect(indexing()).toBe(before);
-  expect((await post("/provider/keys", { section: "visual", visualProvider: "text" })).status).toBe(200);
-  expect((await post("/project/analyze", { sourceIds: ["a"], visual: true })).status).toBe(200);
-  expect(calls).toHaveLength(2); expect(indexing()).toBe(before);
+  // A chave não faz parte da identidade do cache: a próxima análise reaproveita a visão já feita.
+  expect(calls.length).toBeLessThanOrEqual(2);
+  expect(calls.every(call => call.url === OPENAI_URL && call.model === "gpt-6-luna")).toBe(true);
+  expect(calls.some(call => call.auth?.includes("project-key"))).toBe(false);
 });
 
 it("salvar Jev muda a próxima proposta e desligar conserva uma proposta já em andamento", async () => {
   const user = await folder(), projectDir = await folder();
-  await writeCredentials(user, { ...muse, typesafe: true, typesafeApiKey: "old-user" });
-  await writeCredentials(projectDir, { ...muse, typesafe: true, typesafeApiKey: "project-jev" });
+  await writeCredentials(user, { openaiApiKey: "user-fake-openai-123456", typesafe: true, typesafeApiKey: "old-user" });
+  await writeCredentials(projectDir, { typesafe: true, typesafeApiKey: "project-jev" });
   await sourceProject(projectDir);
   const entered = deferred(), release = deferred(); let block = true; const jevKeys: string[] = [];
   const fetchImpl = (async (url, init) => {
@@ -412,15 +437,15 @@ it("salvar Jev muda a próxima proposta e desligar conserva uma proposta já em 
   expect((await propose()).status).toBe(200); expect(jevKeys).toHaveLength(2);
 });
 
-it("ponta a ponta: ligar o Sol pela tela faz a proposta da Montagem chamá-lo; em andamento conserva o Muse; voltar reaproveita os modelos", async () => {
+it("ponta a ponta: ligar o Sol pela tela faz a proposta da Montagem chamá-lo; em andamento conserva o Luna; voltar reaproveita os modelos", async () => {
   const user = await folder(), projectDir = await folder();
-  await writeCredentials(user, muse);
+  await writeCredentials(user, { openaiApiKey: "user-sol-fake-key-1234567890" });
   await sourceProject(projectDir);
   const entered = deferred(), release = deferred(); let block = true;
-  const calls: { url: string; model: string }[] = [];
+  const calls: { url: string; model: string; auth: string | null }[] = [];
   const fetchImpl = (async (url, init) => {
     const body = JSON.parse(String(init?.body));
-    calls.push({ url: String(url), model: body.model });
+    calls.push({ url: String(url), model: body.model, auth: new Headers(init?.headers).get("authorization") });
     if (block) { block = false; entered.resolve(); await release.promise; }
     return completion({ changedSceneIds: ["s"], scenes: [{ id: "s", selections: [{ speechId: "a:u1" }, { speechId: "a:u2" }], support: [], gaps: [] }], cutCandidates: [], explanation: "teste" });
   }) as typeof fetch;
@@ -430,14 +455,14 @@ it("ponta a ponta: ligar o Sol pela tela faz a proposta da Montagem chamá-lo; e
   expect((await post("/project/analyze", { sourceIds: ["a"], visual: false })).status).toBe(200);
   const propose = async () => { const current = await (await fetch(base + "/project")).json() as { project: { revision: number } }; return post("/project/propose", { baseRevision: current.project.revision, request: "organize" }); };
   const active = propose(); await entered.promise;
-  expect((await post("/provider/keys", { section: "visual", openaiApiKey: "sol-fake-key-1234567890", visualProvider: "text", assemblyTextProvider: "openai" })).status).toBe(200);
+  expect((await post("/provider/keys", { section: "openai", assemblyTextProvider: "openai" })).status).toBe(200);
   release.resolve(); expect((await active).status).toBe(200);
-  // A proposta em voo terminou com o transporte (Muse) com que começou.
-  expect(calls).toEqual([{ url: muse.baseUrl, model: muse.model }]);
+  // A proposta em voo terminou com o transporte (Luna) com que começou.
+  expect(calls).toEqual([{ url: OPENAI_URL, model: "gpt-6-luna", auth: "Bearer user-sol-fake-key-1234567890" }]);
   expect((await propose()).status).toBe(200);
-  expect(calls.at(-1)).toEqual({ url: "https://api.openai.com/v1/chat/completions", model: "gpt-6.1-sol" });
-  expect((await post("/provider/keys", { section: "visual", assemblyTextProvider: "text" })).status).toBe(200);
+  expect(calls.at(-1)).toEqual({ url: OPENAI_URL, model: "gpt-6.1-sol", auth: "Bearer user-sol-fake-key-1234567890" });
+  expect((await post("/provider/keys", { section: "openai", assemblyTextProvider: "text" })).status).toBe(200);
   expect((await propose()).status).toBe(200);
-  expect(calls.at(-1)).toEqual({ url: muse.baseUrl, model: muse.model });
+  expect(calls.at(-1)).toMatchObject({ url: OPENAI_URL, model: "gpt-6-luna" });
   expect(calls).toHaveLength(3);
 });

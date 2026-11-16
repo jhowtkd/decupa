@@ -1,13 +1,9 @@
 import { homedir } from "node:os";
 import { basename, dirname, resolve } from "node:path";
 import type { DoctorLine } from "../doctor.ts";
-import { assertStoredEndpoint, writeCredentials, type Credentials } from "@decupa/triage";
+import { writeCredentials, type Credentials } from "@decupa/triage";
 
 type AppHandle = { port: number; close(): Promise<void> };
-
-function isProviderName(value: string): value is Credentials["preset"] {
-  return value === "zai" || value === "gemini" || value === "minimax" || value === "custom";
-}
 
 export type StartFn = (opts: {
   input?: string;
@@ -44,17 +40,15 @@ const TOOLS = [
   },
   {
     name: "configure_provider",
-    description: "Grava preset/modelo/URL/chave em .decupa/credentials (gitignorado). Não dispara chamada paga.",
+    description: "Grava a chave da OpenAI (e, se vier, a do Jev) em .decupa/credentials (gitignorado). Não dispara chamada paga. O Decupa só usa OpenAI e Jev: preset, modelo, URL e apiKey de outros provedores não existem mais.",
     inputSchema: {
       type: "object",
       properties: {
-        preset: { type: "string", enum: ["zai", "gemini", "minimax", "custom"] },
-        model: { type: "string" },
-        baseUrl: { type: "string" },
-        apiKey: { type: "string" },
+        openaiApiKey: { type: "string" },
+        typesafeApiKey: { type: "string" },
         projectDir: { type: "string" },
       },
-      required: ["preset"],
+      required: ["openaiApiKey"],
     },
   },
   {
@@ -114,22 +108,17 @@ export function createMcpSession(deps: McpDeps) {
         return { ok: lines.every((l) => l.ok), lines };
       }
       if (name === "configure_provider") {
-        const preset = String(args.preset ?? "");
-        if (!isProviderName(preset)) {
-          throw new Error(`preset inválido: ${preset || "(vazio)"}`);
+        const old = ["preset", "model", "baseUrl", "apiKey"].filter((field) => args[field] !== undefined);
+        if (old.length) {
+          throw new Error(`campos de outro provedor não existem mais (${old.join(", ")}): o Decupa usa só OpenAI e Jev. Envie openaiApiKey.`);
         }
+        const openaiApiKey = typeof args.openaiApiKey === "string" ? args.openaiApiKey.trim() : "";
+        if (!openaiApiKey) throw new Error("openaiApiKey é obrigatório");
         const projectDir = resolve(String(args.projectDir ?? deps.cwd()));
-        const creds: Credentials = { preset };
-        if (typeof args.model === "string" && args.model) creds.model = args.model;
-        if (typeof args.baseUrl === "string" && args.baseUrl) creds.baseUrl = args.baseUrl;
-        if (typeof args.apiKey === "string" && args.apiKey) creds.apiKey = args.apiKey;
-        // Mesma regra da leitura: um baseUrl gravado sem apiKey própria nunca
-        // funciona (a chave do ambiente não vai para um endpoint escolhido pelo
-        // arquivo), e um agente poderia usar isso para apontar a chave para
-        // outro servidor. Recusa antes de gravar.
-        if (creds.baseUrl) assertStoredEndpoint(creds.baseUrl, creds.apiKey);
+        const creds: Credentials = { openaiApiKey };
+        if (typeof args.typesafeApiKey === "string" && args.typesafeApiKey.trim()) creds.typesafeApiKey = args.typesafeApiKey.trim();
         const path = await deps.writeCredentials(projectDir, creds);
-        return { preset, model: creds.model, baseUrl: creds.baseUrl, path, hasKey: Boolean(creds.apiKey) };
+        return { path, hasOpenAiKey: true, hasJevKey: Boolean(creds.typesafeApiKey) };
       }
       if (name === "status") {
         if (!running) return { running: false };

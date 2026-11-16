@@ -341,7 +341,7 @@ export async function main(argv: string[], hooks: ProofHooks = {}): Promise<numb
     const report = {
       arm: config.arm,
       status: "not-run",
-      reason: "braço legado low-effort indisponível para o provedor geral. Para comparar Muse com reasoning_effort:none do Luna, execute baseline em cópias isoladas com DECUPA_VISUAL_PROVIDER=openai no braço Luna.",
+      reason: "braço legado low-effort removido junto com os outros provedores: a análise de imagem roda só no Luna da OpenAI (reasoning_effort:none).",
       project: config.project,
       sends: 0,
       framesSent: 0,
@@ -369,7 +369,7 @@ export async function main(argv: string[], hooks: ProofHooks = {}): Promise<numb
   } else {
     const stored = await readCredentials(config.project).catch(() => null);
     const meta = visualClientOptions({ stored, env: hooks.env, fetchImpl: countingFetch });
-    client = createVisualClient({ ...meta, profile: meta.profile ?? "default" });
+    client = createVisualClient({ stored, env: hooks.env, fetchImpl: countingFetch });
     sanitizedProfile = payloadProfile(meta);
     usage = () => (client as ReturnType<typeof createVisualClient>).usage();
   }

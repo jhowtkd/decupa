@@ -67,10 +67,7 @@ describe("checkpoint H4 de proposeScenes", () => {
     try {
       await mkdir(join(dir, ".decupa"), { recursive: true });
       let stored: Credentials = {
-        preset: "custom",
-        apiKey: "fake-custom-key",
-        model: "fake-model-a",
-        baseUrl: "https://fake.example.test/v1/chat/completions",
+        openaiApiKey: "fake-openai-key",
         typesafeApiKey: "fake-typesafe-key",
         typesafe: true,
       };
@@ -88,16 +85,16 @@ describe("checkpoint H4 de proposeScenes", () => {
       const first = await resolve();
       const repeated = await resolve();
       expect(repeated.proposalConfigKey).toBe(first.proposalConfigKey);
-      stored = { ...stored, model: "fake-model-b" };
+      stored = { ...stored, openaiApiKey: "fake-openai-key-2" };
+      const keyChanged = await resolve();
+      expect(keyChanged.proposalConfigKey).toBe(first.proposalConfigKey); // a chave não entra na identidade
+      stored = { ...stored, assemblyTextProvider: "openai" };
       const modelChanged = await resolve();
-      expect(modelChanged.proposalConfigKey).not.toBe(first.proposalConfigKey);
-      stored = { ...stored, baseUrl: "https://another.fake.example.test/v1/chat/completions" };
-      const endpointChanged = await resolve();
-      expect(endpointChanged.proposalConfigKey).not.toBe(modelChanged.proposalConfigKey);
+      expect(modelChanged.proposalConfigKey).not.toBe(first.proposalConfigKey); // Sol é outro modelo
 
       await writeFile(join(dir, ".decupa", "decision.json"), JSON.stringify({ mode: "observe", model: "fake-jev-model" }));
       const decisionChanged = await resolve();
-      expect(decisionChanged.proposalConfigKey).not.toBe(endpointChanged.proposalConfigKey);
+      expect(decisionChanged.proposalConfigKey).not.toBe(modelChanged.proposalConfigKey);
       expect(sendCalls).toBe(0);
       expect(fetchCalls).toBe(0);
     } finally {

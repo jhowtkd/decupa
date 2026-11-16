@@ -25,14 +25,14 @@ async function folder() {
   const dir = await mkdtemp(join(tmpdir(), "settings-server-"));
   cleanup.push(() => rm(dir, { recursive: true, force: true })); return dir;
 }
-const zaiUser = { preset: "zai" as const, apiKey: "user-zai-key-1234567890" };
+const openaiUser = { openaiApiKey: "user-openai-key-1234567890" };
 
 /** Replica a fiação real do server.ts: dir é sempre o diretório do usuário (deste computador); loadStored mescla com o projeto. */
 async function boot(userDir: string, projectDir?: string, fetchImpl?: typeof fetch) {
   const readStored = createCredentialsReader();
   const loadStored = () => readAnalysisCredentials(projectDir ?? userDir, userDir, readStored);
   const server = createServer((req, res) => {
-    void providerVisual(req, res, { dir: userDir, env: {}, loadStored, invalidateStored: readStored.invalidate, loadUser: () => readStored(userDir), fetchImpl });
+    void providerVisual(req, res, { dir: userDir, env: {}, loadStored, invalidateStored: readStored.invalidate, fetchImpl });
   });
   await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
   cleanup.push(() => new Promise<void>(resolve => { server.close(() => resolve()); }));
@@ -40,18 +40,18 @@ async function boot(userDir: string, projectDir?: string, fetchImpl?: typeof fet
   return { base };
 }
 
-it("GET /settings renderiza as três seções sem vazar nenhuma chave salva", async () => {
+it("GET /settings renderiza só as duas seções (OpenAI e Jev) sem vazar nenhuma chave salva", async () => {
   const user = await folder();
-  await writeCredentials(user, { ...zaiUser, openaiApiKey: "user-luna-key-1234567890", typesafeApiKey: "user-jev-key-1234567890", typesafe: true });
+  await writeCredentials(user, { openaiApiKey: "user-luna-key-1234567890", typesafeApiKey: "user-jev-key-1234567890", typesafe: true });
   const { base } = await boot(user);
   const html = await (await fetch(base + "/settings")).text();
-  expect(html).toContain('id="text"'); expect(html).toContain('id="openai"'); expect(html).toContain('id="jev"');
-  expect(html).not.toMatch(/user-zai-key-1234567890|user-luna-key-1234567890|user-jev-key-1234567890/);
+  expect(html).toContain('id="openai"'); expect(html).toContain('id="jev"'); expect(html).not.toContain('id="text"');
+  expect(html).not.toMatch(/user-luna-key-1234567890|user-jev-key-1234567890/);
 });
 
 it("/provider/keys e /provider/visual redirecionam (307) para /settings, inclusive o GET HTML antigo", async () => {
   const user = await folder();
-  await writeCredentials(user, zaiUser);
+  await writeCredentials(user, openaiUser);
   const { base } = await boot(user);
   for (const [path, headers] of [["/provider/visual", {}], ["/provider/keys", { accept: "text/html" }]] as const) {
     const response = await fetch(base + path, { headers, redirect: "manual" });
@@ -62,47 +62,53 @@ it("/provider/keys e /provider/visual redirecionam (307) para /settings, inclusi
   expect(json.status).toBe(200); expect(json.headers.get("content-type")).toContain("application/json");
 });
 
-it("sem provedor de texto NESTE COMPUTADOR, a leitura de /settings abre (estado efetivo do projeto) e o teste de chave segue 428", async () => {
+it("sem chave da OpenAI NESTE COMPUTADOR, a leitura de /settings abre (estado efetivo) e o teste do Jev segue sem custo", async () => {
   const user = await folder(), project = await folder();
-  await writeCredentials(project, { preset: "custom", apiKey: "project-key", model: "muse", baseUrl: "https://meta.example/v1/chat/completions" });
+  await writeCredentials(project, { openaiApiKey: "project-key-1234567890" });
   const { base } = await boot(user, project);
   // R3.1 sem-chave: sem 307 e sem 428 na leitura — a tela abre e o estado
-  // mostra o efetivo (projeto) + o salvo local (vazio), sem vazar a chave.
+  // mostra o efetivo (projeto), sem vazar a chave.
   const page = await fetch(base + "/settings", { redirect: "manual" });
-  expect(page.status).toBe(200); expect(await page.text()).toContain('id="text"');
+  expect(page.status).toBe(200); expect(await page.text()).toContain('id="openai"');
   const api = await fetch(base + "/settings/state");
   expect(api.status).toBe(200);
   const state = await api.json() as any;
-  expect(state.text).toMatchObject({ configured: true, preset: "custom", source: "project" });
-  expect(state.text.saved).toMatchObject({ configured: false });
-  expect(JSON.stringify(state)).not.toContain("project-key");
-  // Testar chave invoca IA: continua 428 sem o texto neste computador.
+  expect(state.openai).toMatchObject({ configured: true, source: "project" });
+  expect(JSON.stringify(state)).not.toContain("project-key-1234567890");
   const test = await fetch(base + "/settings/test", { method: "POST", headers: { "content-type": "application/json", origin: base }, body: '{"section":"jev"}' });
-  expect(test.status).toBe(428); expect(await test.json()).toEqual({ error: "Configure o provedor de texto primeiro" });
+  expect(test.status).toBe(200); expect(await test.json()).toMatchObject({ available: false });
 });
 
-it("estado efetivo do texto reflete o projeto; 'saved' mostra só a configuração local; salvar nunca grava no projeto", async () => {
+it("sem nenhuma chave nem arquivo, o estado pede a chave da OpenAI e o teste da OpenAI não chama a rede", async () => {
+  const user = await folder();
+  const fetchImpl = vi.fn<typeof fetch>(async () => new Response(null, { status: 200 }));
+  const { base } = await boot(user, undefined, fetchImpl);
+  const state = await (await fetch(base + "/settings/state")).json() as any;
+  expect(state.openai).toMatchObject({ configured: false, source: "default" }); expect(state.openai.notice).toContain("Falta a chave da OpenAI");
+  const test = await fetch(base + "/settings/test", { method: "POST", headers: { "content-type": "application/json", origin: base }, body: '{"section":"openai"}' });
+  expect(test.status).toBe(200); expect(await test.json()).toMatchObject({ message: "Configure a chave OpenAI antes de testar." });
+  expect(fetchImpl).not.toHaveBeenCalled();
+});
+
+it("estado efetivo vem do usuário antes do projeto; salvar nunca grava no projeto; o projeto não escolhe o Sol", async () => {
   const user = await folder(), project = await folder();
-  await writeCredentials(user, zaiUser);
-  await writeCredentials(project, { preset: "custom", apiKey: "project-custom-key", model: "muse", baseUrl: "https://meta.example/v1/chat/completions" });
+  await writeCredentials(user, openaiUser);
+  await writeCredentials(project, { openaiApiKey: "project-openai-key-1234567890", assemblyTextProvider: "openai" });
   const projectBefore = await readFile(credentialsPath(project), "utf8");
   const { base } = await boot(user, project);
   const state = await (await fetch(base + "/settings/state")).json() as any;
-  expect(state.text).toMatchObject({ configured: true, preset: "custom", source: "project" });
-  expect(state.text.notice).toMatch(/projeto tem credenciais próprias/);
-  expect(state.text.saved).toMatchObject({ configured: true, preset: "zai" });
-  expect(JSON.stringify(state)).not.toMatch(/project-custom-key|user-zai-key-1234567890/);
-  const saved = await fetch(base + "/settings", { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify({ section: "text", apiKey: "new-user-zai-key-1234567890" }) });
+  expect(state.openai).toMatchObject({ configured: true, source: "user" });
+  expect(state.assemblyText).toMatchObject({ provider: "text", model: "gpt-6-luna" });
+  expect(JSON.stringify(state)).not.toMatch(/project-openai-key-1234567890|user-openai-key-1234567890/);
+  const saved = await fetch(base + "/settings", { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify({ section: "openai", openaiApiKey: "new-user-openai-key-1234567890" }) });
   expect(saved.status).toBe(200);
-  const after = await saved.json() as any;
-  expect(after.text.saved).toMatchObject({ preset: "zai" }); // preset local preservado, só a chave trocou
-  expect(await readCredentials(user)).toMatchObject({ preset: "zai", apiKey: "new-user-zai-key-1234567890" });
+  expect(await readCredentials(user)).toEqual({ openaiApiKey: "new-user-openai-key-1234567890" });
   expect(await readFile(credentialsPath(project), "utf8")).toBe(projectBefore);
 });
 
 it("POST em qualquer rota /settings sem o cabeçalho Origin é recusado (403), diferente da API antiga /provider/keys", async () => {
   const user = await folder();
-  await writeCredentials(user, zaiUser);
+  await writeCredentials(user, openaiUser);
   const { base } = await boot(user);
   const noOrigin = await fetch(base + "/settings", { method: "POST", headers: { "content-type": "application/json" }, body: '{"section":"jev","typesafe":false}' });
   expect(noOrigin.status).toBe(403); expect(await noOrigin.json()).toEqual({ error: "origem não permitida" });
@@ -112,25 +118,25 @@ it("POST em qualquer rota /settings sem o cabeçalho Origin é recusado (403), d
 
 it("corpo não-JSON e corpo acima de 16 KB são recusados em /settings, sem gravar nada", async () => {
   const user = await folder();
-  await writeCredentials(user, zaiUser);
+  await writeCredentials(user, openaiUser);
   const before = await readFile(credentialsPath(user), "utf8");
   const { base } = await boot(user);
   const notJson = await fetch(base + "/settings", { method: "POST", headers: { origin: base }, body: '{"section":"jev","typesafe":false}' });
   expect(notJson.status).toBe(400);
-  const tooBig = await fetch(base + "/settings", { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify({ section: "text", apiKey: "x".repeat(16_384) }) });
+  const tooBig = await fetch(base + "/settings", { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify({ section: "openai", openaiApiKey: "x".repeat(16_384) }) });
   expect(tooBig.status).toBe(400);
   expect(await readFile(credentialsPath(user), "utf8")).toBe(before);
 });
 
 it("/settings/test exige Origin e nunca grava credenciais mesmo com sucesso", async () => {
   const user = await folder();
-  await writeCredentials(user, { ...zaiUser, openaiApiKey: "user-luna-key-1234567890" });
+  await writeCredentials(user, openaiUser);
   const before = await readFile(credentialsPath(user), "utf8");
   const fetchImpl = vi.fn<typeof fetch>(async () => new Response(null, { status: 200 }));
   const { base } = await boot(user, undefined, fetchImpl);
-  const noOrigin = await fetch(base + "/settings/test", { method: "POST", headers: { "content-type": "application/json" }, body: '{"section":"visual"}' });
+  const noOrigin = await fetch(base + "/settings/test", { method: "POST", headers: { "content-type": "application/json" }, body: '{"section":"openai"}' });
   expect(noOrigin.status).toBe(403);
-  const ok = await fetch(base + "/settings/test", { method: "POST", headers: { "content-type": "application/json", origin: base }, body: '{"section":"visual"}' });
+  const ok = await fetch(base + "/settings/test", { method: "POST", headers: { "content-type": "application/json", origin: base }, body: '{"section":"openai"}' });
   expect(ok.status).toBe(200); expect(await ok.json()).toMatchObject({ message: "Chave funcionando" });
   expect(await readFile(credentialsPath(user), "utf8")).toBe(before);
 });
@@ -154,7 +160,7 @@ async function realApp(userDir: string) {
 }
 
 it("Host fora da lista recebe 403 em /settings, inclusive no GET, antes de qualquer outra checagem", async () => {
-  const user = await folder(); await writeCredentials(user, zaiUser);
+  const user = await folder(); await writeCredentials(user, openaiUser);
   const { port } = await realApp(user);
   const get = await raw(port, "/settings", "GET", "attacker.example");
   expect(get.status).toBe(403); expect(get.body).toMatch(/host não permitido/);
@@ -163,14 +169,14 @@ it("Host fora da lista recebe 403 em /settings, inclusive no GET, antes de qualq
 });
 
 it("Origin de outra origem (não ausente) recebe 403 em POST /settings, mesmo com Host correto", async () => {
-  const user = await folder(); await writeCredentials(user, zaiUser);
+  const user = await folder(); await writeCredentials(user, openaiUser);
   const { base } = await realApp(user);
   const response = await fetch(base + "/settings", { method: "POST", headers: { "content-type": "application/json", origin: "http://evil.example" }, body: '{"section":"jev","typesafe":false}' });
   expect(response.status).toBe(403); expect(await response.json()).toEqual({ error: "origem não permitida" });
 });
 
 it("toda resposta de /settings* proíbe iframe (DENY) e as rotas JSON nunca ficam em cache (no-store)", async () => {
-  const user = await folder(); await writeCredentials(user, zaiUser);
+  const user = await folder(); await writeCredentials(user, openaiUser);
   const { base } = await realApp(user);
   const page = await fetch(base + "/settings");
   expect(page.headers.get("x-frame-options")?.toLowerCase()).toBe("deny");
@@ -180,30 +186,30 @@ it("toda resposta de /settings* proíbe iframe (DENY) e as rotas JSON nunca fica
   expect(state.headers.get("cache-control")).toBe("no-store");
 });
 
-it("trocar o preset ou o endpoint do texto sem chave nova recusa (400) pela rota HTTP real, preservando OpenAI/Jev e a permissão 0600", async () => {
+it("campos de provedor, modelo ou endpoint são recusados (400) pela rota HTTP real, preservando OpenAI/Jev e a permissão 0600; arquivo antigo some na primeira gravação", async () => {
   const user = await folder();
-  await writeCredentials(user, { preset: "custom", apiKey: "old-custom-key", model: "muse", baseUrl: "https://meta.example/v1/chat/completions",
-    openaiApiKey: "user-luna-key-1234567890", typesafeApiKey: "user-jev-key-1234567890", typesafe: true });
+  await writeCredentials(user, { openaiApiKey: "user-luna-key-1234567890", typesafeApiKey: "user-jev-key-1234567890", typesafe: true });
   const { base } = await realApp(user);
   const post = (body: unknown) => fetch(base + "/settings", { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify(body) });
-  const noKeyPreset = await post({ section: "text", preset: "zai" });
-  expect(noKeyPreset.status).toBe(400); expect(await noKeyPreset.json()).toEqual({ error: "Informe a chave do novo provedor" });
-  const noKeyEndpoint = await post({ section: "text", baseUrl: "https://outro.example/v1/chat/completions" });
-  expect(noKeyEndpoint.status).toBe(400); expect(await noKeyEndpoint.json()).toEqual({ error: "Informe a chave do novo provedor" });
-  // Nenhuma das duas tentativas recusadas mexeu no arquivo: preset/endpoint do texto, OpenAI e Jev continuam como estavam.
-  const saved = await readCredentials(user);
-  expect(saved).toMatchObject({ preset: "custom", baseUrl: "https://meta.example/v1/chat/completions", openaiApiKey: "user-luna-key-1234567890", typesafeApiKey: "user-jev-key-1234567890", typesafe: true });
+  const before = await readFile(credentialsPath(user), "utf8");
+  for (const body of [{ section: "text", preset: "zai", apiKey: "k" }, { section: "text", apiKey: "k" }, { section: "openai", preset: "zai", openaiApiKey: "new-openai-key-1234567890" },
+    { section: "openai", baseUrl: "https://outro.example/v1/chat/completions", openaiApiKey: "new-openai-key-1234567890" }, { section: "openai", model: "gpt-6.1-sol", openaiApiKey: "new-openai-key-1234567890" }]) {
+    const response = await post(body);
+    expect(response.status).toBe(400); expect(await response.json()).toEqual({ error: "Não foi possível salvar. Confira os campos e as permissões locais." });
+  }
+  // Nenhuma tentativa recusada mexeu no arquivo.
+  expect(await readFile(credentialsPath(user), "utf8")).toBe(before);
   if (process.platform !== "win32") expect((await stat(credentialsPath(user))).mode & 0o777).toBe(0o600);
-  // Trocar só a chave do texto, no mesmo preset/endpoint, não afeta OpenAI nem Jev.
-  const keyOnly = await post({ section: "text", apiKey: "new-custom-key-1234567890" });
+  // Trocar só a chave da OpenAI não afeta o Jev.
+  const keyOnly = await post({ section: "openai", openaiApiKey: "new-openai-key-1234567890" });
   expect(keyOnly.status).toBe(200);
-  expect(await readCredentials(user)).toMatchObject({ preset: "custom", apiKey: "new-custom-key-1234567890", model: "muse", baseUrl: "https://meta.example/v1/chat/completions", openaiApiKey: "user-luna-key-1234567890", typesafeApiKey: "user-jev-key-1234567890", typesafe: true });
+  expect(await readCredentials(user)).toEqual({ openaiApiKey: "new-openai-key-1234567890", typesafeApiKey: "user-jev-key-1234567890", typesafe: true });
   if (process.platform !== "win32") expect((await stat(credentialsPath(user))).mode & 0o777).toBe(0o600);
 });
 
 it("/settings/test não grava nada e não muda o mtime do arquivo de credenciais, nem em erro com chave/corpo fabricados", async () => {
   const user = await folder();
-  await writeCredentials(user, { ...zaiUser, openaiApiKey: "user-luna-key-1234567890" });
+  await writeCredentials(user, openaiUser);
   const path = credentialsPath(user);
   const before = await readFile(path, "utf8"); const beforeStat = await stat(path);
   const logSpies = [vi.spyOn(console, "log").mockImplementation(() => {}), vi.spyOn(console, "error").mockImplementation(() => {}), vi.spyOn(console, "warn").mockImplementation(() => {})];
@@ -212,7 +218,7 @@ it("/settings/test não grava nada e não muda o mtime do arquivo de credenciais
   const app = await startApp({ projectDir: dir, port: 0, providerConfigDir: user, env: {}, fetchImpl });
   cleanup.push(() => app.close());
   const base = `http://127.0.0.1:${app.port}`;
-  const response = await fetch(base + "/settings/test", { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify({ section: "visual", key: "typed-fake-leak-key-1234567890" }) });
+  const response = await fetch(base + "/settings/test", { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify({ section: "openai", key: "typed-fake-leak-key-1234567890" }) });
   expect(response.status).toBe(200);
   const body = await response.json() as { message: string };
   expect(body.message).toBe("Não foi possível conectar");

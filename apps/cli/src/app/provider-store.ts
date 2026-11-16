@@ -7,8 +7,8 @@ export async function saveProviderFields(dir: string, fields: Partial<Credential
   removeKeys: ("openaiApiKey" | "typesafeApiKey")[] | undefined,
   invalidate: (dir: string) => void, check?: (previous: Credentials) => Promise<void>): Promise<void> {
   const task = (saves.get(dir) ?? Promise.resolve()).catch(() => undefined).then(async () => {
-    const previous = await readCredentials(dir);
-    if (!previous) throw new Error("Configure primeiro o provedor de texto.");
+    // Sem arquivo, a primeira seção salva cria o arquivo; um arquivo antigo é lido sem os campos de outro provedor.
+    const previous = await readCredentials(dir) ?? {};
     await check?.(previous);
     await writeCredentials(dir, { ...previous, ...fields }, { removeKeys });
     invalidate(dir);

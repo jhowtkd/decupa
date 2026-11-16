@@ -10,7 +10,7 @@ export function payloadProfile(opts: { profile?: PayloadProfile; maxTokens?: num
   const openai = visual || medium;
   return {
     profile: opts.profile ?? "default", protocol: "chat-completions", inputMode: opts.inputMode ?? (medium ? "text" : "frames"),
-    effort: medium ? OPENAI_ASSEMBLY_TEXT_EFFORT : visual ? "none" : opts.inputMode === "text" && opts.model?.toLowerCase() === "glm-5.3-flash" ? "low" : "model-default",
+    effort: medium ? OPENAI_ASSEMBLY_TEXT_EFFORT : visual ? "none" : "model-default",
     detail: visual ? "auto" : "provider-default",
     format: openai || opts.jsonObject !== false ? "json_object" : "text",
     budgetField: openai ? "max_completion_tokens" : "max_tokens",

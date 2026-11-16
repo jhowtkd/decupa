@@ -1,4 +1,8 @@
-import { readFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import type { StructureClaim } from "./claims.ts";
 import { DENSITY_INSTRUCTIONS } from "./density.ts";
 import { normalizeInspectVerdict } from "./inspect.ts";
@@ -7,17 +11,11 @@ import type {
   StructureRequest, TriageModel,
 } from "./model.ts";
 import { INSPECT_INSTRUCTIONS, STRUCTURE_INSTRUCTIONS } from "./prompt.ts";
-import { ZaiClient } from "./zai-client.ts";
-import type { ZaiUsage } from "./zai-client.ts";
+import { createAnalysisClient, type AnalysisClientOptions } from "./analysis-client.ts";
+import type { AnalysisUsage } from "./openai-compat.ts";
 
-export {
-  isRetryable,
-  readChoice,
-  ZAI_DEFAULT_BASE,
-  ZAI_DEFAULT_MODEL,
-  ZaiClient,
-} from "./zai-client.ts";
-export type { ZaiClientOptions, ZaiUsage } from "./zai-client.ts";
+export { isRetryable, readChoice } from "./openai-compat.ts";
+export type { AnalysisUsage } from "./openai-compat.ts";
 
 const STRUCTURE_SHAPE = `Responda com um objeto JSON desta forma exata:
 
@@ -106,9 +104,9 @@ export function parseDensityCandidates(text: string): DensityCandidate[] {
 }
 
 /**
- * Teto do vídeo em base64 numa chamada. Medido na Z.ai: 2,2 MB passou e
- * 14,9 MB falhou com "internal network failure"; acima de ~5 MB o erro
- * genérico já aparecia. Vídeo maior é triado em janelas (apps/cli/src/triage.ts).
+ * Teto do vídeo em base64 que o planejador de janelas (apps/cli/src/triage.ts)
+ * ainda respeita: vídeo maior é triado em trechos. O que vai à OpenAI não é o
+ * vídeo, são fotogramas (ver `extractTriageFrames`).
  */
 export const MAX_VIDEO_PAYLOAD_BYTES = 5 * 1024 * 1024;
 
@@ -117,54 +115,90 @@ export function base64Bytes(bytes: number): number {
   return Math.ceil(bytes / 3) * 4;
 }
 
-export class ZaiTriageModel implements TriageModel {
-  private readonly client: ZaiClient;
-  private readonly inspectClient: { send(content: unknown[], signal?: AbortSignal): Promise<string>; usage?: () => ZaiUsage };
-  private readonly inspectSignal?: AbortSignal;
-  /** Por caminho: com janelas, cada trecho é um vídeo diferente. */
-  private video: { path: string; dataUrl: string } | null = null;
+/** A API de chat da OpenAI não aceita `video_url`: o vídeo vira fotogramas JPEG. */
+export const TRIAGE_FRAME_INTERVAL_SECONDS = 5;
+export const MAX_TRIAGE_FRAMES = 60;
 
-  constructor(opts: ConstructorParameters<typeof ZaiClient>[0] & {
-    visualClient?: { send(content: unknown[], signal?: AbortSignal): Promise<string>; usage?: () => ZaiUsage };
-    signal?: AbortSignal;
-  } = {}) {
-    this.client = new ZaiClient(opts);
-    this.inspectClient = opts.visualClient ?? this.client;
-    this.inspectSignal = opts.signal;
+export type TriageFrames = { dataUrls: string[]; everySeconds: number };
+export type TriageFrameExtractor = (videoPath: string) => Promise<TriageFrames>;
+
+const run = promisify(execFile);
+
+const FRAME_SCALE = "scale='min(480,iw)':'min(480,ih)':force_original_aspect_ratio=decrease";
+
+/**
+ * Fotogramas do proxy de triagem, um a cada 5 s, no máximo 60 por chamada (espaçados por igual).
+ * Vídeo ou janela de poucos segundos não chega a cruzar o primeiro intervalo e o `fps=1/5`
+ * não emite nada: nesse caso o primeiro quadro é a reserva, para que um vídeo válido
+ * nunca fique sem imagem. Só um arquivo realmente vazio ou ilegível ainda falha.
+ */
+export const extractTriageFrames: TriageFrameExtractor = async (videoPath) => {
+  const dir = await mkdtemp(join(tmpdir(), "decupa-triage-frames-"));
+  const frameNames = async () => (await readdir(dir)).filter((name) => /^frame-\d+\.jpg$/.test(name)).sort();
+  const extractWith = async (filter: string, extra: string[]) => {
+    try {
+      await run("ffmpeg", [
+        "-v", "error", "-i", videoPath, "-vf", filter, ...extra,
+        "-an", "-q:v", "5", join(dir, "frame-%04d.jpg"),
+      ], { timeout: 120_000, maxBuffer: 1024 * 1024 });
+    } catch (error) {
+      throw new Error(`não consegui extrair fotogramas do vídeo da triagem: ${error instanceof Error ? error.message.split("\n")[0] : "ffmpeg falhou"}`);
+    }
+  };
+  try {
+    await extractWith(`fps=1/${TRIAGE_FRAME_INTERVAL_SECONDS},${FRAME_SCALE}`, []);
+    let names = await frameNames();
+    if (names.length === 0) {
+      await extractWith(FRAME_SCALE, ["-frames:v", "1"]);
+      names = await frameNames();
+    }
+    if (names.length === 0) throw new Error("a extração de fotogramas do vídeo da triagem não produziu nenhum quadro");
+    const step = Math.max(1, Math.ceil(names.length / MAX_TRIAGE_FRAMES));
+    const picked = names.filter((_, index) => index % step === 0);
+    const dataUrls = await Promise.all(picked.map(async (name) => `data:image/jpeg;base64,${(await readFile(join(dir, name))).toString("base64")}`));
+    return { dataUrls, everySeconds: TRIAGE_FRAME_INTERVAL_SECONDS * step };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+};
+
+type Sender = { send(content: unknown[], signal?: AbortSignal): Promise<string>; usage?: () => AnalysisUsage };
+
+export class OpenAiTriageModel implements TriageModel {
+  private readonly client: Sender;
+  private readonly signal?: AbortSignal;
+  private readonly extract: TriageFrameExtractor;
+  /** Por caminho: com janelas, cada trecho é um vídeo diferente. */
+  private frames: { path: string; frames: TriageFrames } | null = null;
+
+  constructor(opts: AnalysisClientOptions & { client?: Sender; signal?: AbortSignal; extractFrames?: TriageFrameExtractor } = {}) {
+    this.client = opts.client ?? createAnalysisClient(opts);
+    this.signal = opts.signal;
+    this.extract = opts.extractFrames ?? extractTriageFrames;
   }
 
-  private async videoDataUrl(path: string): Promise<string> {
-    if (this.video?.path === path) return this.video.dataUrl;
-    const bytes = await readFile(path);
-    const base64 = bytes.toString("base64");
-    // Recusa antes de pagar: a chamada com payload acima do teto falha no
-    // provedor com erro genérico, depois de cobrada.
-    if (base64.length > MAX_VIDEO_PAYLOAD_BYTES) {
-      throw new Error(
-        `o vídeo da triagem virou ${(base64.length / 1024 / 1024).toFixed(1)} MB em base64, acima do teto de ` +
-        `${(MAX_VIDEO_PAYLOAD_BYTES / 1024 / 1024).toFixed(0)} MB por chamada; a chamada não foi feita. ` +
-        "Gere um proxy mais leve com `-vf fps=1,scale='min(270,iw)':'min(480,ih)':force_original_aspect_ratio=decrease -crf 32`.",
-      );
-    }
-    const dataUrl = `data:video/mp4;base64,${base64}`;
-    this.video = { path, dataUrl };
-    return dataUrl;
+  private async framesOf(path: string): Promise<TriageFrames> {
+    if (this.frames?.path === path) return this.frames.frames;
+    const frames = await this.extract(path);
+    this.frames = { path, frames };
+    return frames;
   }
 
   private async ask(videoPath: string, instructions: string, text: string): Promise<string> {
-    // O teto de payload já foi conferido em `videoDataUrl`, antes de pagar.
-    const dataUrl = await this.videoDataUrl(videoPath);
+    const { dataUrls, everySeconds } = await this.framesOf(videoPath);
+    const what = dataUrls.length === 1
+      ? "1 fotograma dele (o primeiro quadro; o trecho é curto)"
+      : `${dataUrls.length} fotogramas dele, em ordem, um a cada ${everySeconds} segundos`;
+    const note = `Em vez do vídeo você recebe ${what}. ` +
+      "Eles dão só contexto visual; as unidades de fala abaixo são a referência.";
     return this.client.send([
-      { type: "video_url", video_url: { url: dataUrl } },
-      { type: "text", text: `${instructions}\n\n---\n\n${text}` },
-    ]);
+      ...dataUrls.map((url) => ({ type: "image_url", image_url: { url } })),
+      { type: "text", text: `${instructions}\n\n${note}\n\n---\n\n${text}` },
+    ], this.signal);
   }
 
-  usage() {
-    const text = this.client.usage();
-    if (this.inspectClient === this.client || !this.inspectClient.usage) return text;
-    const visual = this.inspectClient.usage();
-    return Object.fromEntries(Object.entries(text).map(([key, value]) => [key, value + visual[key as keyof ZaiUsage]])) as unknown as ZaiUsage;
+  usage(): AnalysisUsage {
+    return this.client.usage?.() ?? { calls: 0, promptTokens: 0, completionTokens: 0, reasoningChars: 0 };
   }
 
   async structure(req: StructureRequest): Promise<StructureClaim[]> {
@@ -192,10 +226,10 @@ export class ZaiTriageModel implements TriageModel {
         image_url: { url: `data:image/jpeg;base64,${bytes.toString("base64")}` },
       });
     }
-    const text = await this.inspectClient.send([
+    const text = await this.client.send([
       ...images,
       { type: "text", text: `${INSPECT_INSTRUCTIONS}\n\n${INSPECT_SHAPE}\n\n---\n\nunidade: ${req.unitId}` },
-    ], this.inspectSignal);
+    ], this.signal);
     return parseInspectVerdict(text, req.unitId);
   }
 }

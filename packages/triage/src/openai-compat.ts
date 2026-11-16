@@ -16,7 +16,7 @@ export function isBudgetExhausted(error: Error): boolean {
   return /gastou o orçamento inteiro|Suba max_tokens/.test(error.message);
 }
 
-export interface ZaiUsage {
+export interface AnalysisUsage {
   calls: number;
   promptTokens: number;
   completionTokens: number;
@@ -84,7 +84,7 @@ export class OpenAiCompatClient {
   private readonly who: string;
   private jsonObject: boolean;
   private readonly profile: PayloadProfile;
-  private readonly usageTotals: ZaiUsage = {
+  private readonly usageTotals: AnalysisUsage = {
     calls: 0, promptTokens: 0, completionTokens: 0, reasoningChars: 0,
   };
 
@@ -106,7 +106,7 @@ export class OpenAiCompatClient {
     this.profile = opts.profile ?? "default";
   }
 
-  usage(): ZaiUsage {
+  usage(): AnalysisUsage {
     return { ...this.usageTotals };
   }
 
@@ -203,16 +203,6 @@ export class OpenAiCompatClient {
       payload.max_completion_tokens = this.maxTokens;
       payload.store = false;
     }
-    // GLM-5.3 defaults to maximum reasoning, too slow for interactive text edits
-    // and for the cleanup triage, which sends the whole video: at maximum it ate
-    // the token ceiling and the timeout. Image analysis and other models keep
-    // their existing settings.
-    const kinds = content.map((part) => typeof part === "string"
-      ? "text"
-      : part !== null && typeof part === "object" && "type" in part ? String(part.type) : "other");
-    const textOnly = kinds.every((kind) => kind === "text");
-    const withVideo = kinds.includes("video_url") && kinds.every((kind) => kind === "text" || kind === "video_url");
-    if (this.profile === "default" && this.model.toLowerCase() === "glm-5.3-flash" && (textOnly || withVideo)) payload.reasoning_effort = "low";
     if (this.jsonObject || this.profile !== "default") payload.response_format = { type: "json_object" };
     let res: Response;
     try {

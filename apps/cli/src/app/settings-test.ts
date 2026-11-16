@@ -7,11 +7,10 @@ export const KEY_TEST_TIMEOUT_MS = 10_000;
 /** Somente consultas oficiais verificadas; nunca inferimos /models de um endpoint arbitrário. */
 export async function testProviderKey(body: Record<string, unknown>, env: Record<string, string | undefined>,
   stored: Credentials | null, fetchImpl: typeof fetch = fetch) {
-  if (!["visual", "openai", "text", "jev"].includes(String(body.section))
-    || Object.keys(body).some(key => !["section", "key", "preset", "baseUrl", "model"].includes(key))) throw new Error("Configuração inválida.");
-  if (body.section === "text" || body.section === "jev") return { available: false, message: NO_FREE_KEY_TEST };
-  // Um teste OpenAI não aceita destino escolhido pelo navegador.
-  if (body.preset !== undefined || body.baseUrl !== undefined || body.model !== undefined) throw new Error("Configuração inválida.");
+  if (!["openai", "jev"].includes(String(body.section))
+    || Object.keys(body).some(key => !["section", "key"].includes(key))) throw new Error("Configuração inválida.");
+  if (body.section === "jev") return { available: false, message: NO_FREE_KEY_TEST };
+  // O teste da OpenAI não aceita destino nem modelo escolhidos pelo navegador.
   const typed = optionalProviderKey(body.key);
   const key = typed || env.OPENAI_API_KEY?.trim() || stored?.openaiApiKey;
   const source = typed ? "input" : env.OPENAI_API_KEY?.trim() ? "environment"

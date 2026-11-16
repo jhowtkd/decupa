@@ -1,8 +1,10 @@
+import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { MAX_VIDEO_PAYLOAD_BYTES, parseSpeechIndex, ZaiTriageModel, type StructureRequest } from "@decupa/triage";
+import { extractTriageFrames, MAX_VIDEO_PAYLOAD_BYTES, parseSpeechIndex, OpenAiTriageModel, type StructureRequest } from "@decupa/triage";
 import { runTriage } from "./triage.ts";
 import { defaultCutWindow, planTriageWindows, prepareTriageWindows } from "./triage-windows.ts";
 
@@ -23,7 +25,7 @@ async function diretorioTemporario(prefixo: string) {
 }
 
 beforeEach(() => {
-  vi.stubEnv("ZAI_API_KEY", "test");
+  vi.stubEnv("OPENAI_API_KEY", "test");
 });
 
 afterEach(async () => {
@@ -160,7 +162,7 @@ describe("triagem de vídeo longo", () => {
         choices: [{ finish_reason: "stop", message: { content: "{}" } }],
       }));
     }) as typeof fetch;
-    const model = new ZaiTriageModel({ apiKey: "k", fetchImpl, retries: 0 });
+    const model = new OpenAiTriageModel({ apiKey: "k", fetchImpl, retries: 0, extractFrames: frameFalso });
     const opts = { indexPath, videoPath, outDir: dir, routeMode: "off" as const, model };
     const rodar = () => runTriage(opts).then(() => "ok", (error: Error) => error.message);
     const primeira = await rodar();
@@ -174,6 +176,8 @@ describe("triagem de vídeo longo", () => {
 // ---- Janelas só cobrem as unidades, não o silêncio (P1 da revisão) ----
 
 const UM_MB = 1024 * 1024;
+/** O vídeo vira fotogramas na OpenAI; aqui o teste exercita o recorte, não o ffmpeg. */
+const frameFalso = async () => ({ dataUrls: ["data:image/jpeg;base64,AAAA"], everySeconds: 5 });
 const VIDEO_BYTES = 20 * UM_MB;
 const DURACAO = 3600;
 const BYTES_POR_SEGUNDO = VIDEO_BYTES / DURACAO;
@@ -220,7 +224,7 @@ describe("planTriageWindows: janelas não cobrem o silêncio", () => {
   });
 
   it.each(Object.entries(cenarios))("%s: toda janela cabe no teto em bytes brutos", (_nome, units) => {
-    // O encode do trecho é proporcional à duração; acima disso o zai recusa.
+    // O encode do trecho é proporcional à duração; acima disso a janela é repartida.
     const janelas = planTriageWindows(indice1h(units), VIDEO_BYTES)!;
     for (const w of janelas) expect((w.end - w.start) * BYTES_POR_SEGUNDO).toBeLessThanOrEqual(TETO_BRUTO);
   });
@@ -270,7 +274,7 @@ describe("triagem ponta a ponta com silêncio longo", () => {
     const { dir, indexPath, videoPath } = await gravacao(units);
     stubFetch();
     await expect(runTriage({
-      indexPath, videoPath, outDir: dir, routeMode: "off", cutWindow: recortaProporcional,
+      indexPath, videoPath, outDir: dir, routeMode: "off", triageFrames: frameFalso, cutWindow: recortaProporcional,
     })).resolves.toBeDefined();
   });
 
@@ -289,7 +293,7 @@ describe("triagem ponta a ponta com silêncio longo", () => {
       await writeFile(dst, Buffer.alloc(bytes));
     };
     const erro = await runTriage({
-      indexPath, videoPath, outDir: dir, routeMode: "off", cutWindow: recortaGrande,
+      indexPath, videoPath, outDir: dir, routeMode: "off", triageFrames: frameFalso, cutWindow: recortaGrande,
     }).then(() => null, (e: Error) => e);
     expect(erro?.message).toContain("acima do teto de 5 MB");
     expect(erro?.message).toContain("nenhuma chamada foi feita");
@@ -307,7 +311,7 @@ describe("triagem ponta a ponta com silêncio longo", () => {
     const { dir, indexPath, videoPath } = await gravacao(units);
     const fetchFake = stubFetch();
     const erro = await runTriage({
-      indexPath, videoPath, outDir: dir, routeMode: "off", cutWindow: recortaProporcional,
+      indexPath, videoPath, outDir: dir, routeMode: "off", triageFrames: frameFalso, cutWindow: recortaProporcional,
     }).then(() => null, (e: Error) => e);
     expect(erro?.message).toContain("acima do teto de 5 MB");
     expect(erro?.message).toContain("nenhuma chamada foi feita");
@@ -359,8 +363,8 @@ describe("janela acima do teto por bitrate variável", () => {
     const eventos: string[] = [];
     const cortes: number[] = [];
     const { recorta, fetchFake } = preparaCenario(eventos, cortes);
-    const model = new ZaiTriageModel({ apiKey: "k", retries: 0 });
-    await runTriage({ indexPath, videoPath, outDir: dir, routeMode: "off", cutWindow: recorta, model });
+    const model = new OpenAiTriageModel({ apiKey: "k", retries: 0, extractFrames: frameFalso });
+    await runTriage({ indexPath, videoPath, outDir: dir, routeMode: "off", triageFrames: frameFalso, cutWindow: recorta, model });
     return { eventos, cortes, fetchFake };
   }
 
@@ -373,12 +377,10 @@ describe("janela acima do teto por bitrate variável", () => {
     // Uma chamada por janela final: todas dizem "Trecho k de N" com o mesmo N.
     const totais = corpos.map((b) => Number(/Trecho \d+ de (\d+)/.exec(b)?.[1]));
     expect(totais.every((n) => n === corpos.length)).toBe(true);
+    // Cada janela chega à OpenAI como fotogramas, nunca como vídeo, e dentro do teto de payload.
     for (const corpo of corpos) {
-      const url = (JSON.parse(corpo) as { messages: { content: unknown }[] }).messages
-        .flatMap((m) => (Array.isArray(m.content) ? m.content : []))
-        .map((c) => (c as { video_url?: { url: string } }).video_url?.url)
-        .find((u): u is string => typeof u === "string")!;
-      expect(url.length).toBeLessThanOrEqual(MAX_VIDEO_PAYLOAD_BYTES);
+      expect(corpo).not.toContain("video_url");
+      expect(corpo.length).toBeLessThanOrEqual(MAX_VIDEO_PAYLOAD_BYTES);
     }
     expect(eventos.lastIndexOf("corte")).toBeLessThan(eventos.indexOf("fetch"));
   }, 30_000);
@@ -407,9 +409,9 @@ describe("janela acima do teto por bitrate variável", () => {
       };
     const fetchFake = vi.fn(async () => new Response(JSON.stringify(RESPOSTA)));
     vi.stubGlobal("fetch", fetchFake);
-    const model = new ZaiTriageModel({ apiKey: "k", retries: 0 });
+    const model = new OpenAiTriageModel({ apiKey: "k", retries: 0, extractFrames: frameFalso });
     const erro = await runTriage({
-      indexPath, videoPath, outDir: dir, routeMode: "off", cutWindow: recorta, model,
+      indexPath, videoPath, outDir: dir, routeMode: "off", triageFrames: frameFalso, cutWindow: recorta, model,
     }).then(() => null, (e: Error) => e);
     expect(erro, "runTriage devia rejeitar").not.toBeNull();
     expect(erro!.message).toContain("depois de 3 tentativas");
@@ -446,4 +448,17 @@ describe("cancelamento no recorte de janela", () => {
       index: indice1h(fala(0, 3600)), videoPath, videoSha: "a".repeat(64), outDir: dir, cutWindow, signal: ac.signal,
     })).rejects.toMatchObject({ name: "CancelledError" });
   });
+});
+
+describe("janela curta recortada de verdade (ffmpeg real)", () => {
+  it.each([2, 1])("janela de %s s recortada pelo recortador real ainda entrega pelo menos um fotograma à triagem", async (segundos) => {
+    const dir = await diretorioTemporario("triage-janela-curta-");
+    const origem = join(dir, "origem.mp4");
+    await promisify(execFile)("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc=size=270x480:rate=5:duration=12", "-pix_fmt", "yuv420p", origem]);
+    const janela = join(dir, `janela-${segundos}.mp4`);
+    await defaultCutWindow(origem, janela, 4, segundos);
+    const quadros = await extractTriageFrames(janela);
+    expect(quadros.dataUrls.length).toBeGreaterThanOrEqual(1);
+    expect(quadros.dataUrls.every((u) => u.startsWith("data:image/jpeg;base64,"))).toBe(true);
+  }, 60_000);
 });

@@ -715,12 +715,10 @@ export async function makeTriageProxy(
 export async function runTriage(
   job: PipelineJob,
   exec: Executor,
-  provider?: string,
   triageFn: (opts: {
     indexPath: string;
     videoPath: string;
     outDir: string;
-    provider?: string;
     projectDir?: string;
     signal?: AbortSignal;
   }) => Promise<{ keepList: string }> = runTriageLibrary,
@@ -737,8 +735,6 @@ export async function runTriage(
     videoPath: proxy,
     outDir: join(job.workDir, "out"),
     projectDir: process.cwd(),
-    // Sem escolha explícita, quem resolve é a biblioteca, pela chave.
-    ...(provider ? { provider } : {}),
     ...(job.signal ? { signal: job.signal } : {}),
   });
   return result.keepList;

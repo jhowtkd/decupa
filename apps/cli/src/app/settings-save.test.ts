@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -11,9 +11,10 @@ async function folder() {
   const dir = await mkdtemp(join(tmpdir(), "settings-save-"));
   cleanup.push(() => rm(dir, { recursive: true, force: true })); return dir;
 }
-async function boot(stored: Credentials) {
+async function boot(stored: Credentials, legacy: Record<string, unknown> = {}) {
   const user = await folder(), projectDir = await folder();
-  await writeCredentials(user, stored);
+  if (Object.keys(legacy).length) { await mkdir(join(user, ".decupa"), { recursive: true }); await writeFile(credentialsPath(user), JSON.stringify({ ...legacy, ...stored }), { mode: 0o600 }); }
+  else await writeCredentials(user, stored);
   const calls: { url: string; auth: string | null; model: string }[] = [];
   const fetchImpl = vi.fn<typeof fetch>(async (url, init) => {
     calls.push({ url: String(url), auth: new Headers(init?.headers).get("authorization"), model: JSON.parse(String(init?.body)).model });
@@ -22,45 +23,47 @@ async function boot(stored: Credentials) {
   const app = await startApp({ projectDir, port: 0, providerConfigDir: user, env: {}, fetchImpl });
   cleanup.push(() => app.close());
   const base = `http://127.0.0.1:${app.port}`;
-  const post = (fields: object) => fetch(base + "/settings", { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify({ section: "text", ...fields }) });
+  const post = (fields: object, section = "openai") => fetch(base + "/settings", { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify({ section, ...fields }) });
   const raw = async () => JSON.parse(await readFile(credentialsPath(user), "utf8"));
   // Relê o arquivo depois de ambos os merges, como a próxima operação faz.
   const send = async () => createAnalysisClient({ stored: await readCredentials(user), env: {}, fetchImpl }).send([{ type: "text", text: "Teste local sem conteúdo de projeto." }]);
   return { user, post, raw, send, calls, fetchImpl };
 }
 
-it("(a) custom → gemini em branco apaga endpoint/modelo antigos após o merge, e a chave nova só vai ao Gemini", async () => {
-  const { post, raw, send, calls } = await boot({ preset: "custom", apiKey: "old-muse-key", model: "muse-spark", baseUrl: "https://meta.example/v1/chat/completions",
-    openaiApiKey: "preserved-openai-key", typesafeApiKey: "preserved-jev-key", typesafe: true });
-  expect((await post({ preset: "gemini", apiKey: "new-gemini-key", model: "", baseUrl: "" })).status).toBe(200);
-  // Confere o arquivo, não só o objeto devolvido pelo validador: o spread era a falha.
+const LEGACY_CUSTOM = { preset: "custom", apiKey: "old-muse-key", model: "muse-spark", baseUrl: "https://meta.example/v1/chat/completions", visualProvider: "text" };
+
+it("(a) arquivo antigo (custom) + chave nova da OpenAI: os campos antigos somem do arquivo, o Jev é preservado e a chave nova só vai à OpenAI", async () => {
+  const { post, raw, send, calls } = await boot({ typesafeApiKey: "preserved-jev-key", typesafe: true }, LEGACY_CUSTOM);
+  expect((await post({ openaiApiKey: "new-openai-key-123456" })).status).toBe(200);
+  // Confere o arquivo, não só o objeto devolvido pelo validador.
   const saved = await raw();
   await send();
-  expect(calls).toEqual([{ url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", auth: "Bearer new-gemini-key", model: "gemini-2.5-flash" }]);
-  expect(saved).toEqual({ preset: "gemini", apiKey: "new-gemini-key", openaiApiKey: "preserved-openai-key", typesafeApiKey: "preserved-jev-key", typesafe: true });
+  expect(calls).toEqual([{ url: "https://api.openai.com/v1/chat/completions", auth: "Bearer new-openai-key-123456", model: "gpt-6-luna" }]);
+  expect(saved).toEqual({ openaiApiKey: "new-openai-key-123456", typesafeApiKey: "preserved-jev-key", typesafe: true });
 });
 
-it("(b) limpar o modelo no mesmo preset remove o override do arquivo e usa o padrão", async () => {
-  const { post, raw, send, calls } = await boot({ preset: "zai", apiKey: "saved-zai-key", model: "glm-custom" });
-  expect((await post({ model: "" })).status).toBe(200);
-  expect(await raw()).toEqual({ preset: "zai", apiKey: "saved-zai-key" });
-  await send();
-  expect(calls).toEqual([{ url: "https://api.z.ai/api/coding/paas/v4/chat/completions", auth: "Bearer saved-zai-key", model: "glm-5.3-flash" }]);
-});
-
-it("(c) custom com endpoint novo sem chave dá 400 e conserva o arquivo byte a byte", async () => {
-  const { user, post, send, calls, fetchImpl } = await boot({ preset: "custom", apiKey: "old-muse-key", model: "muse-spark", baseUrl: "https://meta.example/v1/chat/completions" });
+it("(b) enquanto o arquivo antigo não é substituído, a análise para sem chamar ninguém e a chave antiga não sai", async () => {
+  const { user, send, calls, fetchImpl } = await boot({}, { preset: "zai", apiKey: "saved-zai-key", model: "glm-custom" });
   const before = await readFile(credentialsPath(user), "utf8");
-  const response = await post({ preset: "custom", baseUrl: "https://other.example/v1/chat/completions" });
-  expect(response.status).toBe(400); expect(await response.json()).toEqual({ error: "Informe a chave do novo provedor" });
+  await expect(send()).rejects.toThrow(/OPENAI_API_KEY.*credenciais antigas/s);
+  expect(fetchImpl).not.toHaveBeenCalled(); expect(calls).toEqual([]);
+  expect(await readFile(credentialsPath(user), "utf8")).toBe(before);
+});
+
+it("(c) campos de provedor, modelo ou endpoint dão 400 e conservam o arquivo byte a byte", async () => {
+  const { user, post, send, calls, fetchImpl } = await boot({ openaiApiKey: "saved-openai-key-123456" });
+  const before = await readFile(credentialsPath(user), "utf8");
+  for (const fields of [{ preset: "gemini", apiKey: "k" }, { baseUrl: "https://other.example/v1/chat/completions", openaiApiKey: "new-openai-key-123456" }, { model: "muse", openaiApiKey: "new-openai-key-123456" }])
+    expect((await post(fields)).status).toBe(400);
+  expect((await post({ openaiApiKey: "new-openai-key-123456" }, "text")).status).toBe(400);
   expect(await readFile(credentialsPath(user), "utf8")).toBe(before);
   expect(fetchImpl).not.toHaveBeenCalled();
   await send();
-  expect(calls).toEqual([{ url: "https://meta.example/v1/chat/completions", auth: "Bearer old-muse-key", model: "muse-spark" }]);
+  expect(calls).toEqual([{ url: "https://api.openai.com/v1/chat/completions", auth: "Bearer saved-openai-key-123456", model: "gpt-6-luna" }]);
 });
 
-it("trocar só a chave do zai não fixa modelo/endpoint padrão no arquivo", async () => {
-  const { post, raw } = await boot({ preset: "zai", apiKey: "old-zai-key" });
-  expect((await post({ apiKey: "new-zai-key" })).status).toBe(200);
-  expect(await raw()).toEqual({ preset: "zai", apiKey: "new-zai-key" });
+it("trocar só a chave da OpenAI não grava modelo nem endpoint no arquivo", async () => {
+  const { post, raw } = await boot({ openaiApiKey: "old-openai-key-123456" });
+  expect((await post({ openaiApiKey: "new-openai-key-123456" })).status).toBe(200);
+  expect(await raw()).toEqual({ openaiApiKey: "new-openai-key-123456" });
 });

@@ -519,7 +519,7 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
   // edição local, análise de fala, prévia e entrega passam sem chave.
   async function requireTextConfigured(): Promise<void> {
     if (deps.isTextConfigured && !(await deps.isTextConfigured())) {
-      throw new HttpError(428, "Configure o provedor de texto primeiro");
+      throw new HttpError(428, "Configure a chave da OpenAI primeiro");
     }
   }
 

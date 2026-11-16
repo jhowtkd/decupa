@@ -175,8 +175,7 @@ it("provision-provider resolve o módulo de credencial fora do workspace CLI", a
   const home = await mkdtemp(join(tmpdir(), "decupa-provision-home-"));
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home };
   for (const key of [
-    "DECUPA_COMPANY_API_KEY", "ZAI_API_KEY", "GEMINI_API_KEY", "MINIMAX_API_KEY",
-    "DECUPA_API_KEY", "TYPESAFE_API_KEY", "DECUPA_COMPANY_TYPESAFE_API_KEY",
+    "DECUPA_COMPANY_OPENAI_API_KEY", "OPENAI_API_KEY", "TYPESAFE_API_KEY", "DECUPA_COMPANY_TYPESAFE_API_KEY",
   ]) env[key] = "";
   const stdout = execFileSync(process.execPath, [
     "--experimental-strip-types", join(process.cwd(), "scripts/provision-provider.ts"),

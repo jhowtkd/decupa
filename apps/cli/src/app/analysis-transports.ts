@@ -1,6 +1,6 @@
 import {
-  assemblyTextClientOptions, OpenAiCompatClient, createVisualClient, payloadProfileKey, resolveAssemblyTextProvider, resolveVisualProvider,
-  type Credentials, type VisualSelection,
+  assemblyTextClientOptions, OpenAiCompatClient, createVisualClient, payloadProfileKey, resolveAssemblyTextProvider,
+  type Credentials,
 } from "@decupa/triage";
 import type { VisualClient } from "./assembly/model.ts";
 import { sanitizeProviderKey } from "./assembly/visual-identity.ts";
@@ -12,27 +12,22 @@ type TransportOptions = {
 };
 
 function visualSnapshot(opts: TransportOptions, env: Record<string, string | undefined>) {
-  const selection = resolveVisualProvider(env, opts.stored);
   let visualClient: VisualClient;
-  try { visualClient = createVisualClient({ stored: opts.stored, env, selection, fetchImpl: opts.fetchImpl }); }
+  try { visualClient = createVisualClient({ stored: opts.stored, env, fetchImpl: opts.fetchImpl }); }
   catch (error) { visualClient = { send: async () => { throw error; } }; }
-  return { selection, visualClient: opts.describeClient ?? visualClient, legacyVisualCompatible: selection.provider === "text" };
+  return { visualClient: opts.describeClient ?? visualClient };
 }
 
 /** Só resolve configuração, sem rede. O erro de chave fica no transporte da tarefa. */
 export function resolveAppTransports(opts: TransportOptions) {
   const env = { ...(opts.env ?? process.env) };
-  const visualProvider = resolveVisualProvider(env, opts.stored); // Valor inválido falha na subida, mesmo antes de autorizar envio.
-  const assemblyTextProvider = resolveAssemblyTextProvider(env, opts.stored);
+  const assemblyTextProvider = resolveAssemblyTextProvider(env, opts.stored); // Valor inválido falha na subida, mesmo antes de autorizar envio.
   let textKey = "unconfigured";
-  let legacyModelKey: string | undefined;
   let textSend: VisualClient["send"];
   try {
     const resolved = assemblyTextClientOptions({ stored: opts.stored, env, selection: assemblyTextProvider, fetchImpl: opts.fetchImpl });
     const text = new OpenAiCompatClient(resolved);
     textKey = JSON.stringify([resolved.model, sanitizeProviderKey(resolved.baseUrl), payloadProfileKey({ ...resolved, inputMode: "text" })]);
-    // recipe-v1 usava este objeto e esta ordem de campos na chave do diretório.
-    if (resolved.profile !== "openai-reasoning-medium") legacyModelKey = JSON.stringify({ model: resolved.model, providerKey: resolved.baseUrl });
     textSend = (content, signal, onAttempt) => text.send(content, signal, onAttempt);
   } catch (error) {
     let text: OpenAiCompatClient | undefined;
@@ -52,8 +47,6 @@ export function resolveAppTransports(opts: TransportOptions) {
   catch (error) {
     let configured: VisualClient | undefined;
     visualClient = { send: async (content, signal, onAttempt) => {
-      // Luna nunca cai para a credencial geral, inclusive após o formulário.
-      if (visualProvider.provider === "openai") throw error;
       if (!configured) {
         const stored = await opts.loadStored?.();
         if (!stored) throw error;
@@ -67,12 +60,11 @@ export function resolveAppTransports(opts: TransportOptions) {
   // A próxima análise relê somente o arquivo; uma em curso conserva seu cliente.
   const load = async () => opts.loadStored ? await opts.loadStored() : opts.stored;
   const resolveVisual = async () => visualSnapshot({ ...opts, stored: await load() }, env);
-  const resolveAnalysis = async (): Promise<{ selection: VisualSelection; visualClient: VisualClient; legacyVisualCompatible: boolean;
-    send: VisualClient["send"]; modelKey: string; legacyModelKey?: string }> => {
+  const resolveAnalysis = async (): Promise<{ visualClient: VisualClient; send: VisualClient["send"]; modelKey: string }> => {
     const stored = await load();
     const visual = visualSnapshot({ ...opts, stored }, env);
     const text = resolveAppTransports({ ...opts, stored, env, loadStored: undefined });
-    return { ...visual, send: text.textSend, modelKey: text.textKey, legacyModelKey: text.legacyModelKey };
+    return { ...visual, send: text.textSend, modelKey: text.textKey };
   };
-  return { textSend: opts.proposeSend ?? textSend, textKey, legacyModelKey, legacyVisualCompatible: visualProvider.provider === "text", visualClient: opts.describeClient ?? visualClient, resolveVisual, resolveAnalysis };
+  return { textSend: opts.proposeSend ?? textSend, textKey, visualClient: opts.describeClient ?? visualClient, resolveVisual, resolveAnalysis };
 }

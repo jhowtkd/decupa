@@ -44,7 +44,7 @@ it("preparação aplica automático com callback síncrono, uma revisão e prepa
 
 it("desligar durante uma preparação impede as notas que ela ainda não despachou", async () => {
   const { dir, p } = await seed("é"), user = await mkdtemp(join(tmpdir(), "prep-keys-"));
-  await writeCredentials(user, { preset: "zai", apiKey: "text", typesafeApiKey: "old-jev", typesafe: true });
+  await writeCredentials(user, { openaiApiKey: "text", typesafeApiKey: "old-jev", typesafe: true });
   const calls: string[] = [];
   const fetchImpl = (async (_url, init) => {
     calls.push(new Headers(init?.headers).get("authorization")!);
@@ -57,7 +57,7 @@ it("desligar durante uma preparação impede as notas que ela ainda não despach
   const run = runPreparation(dir, p.revision, { mode: "prepare", request: "tema", modelOptIn: true, visualOptIn: false },
     { exec: fillerPcmExec(), fillerFetchImpl: fetchImpl, resolveOperationDeps, proposeSend: async () => { entered(); await gate; return proposal; } },
     { signal: new AbortController().signal, isCurrent: () => true });
-  await started; await writeCredentials(user, { preset: "zai", apiKey: "text", typesafe: false }); release();
+  await started; await writeCredentials(user, { openaiApiKey: "text", typesafe: false }); release();
   expect((await run).preparation?.status).toBe("ready");
   expect(await readAssemblyFillerNotes(dir)).toBeNull();
   expect(calls).toEqual([]);

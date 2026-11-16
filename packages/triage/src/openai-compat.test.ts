@@ -97,36 +97,14 @@ describe("OpenAiCompatClient", () => {
   }, 15_000);
 });
 
-
-it("limita raciocínio do GLM Flash apenas em chamadas de texto", async () => {
-  const payloads: Record<string, unknown>[] = [];
-  const fetchImpl = (async (_url: string, init: RequestInit) => {
-    payloads.push(JSON.parse(String(init.body)));
-    return new Response(JSON.stringify(body({content: '{}'})));
-  }) as typeof fetch;
-  for (const [model, content] of [
-    ["glm-5.3-flash", [{type: "text", text: "montar"}]],
-    ["glm-5.3-flash", [{type: "image_url", image_url: {url: "test"}}]],
-    ["other", [{type: "text", text: "montar"}]],
-  ] as const) {
-    await new OpenAiCompatClient({apiKey: "k", baseUrl: "https://example.test", model, fetchImpl}).send([...content]);
-  }
-  expect(payloads[0]).toHaveProperty("reasoning_effort", "low");
-  expect(payloads[1]).not.toHaveProperty("reasoning_effort");
-  expect(payloads[2]).not.toHaveProperty("reasoning_effort");
-});
-
-it("limita o raciocínio do GLM Flash também quando a chamada leva vídeo", async () => {
+it("o perfil default não manda reasoning_effort nem escolhe o esforço pelo nome do modelo", async () => {
   const payloads: Record<string, unknown>[] = [];
   const fetchImpl = (async (_url: string, init: RequestInit) => {
     payloads.push(JSON.parse(String(init.body)));
     return new Response(JSON.stringify(body({ content: "{}" })));
   }) as typeof fetch;
-  await new OpenAiCompatClient({
-    apiKey: "k", baseUrl: "https://example.test", model: "glm-5.3-flash", fetchImpl,
-  }).send([
-    { type: "video_url", video_url: { url: "data:video/mp4;base64,AAAA" } },
-    { type: "text", text: "unidades" },
-  ]);
-  expect(payloads[0]).toHaveProperty("reasoning_effort", "low");
+  for (const model of ["gpt-6-luna", "outro-modelo"]) {
+    await new OpenAiCompatClient({ apiKey: "k", baseUrl: "https://example.test", model, fetchImpl }).send([{ type: "text", text: "montar" }]);
+  }
+  for (const payload of payloads) expect(payload).not.toHaveProperty("reasoning_effort");
 });
