@@ -36,7 +36,7 @@ export function validateJevProvider(value: unknown): Pick<Credentials, "typesafe
 export function keyProviderState(env: Record<string, string | undefined>, stored: Credentials | null) {
   const openai = resolveOpenAi(env, stored), jev = resolveTypeSafe(env, stored);
   const assemblyText = assemblyTextProviderState(env, stored);
-  const combined = jev.configured ? openai.notice : "Chaves de IA pendentes: OpenAI, Jev →";
+  const combined = jev.configured ? `${openai.notice} ${jev.notice}` : "Chaves de IA pendentes: OpenAI, Jev →";
   return { openai, jev, assemblyText, notice: openai.notice && jev.notice ? combined : openai.notice ?? jev.notice };
 }
 

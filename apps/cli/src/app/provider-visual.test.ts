@@ -66,3 +66,25 @@ it("keyProviderState: arquivo de versão antiga avisa que as credenciais antigas
   expect(state.openai.configured).toBe(false);
   expect(state.openai.notice).toBe("As credenciais antigas (outro provedor) não são mais usadas. Informe a chave da OpenAI →");
 });
+
+
+it("keyProviderState: sem OpenAI e com chave Jev sem escolha explícita preserva os dois avisos", () => {
+  const state = keyProviderState({}, { typesafeApiKey: "jev-fake-key" });
+  expect(state.notice).toBe("Falta a chave da OpenAI: a análise não roda. Configure → Decisões automáticas desligadas: ative o Jev →");
+  expect(state.jev).toMatchObject({ configured: true, enabled: false });
+  expect(JSON.stringify(state)).not.toContain("jev-fake-key");
+});
+
+it.each([
+  { credentials: null, notice: "Chaves de IA pendentes: OpenAI, Jev →", enabled: false },
+  { credentials: { openaiApiKey: "fake" }, notice: "Decisões automáticas desligadas: o Jev está sem chave. Configure →", enabled: false },
+  { credentials: { typesafeApiKey: "fake", typesafe: false }, notice: "Falta a chave da OpenAI: a análise não roda. Configure →", enabled: false },
+  { credentials: { typesafeApiKey: "fake", typesafe: true }, notice: "Falta a chave da OpenAI: a análise não roda. Configure →", enabled: true },
+  { credentials: { openaiApiKey: "fake", typesafeApiKey: "fake" }, notice: "Decisões automáticas desligadas: ative o Jev →", enabled: false },
+  { credentials: { openaiApiKey: "fake", typesafe: false }, notice: null, enabled: false },
+  { credentials: { openaiApiKey: "fake", typesafeApiKey: "fake", typesafe: true }, notice: null, enabled: true },
+])("keyProviderState preserva as combinações de aviso: $credentials", ({ credentials, notice, enabled }) => {
+  const state = keyProviderState({}, credentials);
+  expect(state.notice).toBe(notice);
+  expect(state.jev.enabled).toBe(enabled);
+});

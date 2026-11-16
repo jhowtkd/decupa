@@ -257,3 +257,24 @@ it("testVisual sem chave digitada testa a chave em uso (sem campo 'key' no corpo
   await document.getElementById("testVisual").onclick();
   expect(calls).toEqual([{ section: "openai" }]);
 });
+
+
+it.each(["./page.html", "./assembly/page.html"])("banner de %s preserva falta OpenAI e ativação Jev na página e na atualização", async (page) => {
+  const state = keyProviderState({}, { typesafeApiKey: "jev-fake-key" });
+  const html = withVisualNotice(await readFile(new URL(page, import.meta.url), "utf8"), state.notice);
+  const initial = html.match(/<aside id="visual-provider-notice"[^>]*>([\s\S]*?)<\/aside>/)![1]!;
+  expect(initial).toContain("Falta a chave da OpenAI");
+  expect(initial).toContain("ative o Jev");
+  expect(initial).not.toContain("jev-fake-key");
+  const link = { textContent: "", href: "" }, banner = { hidden: true, querySelector: () => link, getBoundingClientRect: () => ({ height: 144 }) };
+  vi.stubGlobal("document", { getElementById: () => banner, documentElement: { style: { setProperty: vi.fn() } } });
+  vi.stubGlobal("window", { addEventListener: vi.fn() });
+  vi.stubGlobal("fetch", async () => new Response(JSON.stringify(state)));
+  const { refreshVisualNotice } = await import("./visual-notice.js");
+  await refreshVisualNotice();
+  expect(banner.hidden).toBe(false);
+  expect(link.textContent).toContain("Falta a chave da OpenAI");
+  expect(link.textContent).toContain("ative o Jev");
+  expect(link.href).toBe("/settings#openai");
+  expect(state.jev.enabled).toBe(false);
+});
