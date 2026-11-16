@@ -3,18 +3,23 @@ import { promisify } from "node:util";
 import { chmod, mkdtemp, mkdir, open, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
-import type { AssemblyTextProvider, Provider, StoredProvider, VisualProvider } from "./provider.ts";
+import type { AssemblyTextProvider } from "./provider.ts";
 import { isRestrictedSddlAcl, parseIcaclsSaveOutput, parseWhoamiUserSid, resolveSddlSid } from "./windows-acl.ts";
 
-export type Credentials = StoredProvider & {
-  apiKey?: string;
-  /** Chave do Jev (TypeSafe). Independente da chave de análise. */
+export type Credentials = {
+  /** Chave do Jev (TypeSafe). Independente da chave da OpenAI. */
   typesafeApiKey?: string;
   /** Equivale a DECUPA_TYPESAFE=1 persistido neste usuário. */
   typesafe?: boolean;
+  /** Única chave de IA de texto e imagem (e do texto da Montagem). */
   openaiApiKey?: string;
-  visualProvider?: VisualProvider;
   assemblyTextProvider?: AssemblyTextProvider;
+  /**
+   * O arquivo veio da versão com Z.ai, Gemini, MiniMax ou endpoint próprio
+   * (preset, apiKey, baseUrl, model, visualProvider). Só marca o fato: nada
+   * desses campos é lido, enviado ou regravado.
+   */
+  legacyProvider?: true;
 };
 
 const FILE = "credentials";
@@ -111,20 +116,15 @@ export async function readCredentials(dir: string): Promise<Credentials | null> 
     throw new Error("credentials do Decupa ilegíveis");
   }
   const rec = parsed as Record<string, unknown>;
-  const preset = rec.preset;
-  if (preset !== "zai" && preset !== "gemini" && preset !== "minimax" && preset !== "custom") {
-    throw new Error("credentials do Decupa com preset inválido");
-  }
-  const out: Credentials = { preset: preset as Provider };
-  if (typeof rec.model === "string" && rec.model.length > 0) out.model = rec.model;
-  if (typeof rec.baseUrl === "string" && rec.baseUrl.length > 0) out.baseUrl = rec.baseUrl;
-  if (typeof rec.apiKey === "string" && rec.apiKey.length > 0) out.apiKey = rec.apiKey;
+  // Arquivo antigo não derruba a abertura: os campos de outro provedor são
+  // ignorados e a chave antiga jamais vira chave da OpenAI.
+  const out: Credentials = {};
+  if (["preset", "apiKey", "baseUrl", "model", "visualProvider"].some((field) => field in rec)) out.legacyProvider = true;
   if (typeof rec.typesafeApiKey === "string" && rec.typesafeApiKey.length > 0) {
     out.typesafeApiKey = rec.typesafeApiKey;
   }
   if (typeof rec.typesafe === "boolean") out.typesafe = rec.typesafe;
   if (typeof rec.openaiApiKey === "string" && rec.openaiApiKey.trim()) out.openaiApiKey = rec.openaiApiKey.trim();
-  if (rec.visualProvider === "openai" || rec.visualProvider === "text") out.visualProvider = rec.visualProvider;
   if (rec.assemblyTextProvider === "openai" || rec.assemblyTextProvider === "text") out.assemblyTextProvider = rec.assemblyTextProvider;
   return out;
 }
@@ -134,18 +134,14 @@ export async function writeCredentials(dir: string, creds: Credentials,
   const path = credentialsPath(dir);
   await mkdir(join(resolve(dir), ".decupa"), { recursive: true });
   const previous = await readCredentials(dir).catch(() => null);
-  const body: Credentials = { preset: creds.preset };
-  if (creds.model) body.model = creds.model;
-  if (creds.baseUrl) body.baseUrl = creds.baseUrl;
-  if (creds.apiKey) body.apiKey = creds.apiKey;
+  // Só os campos atuais voltam ao disco: o que era de outro provedor some na próxima gravação.
+  const body: Credentials = {};
   const typesafeApiKey = opts.removeKeys?.includes("typesafeApiKey") ? undefined : creds.typesafeApiKey ?? previous?.typesafeApiKey;
   if (typesafeApiKey) body.typesafeApiKey = typesafeApiKey;
   const typesafe = creds.typesafe ?? previous?.typesafe;
   if (typesafe !== undefined) body.typesafe = typesafe;
   const openaiApiKey = opts.removeKeys?.includes("openaiApiKey") ? undefined : creds.openaiApiKey ?? previous?.openaiApiKey;
   if (openaiApiKey) body.openaiApiKey = openaiApiKey;
-  const visualProvider = creds.visualProvider ?? previous?.visualProvider;
-  if (visualProvider) body.visualProvider = visualProvider;
   const assemblyTextProvider = creds.assemblyTextProvider ?? previous?.assemblyTextProvider;
   if (assemblyTextProvider) body.assemblyTextProvider = assemblyTextProvider;
   if (process.platform === "win32") {

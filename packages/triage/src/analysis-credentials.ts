@@ -2,30 +2,27 @@ import { dirname } from "node:path";
 import { credentialsPath, readCredentials, type Credentials } from "./credentials.ts";
 import { mtimeCached } from "./config-cache.ts";
 export type AnalysisCredentials = Credentials & {
-  textProviderSource?: "user" | "project";
   openaiApiKeySource?: "user" | "project";
-  visualProviderSource?: "user" | "project";
   assemblyTextProviderSource?: "user" | "project";
   typesafeSource?: "user" | "project";
   typesafeApiKeySource?: "user" | "project";
 };
 
-/** Texto conserva o projeto; visão e Jev usam a configuração do usuário. */
+/**
+ * Só campos conhecidos passam: nada de provedor, endpoint ou chave antiga de
+ * um arquivo (nem de um projeto recebido) chega a quem monta o cliente.
+ * A configuração do usuário vence a do projeto.
+ */
 export async function readAnalysisCredentials(dir: string, userDir: string,
   read: typeof readCredentials = readCredentials): Promise<AnalysisCredentials | null> {
   const project = await read(dir).catch(() => null);
   const user = dir === userDir ? project : await read(userDir).catch(() => null);
-  const text = project ?? user;
-  if (!text) return null;
-  const out: AnalysisCredentials = { ...text };
-  out.textProviderSource = project && dir !== userDir ? "project" : "user";
-  // A tela configura visão/Jev deste computador sem mudar o provedor de texto.
+  if (!project && !user) return null;
+  const out: AnalysisCredentials = {};
+  if (project?.legacyProvider || user?.legacyProvider) out.legacyProvider = true;
   const openaiApiKey = user?.openaiApiKey ?? project?.openaiApiKey;
-  const visualProvider = user?.visualProvider ?? project?.visualProvider;
   if (openaiApiKey) { out.openaiApiKey = openaiApiKey; out.openaiApiKeySource = user?.openaiApiKey ? "user" : "project"; }
-  if (visualProvider) { out.visualProvider = visualProvider; out.visualProviderSource = user?.visualProvider ? "user" : "project"; }
   // A escolha paga do Sol pertence ao computador, não ao projeto recebido.
-  delete out.assemblyTextProvider;
   const assemblyTextProvider = user?.assemblyTextProvider ?? (project?.assemblyTextProvider === "text" ? "text" : undefined);
   if (assemblyTextProvider) { out.assemblyTextProvider = assemblyTextProvider; out.assemblyTextProviderSource = user?.assemblyTextProvider ? "user" : "project"; }
   const typesafeApiKey = user?.typesafeApiKey ?? project?.typesafeApiKey;

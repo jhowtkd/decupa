@@ -21,7 +21,7 @@ const NONE_PROFILE_HASH = "1e95ed34f3d4cb15945527c675465b22dd9937c747d068e386b9c
 it("default: objeto e chave de cache idênticos byte a byte ao baseline d1e1c4d", () => {
   expect(JSON.stringify(payloadProfile({}))).toBe(DEFAULT_PROFILE_JSON);
   expect(payloadProfileKey({})).toBe(DEFAULT_PROFILE_HASH);
-  expect(payloadProfile({ inputMode: "text", model: "glm-5.3-flash" })).toMatchObject({ effort: "low" });
+  expect(payloadProfile({ inputMode: "text", model: "gpt-6-luna" })).toMatchObject({ effort: "model-default" });
   expect(payloadProfile({ jsonObject: false })).toMatchObject({ format: "text" });
 });
 

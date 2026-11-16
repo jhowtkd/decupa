@@ -1,4 +1,4 @@
-import { access, mkdtemp } from "node:fs/promises";
+import { access, mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -85,59 +85,54 @@ describe("MCP tools", () => {
     expect(explicitOptions[0]).not.toHaveProperty("ledgerScope");
   });
 
-  it("configure_provider grava em .decupa e não devolve a chave", async () => {
+  it("configure_provider grava em .decupa só a chave da OpenAI (e a do Jev) e não devolve as chaves", async () => {
     const dir = await mkdtemp(join(tmpdir(), "decupa-mcp-"));
     const result = await session().call("configure_provider", {
-      preset: "gemini",
-      apiKey: "segredo",
+      openaiApiKey: "segredo-openai",
+      typesafeApiKey: "segredo-jev",
       projectDir: dir,
-    }) as { preset: string; hasKey: boolean; path: string };
-    expect(result.preset).toBe("gemini");
-    expect(result.hasKey).toBe(true);
-    expect(JSON.stringify(result)).not.toContain("segredo");
+    }) as { hasOpenAiKey: boolean; hasJevKey: boolean; path: string };
+    expect(result.hasOpenAiKey).toBe(true);
+    expect(result.hasJevKey).toBe(true);
+    expect(JSON.stringify(result)).not.toMatch(/segredo-openai|segredo-jev/);
+    expect(JSON.parse(await readFile(join(dir, ".decupa", "credentials"), "utf8"))).toEqual({ openaiApiKey: "segredo-openai", typesafeApiKey: "segredo-jev" });
   });
 
-  // O MCP grava a chave em disco: endpoint inválido ou sem chave tem de ser
-  // recusado ANTES de gravar, e sem repetir userinfo/query no erro.
-  describe("configure_provider valida o endpoint antes de gravar", () => {
+  // O MCP grava a chave em disco: sem a chave da OpenAI, ou com campo de outro
+  // provedor, tem de recusar ANTES de gravar, sem repetir a chave no erro.
+  describe("configure_provider recusa antes de gravar", () => {
     const existe = (p: string) => access(p).then(() => true, () => false);
     async function recusa(args: Record<string, unknown>) {
       const dir = await mkdtemp(join(tmpdir(), "decupa-mcp-"));
       const error = await session()
-        .call("configure_provider", { preset: "custom", model: "m", projectDir: dir, ...args })
+        .call("configure_provider", { projectDir: dir, ...args })
         .then(() => null, (e: unknown) => e as Error);
       expect(error, "devia recusar").not.toBeNull();
       expect(await existe(join(dir, ".decupa", "credentials"))).toBe(false);
       return error!.message;
     }
 
-    it("custom com baseUrl e sem apiKey", async () => {
-      expect(await recusa({ baseUrl: "https://gateway.example/v1" })).toMatch(/apiKey/);
+    it("sem openaiApiKey", async () => {
+      expect(await recusa({})).toMatch(/openaiApiKey/);
+      expect(await recusa({ openaiApiKey: "   " })).toMatch(/openaiApiKey/);
     });
 
-    it("baseUrl http", async () => {
-      expect(await recusa({ baseUrl: "http://gateway.example/v1", apiKey: "k-secreta" })).toMatch(/HTTPS/);
-    });
-
-    it("baseUrl com userinfo e query não vaza no erro", async () => {
-      const msg = await recusa({ baseUrl: "https://user:pw@gateway.example/v1?k=SEGREDO", apiKey: "k-secreta" });
-      for (const s of ["pw", "SEGREDO", "k-secreta"]) expect(msg).not.toContain(s);
-    });
-
-    it("baseUrl que não é URL", async () => {
-      await recusa({ baseUrl: "isto não é url", apiKey: "k-secreta" });
-    });
-
-    it("continuam gravando: preset+apiKey, só o ambiente, https válido", async () => {
+    it("preset, modelo, endpoint e apiKey de outro provedor não existem mais", async () => {
       for (const args of [
-        { preset: "gemini", apiKey: "k", model: undefined },
-        { preset: "zai", model: "m" },
-        { baseUrl: "https://gateway.example/v1", apiKey: "k" },
+        { preset: "gemini", apiKey: "k-secreta" },
+        { preset: "zai" }, { model: "m" },
+        { baseUrl: "https://user:pw@gateway.example/v1?k=SEGREDO", apiKey: "k-secreta" },
       ]) {
-        const dir = await mkdtemp(join(tmpdir(), "decupa-mcp-"));
-        await session().call("configure_provider", { preset: "custom", model: "m", projectDir: dir, ...args });
-        expect(await existe(join(dir, ".decupa", "credentials"))).toBe(true);
+        const msg = await recusa({ openaiApiKey: "k-openai", ...args });
+        expect(msg).toMatch(/OpenAI e Jev/);
+        for (const s of ["pw", "SEGREDO", "k-secreta", "k-openai"]) expect(msg).not.toContain(s);
       }
+    });
+
+    it("grava só a OpenAI quando a chave do Jev não vem", async () => {
+      const dir = await mkdtemp(join(tmpdir(), "decupa-mcp-"));
+      await session().call("configure_provider", { openaiApiKey: "k", projectDir: dir });
+      expect(JSON.parse(await readFile(join(dir, ".decupa", "credentials"), "utf8"))).toEqual({ openaiApiKey: "k" });
     });
   });
 

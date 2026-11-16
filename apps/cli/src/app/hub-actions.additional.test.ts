@@ -230,7 +230,7 @@ it("filtra e envia ações em lote a rotas reais; revisionamento e reserva retor
     // Sem credencial de provedor, ambas as rotas reais informam que Retomar
     // exige configuração. O teste não inventa uma chamada paga para avançar.
     for (const project of resumable) {
-      await expect(runProjectAction(project, "resume", fetchImpl)).rejects.toThrow(/Configure o provedor de texto primeiro/);
+      await expect(runProjectAction(project, "resume", fetchImpl)).rejects.toThrow(/Configure a chave da OpenAI primeiro/);
     }
 
     // Cancelar é idempotente no servidor; um snapshot de processo ocupado pode

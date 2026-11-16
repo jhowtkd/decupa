@@ -9,7 +9,7 @@ export async function refreshVisualNotice() {
     const response = await fetch("/settings/state", { headers: { accept: "application/json" } });
     if (!response.ok) return;
     const state = await response.json();
-    banner.querySelector("a").href = `/settings#${state.visual.notice || state.assemblyText?.notice && state.notice?.includes("Sol") ? "openai" : "jev"}`;
+    banner.querySelector("a").href = `/settings#${state.notice?.includes("OpenAI") ? "openai" : "jev"}`;
     banner.querySelector("a").textContent = state.notice ?? "";
     banner.hidden = !state.notice;
     stackToast(banner);

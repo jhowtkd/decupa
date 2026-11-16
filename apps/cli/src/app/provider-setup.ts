@@ -1,13 +1,15 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readCredentials, writeCredentials, type Credentials } from "@decupa/triage";
-import { validateJevProvider, validateVisualProvider } from "./provider-visual.ts";
+import { validateJevProvider, validateOpenAiProvider } from "./provider-visual.ts";
 import { readProviderBody } from "./provider-body.ts";
-import { validateTextProvider } from "./provider-validation.ts";
 
 export function validateProvider(value: unknown): Credentials {
-  const creds = validateTextProvider(value);
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Configuração inválida.");
   const v = value as Record<string, unknown>;
-  if (v.visualProvider !== undefined || v.openaiApiKey !== undefined) Object.assign(creds, validateVisualProvider({ openaiApiKey: v.openaiApiKey, visualProvider: v.visualProvider ?? "openai" }));
+  // Só a chave da OpenAI e, opcional, a do Jev: nada que escolha provedor, modelo ou endpoint.
+  if (Object.keys(v).some(key => !["openaiApiKey", "typesafe", "typesafeApiKey"].includes(key))) throw new Error("Configuração inválida.");
+  const creds: Credentials = validateOpenAiProvider({ openaiApiKey: v.openaiApiKey });
+  if (!creds.openaiApiKey) throw new Error("Informe a chave da OpenAI.");
   if (v.typesafe !== undefined || v.typesafeApiKey !== undefined) {
     const jev = validateJevProvider({ ...v, typesafe: v.typesafe ?? true });
     if (jev.typesafeApiKey) creds.typesafeApiKey = jev.typesafeApiKey;
@@ -31,15 +33,16 @@ export async function providerSetup(req: IncomingMessage, res: ServerResponse, d
   };
   if (path !== "/provider" || req.method !== "POST") return false;
   // Primeira configuração apenas: não sobrescreve uma chave existente.
+  // Um arquivo antigo (outro provedor) ainda conta como "sem chave da OpenAI": a primeira configuração segue aberta.
   let configured = false;
-  try { validateTextProvider(await read(dir)); configured = true; } catch { /* Primeira abertura ou configuração incompleta. */ }
-  if (configured) { json(409, { error: "Provedor já configurado neste computador." }); return true; }
+  try { configured = Boolean((await read(dir))?.openaiApiKey); } catch { /* Primeira abertura ou arquivo ilegível. */ }
+  if (configured) { json(409, { error: "Chave da OpenAI já configurada neste computador." }); return true; }
   try {
     const creds = validateProvider(await readProviderBody(req));
     await writeCredentials(dir, creds);
     json(200, { configured: true });
   } catch {
-    json(400, { error: "Não foi possível salvar. Confira provedor, chave, modelo, endpoint HTTPS e permissões locais." });
+    json(400, { error: "Não foi possível salvar. Confira a chave e as permissões locais." });
   }
   return true;
 }

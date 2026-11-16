@@ -28,10 +28,10 @@ async function fixture() {
   return { dir, indexPath, videoPath };
 }
 
-// O runTriage resolve o provedor pela chave quando ninguém escolhe — sem o
-// stub, a suíte dependeria de ZAI_API_KEY existir no shell que roda os testes.
+// O runTriage lê a chave da OpenAI do ambiente quando ninguém passa uma — sem o
+// stub, a suíte dependeria de OPENAI_API_KEY existir no shell que roda os testes.
 beforeEach(() => {
-  vi.stubEnv("ZAI_API_KEY", "test");
+  vi.stubEnv("OPENAI_API_KEY", "test");
 });
 
 afterEach(() => {
@@ -265,7 +265,7 @@ describe("runTriage", () => {
       outDir: dir,
       model,
       projectDir: dir,
-      env: { TYPESAFE_API_KEY: "sk-typesafe-secret-do-not-log", DECUPA_TYPESAFE: "1", ZAI_API_KEY: "test" },
+      env: { TYPESAFE_API_KEY: "sk-typesafe-secret-do-not-log", DECUPA_TYPESAFE: "1", OPENAI_API_KEY: "test" },
       fetchImpl,
     });
     expect(calls).toBeGreaterThan(0);
@@ -275,14 +275,11 @@ describe("runTriage", () => {
     expect(out.keepList).toBe("u002");
   });
 
-  it("a triagem (video_url) continua no Muse mesmo com DECUPA_ASSEMBLY_TEXT_PROVIDER=openai e chave OpenAI presentes", async () => {
-    // Sem `model` injetado: runTriage monta o ZaiTriageModel de verdade (via
-    // triageIdentity → ZaiClient → analysisClientOptions), o mesmo caminho
-    // de produção. assemblyTextClientOptions/resolveAssemblyTextProvider não
-    // são importados nem chamados por esse caminho — ver packages/triage/src/
-    // zai-client.ts, que só conhece analysisClientOptions.
+  it("a triagem vai sempre para a OpenAI no Luna, com fotogramas e a chave da OpenAI, mesmo com opt-in do Sol na Montagem", async () => {
+    // Sem `model` injetado: runTriage monta o OpenAiTriageModel de verdade, o mesmo caminho
+    // de produção. O Sol é só do texto da Montagem e nunca da triagem da Limpeza.
     const { dir, indexPath, videoPath } = await fixture();
-    const stored = { preset: "custom" as const, apiKey: "muse-secret", model: "muse-spark-1.3-contributor", baseUrl: "https://api.meta.ai/v1/chat/completions" };
+    const stored = { openaiApiKey: "openai-secret" };
     const calls: { url: string; auth: string | null; model: string; kinds: string[] }[] = [];
     const fetchImpl = (async (url, init) => {
       const body = JSON.parse(String(init?.body));
@@ -292,21 +289,19 @@ describe("runTriage", () => {
     }) as typeof fetch;
     const out = await runTriage({
       indexPath, videoPath, outDir: dir, stored, routeMode: "off",
-      env: { DECUPA_ASSEMBLY_TEXT_PROVIDER: "openai", OPENAI_API_KEY: "sol-should-not-be-used" },
+      env: { DECUPA_ASSEMBLY_TEXT_PROVIDER: "openai", OPENAI_API_KEY: "outra-chave-do-ambiente" },
       fetchImpl,
+      triageFrames: async () => ({ dataUrls: ["data:image/jpeg;base64,AAAA"], everySeconds: 5 }),
     });
     expect(out.keepList).toBe("u001-u005"); // claims/candidates vazios: nada é descartado pelo modelo.
     expect(calls.length).toBeGreaterThan(0);
-    // Toda chamada de triagem foi para o Muse, com a chave do Muse, levando
-    // vídeo — e nenhuma foi para a OpenAI, mesmo com DECUPA_ASSEMBLY_TEXT_PROVIDER
-    // ligado e uma chave OpenAI disponível no ambiente.
     for (const call of calls) {
-      expect(call.url).toBe(stored.baseUrl);
-      expect(call.auth).toBe(`Bearer ${stored.apiKey}`);
-      expect(call.model).toBe(stored.model);
-      expect(call.kinds).toContain("video_url");
+      expect(call.url).toBe("https://api.openai.com/v1/chat/completions");
+      expect(call.auth).toBe("Bearer outra-chave-do-ambiente"); // a chave do ambiente tem prioridade sobre a salva
+      expect(call.model).toBe("gpt-6-luna");
+      expect(call.kinds).toContain("image_url");
+      expect(call.kinds).not.toContain("video_url");
     }
-    expect(calls.some((c) => c.url.includes("api.openai.com"))).toBe(false);
     expect(calls.some((c) => c.model === "gpt-6.1-sol")).toBe(false);
   });
 
@@ -350,7 +345,7 @@ describe("runTriage", () => {
       model,
       routeMode: "hybrid",
       projectDir: dir,
-      env: { TYPESAFE_API_KEY: "sk-typesafe-secret-do-not-log", DECUPA_TYPESAFE: "1", ZAI_API_KEY: "test" },
+      env: { TYPESAFE_API_KEY: "sk-typesafe-secret-do-not-log", DECUPA_TYPESAFE: "1", OPENAI_API_KEY: "test" },
       fetchImpl,
     });
     expect(calls).toBeGreaterThan(0);
@@ -388,7 +383,7 @@ describe("runTriage", () => {
         headers: { "Content-Type": "application/json" },
       });
     }) as typeof fetch;
-    const env = { TYPESAFE_API_KEY: "sk-typesafe-secret-do-not-log", DECUPA_TYPESAFE: "1", ZAI_API_KEY: "test" };
+    const env = { TYPESAFE_API_KEY: "sk-typesafe-secret-do-not-log", DECUPA_TYPESAFE: "1", OPENAI_API_KEY: "test" };
     const hybridModel = new FakeTriageModel([
       { unit_ids: ["u001"], reason: "preroll", restated_by: null, note: "não deveria", source: "model" },
     ]);
@@ -496,7 +491,7 @@ describe("runTriage", () => {
       outDir: dir,
       model,
       routeMode: "hybrid",
-      env: { TYPESAFE_API_KEY: "sk-typesafe-secret-do-not-log", DECUPA_TYPESAFE: "1", ZAI_API_KEY: "test" },
+      env: { TYPESAFE_API_KEY: "sk-typesafe-secret-do-not-log", DECUPA_TYPESAFE: "1", OPENAI_API_KEY: "test" },
       fetchImpl,
     });
     expect(calls).toBeGreaterThan(0);
@@ -536,7 +531,7 @@ describe("runTriage", () => {
         headers: { "Content-Type": "application/json" },
       });
     }) as typeof fetch;
-    const env = { TYPESAFE_API_KEY: "sk-typesafe-secret-do-not-log", DECUPA_TYPESAFE: "1", ZAI_API_KEY: "test" };
+    const env = { TYPESAFE_API_KEY: "sk-typesafe-secret-do-not-log", DECUPA_TYPESAFE: "1", OPENAI_API_KEY: "test" };
     const observeModel = new FakeTriageModel([
       { unit_ids: ["u001"], reason: "preroll", restated_by: null, note: "legado", source: "model" },
     ]);

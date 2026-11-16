@@ -8,7 +8,7 @@ const parts = {
   videoSha: "abc",
   indexSha: "def",
   promptVersion: "v1",
-  model: "gemini-3.8-flash",
+  model: "gpt-6-luna",
   pass: "structure" as const,
 };
 
@@ -43,10 +43,10 @@ describe("cacheKey", () => {
   });
 
   it("muda com a identidade efetiva do provedor", () => {
-    const zai = cacheKey({ ...parts, providerId: "zai|glm-5.3-flash|https://api.z.ai" });
-    const gemini = cacheKey({ ...parts, providerId: "gemini|gemini-2.5-flash|https://generativelanguage.googleapis.com" });
-    expect(zai).not.toBe(gemini);
-    expect(zai).not.toBe(cacheKey(parts));
+    const luna = cacheKey({ ...parts, providerId: "openai|gpt-6-luna|https://api.openai.com" });
+    const sol = cacheKey({ ...parts, providerId: "openai|gpt-6.1-sol|https://api.openai.com" });
+    expect(luna).not.toBe(sol);
+    expect(luna).not.toBe(cacheKey(parts));
   });
 });
 

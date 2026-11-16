@@ -442,7 +442,7 @@ describe("makeTriageProxy", () => {
 describe("runTriage", () => {
   it("chama a biblioteca com o proxy leve e devolve o keep-list tipado", async () => {
     const seen: unknown[] = [];
-    const keep = await runTriage(job, new FakeExecutor(), undefined, async (opts) => {
+    const keep = await runTriage(job, new FakeExecutor(), async (opts) => {
       seen.push(opts);
       return { keepList: "u001-u003" };
     });
@@ -454,13 +454,14 @@ describe("runTriage", () => {
     expect(seen[0]).not.toHaveProperty("provider");
   });
 
-  it("passa o provider escolhido para a biblioteca", async () => {
+  it("não escolhe provedor, modelo nem endpoint: só repassa a configuração de chaves", async () => {
     const seen: unknown[] = [];
-    await runTriage(job, new FakeExecutor(), "zai", async (opts) => {
+    await runTriage(job, new FakeExecutor(), async (opts) => {
       seen.push(opts);
       return { keepList: "u001" };
-    });
-    expect(seen[0]).toMatchObject({ provider: "zai" });
+    }, { env: {}, credentialsDir: "/tmp/x" });
+    expect(seen[0]).toMatchObject({ env: {}, credentialsDir: "/tmp/x" });
+    for (const field of ["provider", "model", "baseUrl", "preset"]) expect(seen[0]).not.toHaveProperty(field);
   });
 
   it("encaminha o signal do job para o inspect da biblioteca", async () => {
@@ -469,7 +470,6 @@ describe("runTriage", () => {
     await runTriage(
       { ...job, signal: ac.signal },
       new FakeExecutor(),
-      undefined,
       async (opts) => {
         seen.push(opts);
         return { keepList: "u001" };

@@ -55,19 +55,17 @@ const USAGE = `decupa — bancada de medição
       condense (video-agent-kit-plugin) espera. Apara o fim de palavra que o
       alinhador esticou sobre o silêncio — use --no-trim para desligar.
 
-  decupa triage --index <speech_index.json> --video <vídeo> --out <pasta> [--target 90] [--provider zai|gemini|minimax|custom] [--model <id>] [--max-tokens 16000] [--route off|observe|hybrid]
+  decupa triage --index <speech_index.json> --video <vídeo> --out <pasta> [--target 90] [--max-tokens 16000] [--route off|observe|hybrid]
       Decide o que é conteúdo do vídeo e o que não é, e devolve o keep-list
       pronto pro \`condense.py plan\`. Cada alegação do modelo é conferida
       contra o índice antes de virar corte. --target liga o passe de
       densidade; sem ele, só estrutura. --route off (padrão) chama o passe
       structure legado; hybrid substitui quando o catálogo resolve.
-      O thinking do GLM consome orçamento
-      antes da resposta: quando ele come tudo, o orçamento dobra sozinho até
-      64k; --max-tokens sobe o ponto de partida.
+      Usa a OpenAI (OPENAI_API_KEY ou a chave da tela); --max-tokens muda o
+      teto de tokens por chamada.
 
   decupa limpar --input <vídeo> [--port 7788] [--bind 127.0.0.1]
            [--allowed-hosts <hostes>] [--allowed-origins <origens>] [--trust-proxy]
-           [--provider zai|gemini|minimax|custom]
       Abre a tela de limpeza no navegador: lê o corte como prosa, desliga o
       que não quer, exporta MP4, EDL, legendas ou transcrição.
 
@@ -390,22 +388,12 @@ async function main(argv: string[]): Promise<number> {
         video: { type: "string" },
         out: { type: "string" },
         target: { type: "string" },
-        model: { type: "string" },
-        provider: { type: "string" },
         "max-tokens": { type: "string" },
         route: { type: "string" },
       },
     });
     if (!values.index || !values.video || !values.out) {
       console.error("triage precisa de --index, --video e --out");
-      return 1;
-    }
-    const { resolveProvider } = await import("@decupa/triage");
-    let provider;
-    try {
-      provider = resolveProvider(values.provider);
-    } catch (error) {
-      console.error(error instanceof Error ? error.message : String(error));
       return 1;
     }
     const { parseRouteMode, runTriage } = await import("./triage.ts");
@@ -421,8 +409,6 @@ async function main(argv: string[]): Promise<number> {
       videoPath: values.video,
       outDir: values.out,
       targetSeconds: values.target ? Number(values.target) : undefined,
-      modelName: values.model,
-      provider,
       maxTokens: values["max-tokens"] ? Number(values["max-tokens"]) : undefined,
       routeMode: values.route === undefined ? undefined : routeMode,
       projectDir: process.cwd(),
@@ -440,7 +426,6 @@ async function main(argv: string[]): Promise<number> {
       options: {
         input: { type: "string" },
         port: { type: "string" },
-        provider: { type: "string" },
         bind: { type: "string" },
         "allowed-hosts": { type: "string" }, "allowed-origins": { type: "string" }, "trust-proxy": { type: "boolean" },
       },
@@ -461,7 +446,6 @@ async function main(argv: string[]): Promise<number> {
       projectDir: workDir,
       projectId,
       port: values.port ? Number(values.port) : undefined,
-      provider: values.provider,
       env: envWithNetworkFlags(values),
     });
     const appEnv = envWithNetworkFlags(values);

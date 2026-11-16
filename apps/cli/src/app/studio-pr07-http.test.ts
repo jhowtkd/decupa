@@ -49,7 +49,7 @@ function limpezaEsperada(page: string, servido: string, prefix: string, css?: st
   const jobId = /\|\|\s*"([0-9a-f-]{36})"/.exec(servido)?.[1];
   expect(jobId, "jobId no HTML servido").toBeDefined();
   const shell = css === undefined ? page : withStudioShell(page, css);
-  return withCleanupProject(withVisualNotice(shell.replace("window.__JOB__", JSON.stringify(jobId)), keyProviderState({}, null, false).notice), prefix);
+  return withCleanupProject(withVisualNotice(shell.replace("window.__JOB__", JSON.stringify(jobId)), keyProviderState({}, null).notice), prefix);
 }
 
 const ids = (html: string) => new Set([...html.matchAll(/\sid=["']([^"']+)["']/g)].map((m) => m[1]!));

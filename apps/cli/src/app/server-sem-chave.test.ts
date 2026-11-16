@@ -22,12 +22,12 @@ it("limpeza sem chave: abre e navega local, triagem de IA responde 428 sem derru
   expect(root).toContain("visual-provider-notice"); expect(root).not.toContain("Configure a IA do Decupa");
   expect((await fetch(base + `/jobs/${app.jobId}`)).status).toBe(200);
   const triage = await fetch(base + `/jobs/${app.jobId}/triage`, { method: "POST" });
-  expect(triage.status).toBe(428); expect(await triage.json()).toEqual({ error: "Configure o provedor de texto primeiro" });
+  expect(triage.status).toBe(428); expect(await triage.json()).toEqual({ error: "Configure a chave da OpenAI primeiro" });
   // Sem crash: o app segue respondendo depois do 428.
   expect((await fetch(base)).status).toBe(200);
 });
 
-it("limpeza sem chave: /settings abre para leitura e o first-save do texto funciona por lá", async () => {
+it("limpeza sem chave: /settings abre para leitura e o first-save da OpenAI funciona por lá, sem aceitar outro provedor", async () => {
   const user = await folder("sem-chave-settings-"), work = await folder("sem-chave-settings-work-");
   vi.spyOn(process, "cwd").mockReturnValue(work);
   const app = await startApp({ input: join(FIXTURES, "clip.mp4"), workDir: join(work, "work"), autoStart: false, port: 0, providerConfigDir: user, env: {} });
@@ -35,17 +35,15 @@ it("limpeza sem chave: /settings abre para leitura e o first-save do texto funci
   const base = `http://127.0.0.1:${app.port}`;
   expect((await fetch(base + "/settings")).status).toBe(200);
   const state = await (await fetch(base + "/settings/state")).json() as any;
-  expect(state.text.saved).toMatchObject({ configured: false });
-  // Seção que não é texto continua 428 antes do first-save.
-  const jev = await fetch(base + "/settings", { method: "POST", headers: { "content-type": "application/json", origin: base }, body: '{"section":"jev","typesafe":false}' });
-  expect(jev.status).toBe(428);
-  // First-save sem chave nova é recusado sem gravar nada.
-  const noKey = await fetch(base + "/settings", { method: "POST", headers: { "content-type": "application/json", origin: base }, body: '{"section":"text","preset":"zai"}' });
-  expect(noKey.status).toBe(400);
-  const saved = await fetch(base + "/settings", { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify({ section: "text", preset: "zai", apiKey: "first-save-key-1234567890" }) });
+  expect(state.openai).toMatchObject({ configured: false });
+  const post = (body: unknown) => fetch(base + "/settings", { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify(body) });
+  // Seção antiga (texto/preset de outro provedor) é recusada sem gravar nada.
+  expect((await post({ section: "text", preset: "zai", apiKey: "first-save-key-1234567890" })).status).toBe(400);
+  expect((await (await fetch(base + "/settings/state")).json() as any).openai).toMatchObject({ configured: false });
+  const saved = await post({ section: "openai", openaiApiKey: "first-save-key-1234567890" });
   expect(saved.status).toBe(200);
   const after = await saved.json() as any;
-  expect(after.text.saved).toMatchObject({ configured: true, preset: "zai" });
+  expect(after.openai).toMatchObject({ configured: true, source: "user" });
   expect(JSON.stringify(after)).not.toContain("first-save-key-1234567890");
 });
 

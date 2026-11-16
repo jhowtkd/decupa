@@ -3,43 +3,52 @@ import { readAnalysisCredentials } from "./analysis-credentials.ts";
 import type { Credentials } from "./credentials.ts";
 import { resolveAssemblyTextProvider } from "./provider.ts";
 
-const project: Credentials = { preset: "zai", apiKey: "project-text" };
+const project: Credentials = { openaiApiKey: "project-openai" };
 
 it("assemblyTextProvider do usuário vence o do projeto, com a origem marcada 'user'", async () => {
-  const user: Credentials = { preset: "zai", apiKey: "user-text", assemblyTextProvider: "openai" };
+  const user: Credentials = { openaiApiKey: "user-openai", assemblyTextProvider: "openai" };
   const read = async (dir: string) => (dir === "/user" ? user : { ...project, assemblyTextProvider: "text" as const });
   const result = await readAnalysisCredentials("/project", "/user", read);
   expect(result).toMatchObject({ assemblyTextProvider: "openai", assemblyTextProviderSource: "user" });
 });
 
 it("sem escolha do usuário, usa text do projeto com origem 'project'", async () => {
-  const user: Credentials = { preset: "zai", apiKey: "user-text" };
+  const user: Credentials = { openaiApiKey: "user-openai" };
   const read = async (dir: string) => (dir === "/user" ? user : { ...project, assemblyTextProvider: "text" as const });
   const result = await readAnalysisCredentials("/project", "/user", read);
   expect(result).toMatchObject({ assemblyTextProvider: "text", assemblyTextProviderSource: "project" });
 });
 
-it("projeto recebido com openai não ativa o Sol nem aviso com a chave do usuário", async () => {
-  const user: Credentials = { preset: "zai", apiKey: "user-text", openaiApiKey: "user-luna" };
+it("projeto recebido com openai não ativa o Sol com a chave do usuário", async () => {
+  const user: Credentials = { openaiApiKey: "user-openai" };
   const read = async (dir: string) => dir === "/user" ? user : { ...project, assemblyTextProvider: "openai" as const };
   const result = await readAnalysisCredentials("/project", "/user", read);
   expect(result).not.toHaveProperty("assemblyTextProvider");
   expect(result).not.toHaveProperty("assemblyTextProviderSource");
-  expect(resolveAssemblyTextProvider({}, result)).toEqual({ provider: "text", source: "default", configured: true, notice: null });
+  expect(resolveAssemblyTextProvider({}, result)).toEqual({ provider: "text", source: "default", configured: true });
   expect(resolveAssemblyTextProvider({ DECUPA_ASSEMBLY_TEXT_PROVIDER: "openai" }, result)).toMatchObject({ provider: "openai", source: "environment" });
 });
 
 it("nenhum dos dois configurou: o campo e a origem ficam ausentes", async () => {
-  const user: Credentials = { preset: "zai", apiKey: "user-text" };
-  const read = async (dir: string) => (dir === "/user" ? user : project);
+  const read = async (dir: string) => (dir === "/user" ? { openaiApiKey: "user-openai" } : project);
   const result = await readAnalysisCredentials("/project", "/user", read);
   expect(result).not.toHaveProperty("assemblyTextProvider");
   expect(result).not.toHaveProperty("assemblyTextProviderSource");
 });
 
-it("texto da Montagem não herda a chave do Luna: openaiApiKey segue sua própria precedência, intacta", async () => {
-  const user: Credentials = { preset: "zai", apiKey: "user-text", openaiApiKey: "user-luna", assemblyTextProvider: "openai" };
-  const read = async (dir: string) => (dir === "/user" ? user : { ...project, openaiApiKey: "project-luna" });
+it("a chave da OpenAI do usuário vence a do projeto, com a origem marcada", async () => {
+  const user: Credentials = { openaiApiKey: "user-openai", assemblyTextProvider: "openai" };
+  const read = async (dir: string) => (dir === "/user" ? user : { openaiApiKey: "project-openai" });
   const result = await readAnalysisCredentials("/project", "/user", read);
-  expect(result).toMatchObject({ openaiApiKey: "user-luna", openaiApiKeySource: "user", assemblyTextProvider: "openai", assemblyTextProviderSource: "user" });
+  expect(result).toMatchObject({ openaiApiKey: "user-openai", openaiApiKeySource: "user", assemblyTextProvider: "openai", assemblyTextProviderSource: "user" });
+});
+
+it("credenciais antigas no projeto ou no usuário só marcam legacyProvider; nada do outro provedor passa", async () => {
+  const old = { legacyProvider: true as const };
+  const read = async (dir: string) => (dir === "/user" ? { ...old, typesafeApiKey: "jev" } : old);
+  const result = await readAnalysisCredentials("/project", "/user", read);
+  expect(result).toMatchObject({ legacyProvider: true, typesafeApiKey: "jev" });
+  expect(result).not.toHaveProperty("apiKey");
+  expect(result).not.toHaveProperty("preset");
+  expect(result).not.toHaveProperty("openaiApiKey");
 });

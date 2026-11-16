@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { CancelledError, createTracer } from "@decupa/trace";
 import { createOperationMetrics, instrumentCoordinator, instrumentSpeechWorker, type OperationMetrics } from "@decupa/bench";
-import { createCredentialsReader, installCompanyCredentials, readAnalysisCredentials, resolveAssemblyTextProvider, resolveVisualProvider, assemblyTextClientOptions } from "@decupa/triage";
+import { createCredentialsReader, installCompanyCredentials, readAnalysisCredentials, resolveAssemblyTextProvider, assemblyTextClientOptions } from "@decupa/triage";
 import { resolveAppTransports } from "./analysis-transports.ts";
 import { providerSetup } from "./provider-setup.ts";
 import { keyProviderState, providerVisual, withVisualNotice } from "./provider-visual.ts";
@@ -303,7 +303,6 @@ type StartAppOptions = {
   /** Diretório compartilhado do coordinator; injetado nos testes. */
   coordinatorDir?: string;
   templatesRoot?: string;
-  provider?: string;
   executor?: Executor;
   /** false nos testes: não dispara o pipeline de verdade. */
   autoStart?: boolean;
@@ -315,7 +314,6 @@ type StartAppOptions = {
     indexPath: string;
     videoPath: string;
     outDir: string;
-    provider?: string;
     signal?: AbortSignal;
   }) => Promise<{ keepList: string }>;
   selectFn?: AssemblyDeps["selectFn"];
@@ -342,7 +340,6 @@ async function withBootLedger(opts: Parameters<typeof initializeResourceLedger>[
 }
 
 export async function startApp(opts: StartAppOptions): Promise<AppHandle> {
-  resolveVisualProvider(opts.env ?? process.env);
   const env = opts.env ?? process.env;
   if (opts.projectsRoot) {
     const projectsRoot = resolve(opts.projectsRoot);
@@ -443,8 +440,6 @@ async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: strin
     send: globalTransports.textSend,
     visualClient: globalTransports.visualClient,
     modelKey: globalTransports.textKey,
-    legacyModelKey: globalTransports.legacyModelKey,
-    legacyVisualCompatible: globalTransports.legacyVisualCompatible,
     resolveAnalysis: globalTransports.resolveAnalysis,
     allowModel: allowPaidModel,
     allowVisual: allowPaidVisual,
@@ -472,7 +467,7 @@ async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: strin
         const manifest = await readSourceManifest(dir);
         if (!manifest?.path) throw new Error("manifesto da Limpeza sem caminho da Mídia");
         const cleanupSetup = await createCleanupProjectRuntime({
-          input: resolve(manifest.path), workDir: dir, prefix, displayName: manifest.displayName, provider: opts.provider,
+          input: resolve(manifest.path), workDir: dir, prefix, displayName: manifest.displayName,
           providerConfigDir: opts.providerConfigDir, fetchImpl: opts.fetchImpl, env,
           now: opts.now, speech: opts.speech, triageFn: opts.triageFn, autoStart: opts.autoStart,
           speechRuntime,
@@ -580,7 +575,7 @@ async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: strin
         return;
       }
       if (media && await media.handle(req, res)) return;
-      if (await providerVisual(req, res, { dir: visualDir, env: visualEnv, loadStored: globalLoadStored, invalidateStored: readStored.invalidate, fetchImpl: opts.fetchImpl, loadUser: () => readStored(visualDir), includeAssemblyTextNotice: false, onJevDisabled: () => registry.notifyJevDisabled(), editorUi })) return;
+      if (await providerVisual(req, res, { dir: visualDir, env: visualEnv, loadStored: globalLoadStored, invalidateStored: readStored.invalidate, fetchImpl: opts.fetchImpl, onJevDisabled: () => registry.notifyJevDisabled(), editorUi })) return;
       if (opts.providerConfigDir && await providerSetup(req, res, opts.providerConfigDir, readStored)) return;
       if (await templates.handleTemplates(req, res)) return;
       const projectNew = req.method === "POST" && (url.pathname === "/project/new" || /^\/projects\/[^/]+\/project\/new$/.test(url.pathname));
@@ -738,7 +733,6 @@ type CleanupProjectRuntimeOptions = {
   prefix?: string;
   displayName?: string;
   providerConfigDir?: string;
-  provider?: string;
   executor?: Executor;
   fetchImpl?: typeof fetch;
   env?: Record<string, string | undefined>;
@@ -749,7 +743,6 @@ type CleanupProjectRuntimeOptions = {
     indexPath: string;
     videoPath: string;
     outDir: string;
-    provider?: string;
     signal?: AbortSignal;
   }) => Promise<{ keepList: string }>;
   exec: Executor;
@@ -776,7 +769,7 @@ type CleanupProjectRuntimeSetup = {
 };
 
 async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): Promise<CleanupProjectRuntimeSetup> {
-  const { input, workDir, exec, provider, visualEnv, visualDir } = opts;
+  const { input, workDir, exec, visualEnv, visualDir } = opts;
   // Antes do coordenador e de qualquer leitura: ele mora dentro da pasta, e
   // uma pasta de outra fonte vai inteira para o lado. O ingest roda uma vez
   // por processo, então conferir aqui cobre todo reuso da sessão.
@@ -907,7 +900,7 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
    */
   async function triageReply(): Promise<Record<string, unknown>> {
     const stored = await opts.loadStored();
-    const suggested = await runTriage(pipelineJob, exec, provider, opts.triageFn, {
+    const suggested = await runTriage(pipelineJob, exec, opts.triageFn, {
       env: visualEnv, fetchImpl: opts.fetchImpl, credentialsDir: visualDir, stored,
     });
     const report = await readFile(join(workDir, "out", "triage.md"), "utf8")
@@ -960,7 +953,7 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
     const index = await stat(indexPath(pipelineJob)).catch(() => null);
     let providerId: string;
     try {
-      providerId = (await triageIdentity({ provider, projectDir: workDir, credentialsDir: visualDir, env: visualEnv })).providerId;
+      providerId = (await triageIdentity({ projectDir: workDir, credentialsDir: visualDir, env: visualEnv })).providerId;
     } catch (error) {
       providerId = `sem provedor: ${error instanceof Error ? error.message : String(error)}`;
     }
@@ -977,11 +970,11 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
   // O script da Limpeza é inline: o studio é o mesmo HTML com a meta e a CSS do studio.
   const shell = opts.studioCss === undefined ? opts.page : withStudioShell(opts.page, projectUrl("studio.css", opts.prefix ?? ""));
   const runtime = createCleanupRuntime({
-    input, workDir, displayName: opts.displayName, provider: opts.provider, providerConfigDir: opts.providerConfigDir,
+    input, workDir, displayName: opts.displayName, providerConfigDir: opts.providerConfigDir,
     fetchImpl: opts.fetchImpl, visualEnv, exec, pipelineJob, job, store, cleanup, ingestAbort,
     audioReady: () => audioReady, loadStored: opts.loadStored,
     prefix: opts.prefix,
-    page: async () => withCleanupProject(withVisualNotice(shell.replace("window.__JOB__", JSON.stringify(job.id)), keyProviderState(visualEnv, await opts.loadStored(), false).notice), opts.prefix ?? ""),
+    page: async () => withCleanupProject(withVisualNotice(shell.replace("window.__JOB__", JSON.stringify(job.id)), keyProviderState(visualEnv, await opts.loadStored()).notice), opts.prefix ?? ""),
     studioCss: opts.studioCss,
     replan, triageReply, triageRequestKey, otioClipsForPlan,
     coordinator: opts.coordinator, now: opts.now, identity: requestIdentity,
@@ -1024,7 +1017,6 @@ async function startCleanupApp(opts: {
   providerConfigDir?: string;
   coordinatorDir?: string;
   templatesRoot?: string;
-  provider?: string;
   executor?: Executor;
   autoStart?: boolean;
   workDir?: string;
@@ -1078,7 +1070,7 @@ async function startCleanupApp(opts: {
       if (await auth.handlePublic(req, res, url)) return;
       if (!auth.authorize(req, res, url)) return;
       if (media && await media.handle(req, res)) return;
-      if (await providerVisual(req, res, { dir: visualDir, env: visualEnv, loadStored, invalidateStored: readStored.invalidate, fetchImpl: opts.fetchImpl, loadUser: () => readStored(visualDir), includeAssemblyTextNotice: false, onJevDisabled: setup.onJevDisabled, editorUi })) return;
+      if (await providerVisual(req, res, { dir: visualDir, env: visualEnv, loadStored, invalidateStored: readStored.invalidate, fetchImpl: opts.fetchImpl, onJevDisabled: setup.onJevDisabled, editorUi })) return;
       if (opts.providerConfigDir && await providerSetup(req, res, opts.providerConfigDir, readStored)) return;
       startIngest();
       const handled = await runtime.handle(req, res);
@@ -1340,7 +1332,7 @@ async function startAssemblyApp(opts: {
     getMedia: media ? id => media.getMedia(id) : undefined,
     port:()=>boundPort,originConfig:network,selectFn:opts.selectFn,exec,speech,
     send:transports.textSend,visualClient:transports.visualClient,
-    modelKey:transports.textKey,legacyModelKey:transports.legacyModelKey,legacyVisualCompatible:transports.legacyVisualCompatible,
+    modelKey:transports.textKey,
     resolveAnalysis:transports.resolveAnalysis,
     allowModel:allowPaidModel,allowVisual:allowPaidVisual,
   });
@@ -1356,7 +1348,7 @@ async function startAssemblyApp(opts: {
       if (await auth.handlePublic(req, res, url)) return;
       if (!auth.authorize(req, res, url)) return;
       if (media && await media.handle(req, res)) return;
-      if (await providerVisual(req, res, { dir: visualDir, env: visualEnv, loadStored, invalidateStored: readStored.invalidate, fetchImpl: opts.fetchImpl, loadUser: () => readStored(visualDir), onJevDisabled: () => cancelAssemblyFillerNotes(dir), editorUi })) return;
+      if (await providerVisual(req, res, { dir: visualDir, env: visualEnv, loadStored, invalidateStored: readStored.invalidate, fetchImpl: opts.fetchImpl, onJevDisabled: () => cancelAssemblyFillerNotes(dir), editorUi })) return;
       if (opts.providerConfigDir && await providerSetup(req, res, opts.providerConfigDir, readStored)) return;
       if(await templates.handleTemplates(req,res))return;
       const handled = await runtime.handle(req, res);

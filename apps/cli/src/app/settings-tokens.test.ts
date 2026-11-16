@@ -25,7 +25,7 @@ async function folder() {
 }
 async function boot() {
   const user = await folder(), projectDir = await folder();
-  await writeCredentials(user, { preset: "zai", apiKey: "fake-zai-key" });
+  await writeCredentials(user, { openaiApiKey: "fake-zai-key" });
   const app = await startApp({ projectDir, providerConfigDir: user, port: 0, env: {}, fetchImpl: async () => { throw new Error("Rede de provedor proibida neste teste"); } });
   cleanup.push(() => app.close());
   return `http://127.0.0.1:${app.port}`;

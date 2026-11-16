@@ -17,20 +17,21 @@ import {
   mechanicalClaims,
   parseSpeechIndex,
   parseVisualIndex,
-  presetConfig,
   providerIdentity,
   PROMPT_VERSION,
   readCache,
   renderReport,
   readAnalysisCredentials,
   envWithStoredTypeSafe,
-  resolveProvider,
   decideWithTypeSafe,
   routeTriage,
   unitsById,
   verifyClaims,
   writeCache,
-  ZaiTriageModel,
+  OpenAiTriageModel,
+  OPENAI_BASE,
+  OPENAI_TEXT_MODEL,
+  payloadProfileKey,
   type DensityCandidate,
   type EditCatalog,
   type FastDecision,
@@ -39,15 +40,16 @@ import {
   type ReportInput,
   type RouteMode,
   type StructureClaim,
+  type TriageFrameExtractor,
   type TriageModel,
   type Credentials,
   type TypeSafeDecideClient,
   type Verdict,
   type VisualUnitFlags,
-  type ZaiUsage,
+  type AnalysisUsage,
 } from "@decupa/triage";
 import { bootProjectDecision } from "./app/assembly/decision-boot.ts";
-import { inspectFailure, triageVisual } from "./triage-visual.ts";
+import { inspectFailure } from "./triage-visual.ts";
 import { sharedVisualPools, type VisualPools } from "./app/assembly/visual-pool.ts";
 import { prepareTriageWindows, windowedTriageModel, type CutWindow } from "./triage-windows.ts";
 
@@ -56,18 +58,15 @@ export interface TriageOptions {
   videoPath: string;
   outDir: string;
   targetSeconds?: number;
-  /** Injetável para teste; em produção vem de `provider`. */
+  /** Injetável para teste; em produção é a OpenAI. */
   model?: TriageModel;
   modelName?: string;
-  /** Qual motor responde. Resolvido pela chave quando ausente. */
-  provider?: string;
   /** Pasta com `.decupa/credentials`, se houver. */
   projectDir?: string;
   credentialsDir?: string;
   /** Snapshot da operação do app, capturado antes de gerar o proxy. */
   stored?: Credentials | null;
-  /** Teto de tokens por chamada; default 16000. O thinking do GLM consome
-   *  antes da resposta — chamadas com unitsBlock grande podem precisar de mais. */
+  /** Teto de tokens por chamada; default 16000. */
   maxTokens?: number;
   /** Injetável: testes não dependem de ffmpeg. */
   extractFrames?: (unit: { id: string; start: number; end: number }) => Promise<string[]>;
@@ -87,13 +86,15 @@ export interface TriageOptions {
   fetchImpl?: typeof fetch;
   /** Injetável: recorte de cada janela da triagem longa sem ffmpeg real. */
   cutWindow?: CutWindow;
+  /** Injetável: fotogramas do vídeo da triagem (padrão: ffmpeg, 1 a cada 5 s, até 60). */
+  triageFrames?: TriageFrameExtractor;
 }
 
 export interface TriageJson {
   keepList: string;
   drop: { unit_ids: string[]; reason: string; note: string; source: string; restated_by: string | null }[];
   reviewFlags: InspectFlag[];
-  usage?: ZaiUsage;
+  usage?: AnalysisUsage;
 }
 
 export interface TriageResult {
@@ -200,7 +201,7 @@ export async function extractUnitFrames(
   return out;
 }
 
-/** Base64 acima disso já devolveu erro genérico na Z.ai (medido: 14,9 MB
+/** Base64 acima disso já devolveu erro genérico em provedor de vídeo (medido: 14,9 MB
  *  falhou com "1234 internal network failure", 2,2 MB passou). O app sempre
  *  manda o proxy leve; o perigo é o `decupa triage` standalone com o
  *  vídeo original. */
@@ -271,27 +272,25 @@ export async function defaultTranscode(src: string, dst: string): Promise<void> 
 }
 
 /**
- * Provedor, modelo e endpoint que a triagem vai usar, resolvidos como em
- * `runTriage`. É a parte da chave de cache que não vem dos arquivos.
+ * Modelo e endpoint que a triagem vai usar, resolvidos como em `runTriage`:
+ * sempre a OpenAI, sempre o modelo padrão. É a parte da chave de cache que
+ * não vem dos arquivos; o perfil de payload entra para que mudar a política
+ * de chamada invalide o que foi decidido antes.
  */
-export async function triageIdentity(opts: Pick<TriageOptions, "provider" | "projectDir" | "credentialsDir" | "modelName" | "env" | "stored">) {
+export async function triageIdentity(opts: Pick<TriageOptions, "projectDir" | "credentialsDir" | "modelName" | "env" | "stored" | "maxTokens">) {
   const stored = opts.stored !== undefined ? opts.stored : await readAnalysisCredentials(opts.projectDir ?? process.cwd(), opts.credentialsDir ?? homedir());
-  const env = opts.env ?? process.env;
-  const provider = resolveProvider(opts.provider, env, stored);
-  const cfg = presetConfig(provider, env, stored);
-  const modelName = opts.modelName ?? cfg.model;
-  return { stored, provider, cfg, modelName, providerId: providerIdentity({ provider, model: modelName, baseUrl: cfg.baseUrl }) };
+  const modelName = opts.modelName ?? OPENAI_TEXT_MODEL;
+  const profile = payloadProfileKey({ profile: "openai-reasoning-none", maxTokens: opts.maxTokens });
+  return { stored, modelName, providerId: `${providerIdentity({ provider: "openai", model: modelName, baseUrl: OPENAI_BASE })}|${profile}` };
 }
 
 export async function runTriage(opts: TriageOptions): Promise<TriageResult> {
-  const { stored, provider, modelName, providerId } = await triageIdentity(opts);
-  const vision = triageVisual({ ...opts, stored, provider, modelName, providerId, env: opts.env ?? process.env });
-  const model = opts.model ?? new ZaiTriageModel({
-    provider,
+  const { stored, modelName, providerId } = await triageIdentity(opts);
+  const model = opts.model ?? new OpenAiTriageModel({
     stored,
     model: modelName,
     maxTokens: opts.maxTokens,
-    env: opts.env, fetchImpl: opts.fetchImpl, visualClient: vision.client, signal: opts.signal,
+    env: opts.env, fetchImpl: opts.fetchImpl, signal: opts.signal, extractFrames: opts.triageFrames,
   });
   const videoPath = await ensureLightVideo(opts.videoPath, opts.outDir);
   const index = parseSpeechIndex(JSON.parse(await readFile(opts.indexPath, "utf8")));
@@ -402,7 +401,7 @@ export async function runTriage(opts: TriageOptions): Promise<TriageResult> {
       const unit = byId.get(u.id);
       if (!unit) continue;
       const inspectKey = cacheKey({
-        ...shas, promptVersion: PROMPT_VERSION, model: vision.modelName, providerId: vision.providerId,
+        ...shas, promptVersion: PROMPT_VERSION, model: modelName, providerId,
         pass: "inspect", unitId: u.id,
       });
       let verdict = await readCache<InspectVerdict>(cacheDir, inspectKey);
@@ -467,10 +466,10 @@ export async function runTriage(opts: TriageOptions): Promise<TriageResult> {
   }
 
   const keepList = keepListFrom(index, dropped);
-  // Só o adaptador da Z.ai sabe o que gastou; um modelo injetado de teste não.
+  // Só o adaptador da OpenAI sabe o que gastou; um modelo injetado de teste não.
   // `usage()` devolve cópia, então capturar aqui congela o total de todos os
   // passes que já rodaram (estrutura, inspect, densidade).
-  const usage = model instanceof ZaiTriageModel ? model.usage() : undefined;
+  const usage = model instanceof OpenAiTriageModel ? model.usage() : undefined;
   const drop = verdicts
     .filter((v) => v.accepted)
     .map((v) => ({

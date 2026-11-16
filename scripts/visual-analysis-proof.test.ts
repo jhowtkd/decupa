@@ -188,7 +188,7 @@ it("proof conta retries HTTP dentro do reparo JSON e separa execução fria/quen
     const content = calls === 2 ? "invalid JSON" : fullCover("observação");
     return new Response(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content } }] }));
   }) as typeof fetch;
-  const hooks = { log: () => {}, exec: frameExec, fetchImpl, env: { DECUPA_VISUAL_PROVIDER: "openai", OPENAI_API_KEY: "fake" } };
+  const hooks = { log: () => {}, exec: frameExec, fetchImpl, env: { OPENAI_API_KEY: "fake" } };
   const coldOut = join(dir, "cold.json"), warmOut = join(dir, "warm.json");
   await main(["--project", dir, "--out", coldOut, "--arm", "baseline", "--allow-paid"], hooks);
   const cold = JSON.parse(await readFile(coldOut, "utf8"));

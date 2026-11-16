@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { inspectArtifact, publishAtomic } from "@decupa/cache";
 import type { FileCoordinator } from "@decupa/coordinator";
 import { CancelledError, createLimitedQueue, isCancelledError } from "@decupa/queue";
-import { PROMPT_VERSION, ZAI_DEFAULT_MODEL, parseSpeechIndex } from "@decupa/triage";
+import { PROMPT_VERSION, parseSpeechIndex } from "@decupa/triage";
 import type { Executor, IngestSpeech } from "../pipeline.ts";
 import { runIngest, transcriptPath } from "../pipeline.ts";
 import type { Analysis, Source, Span, Word } from "./types.ts";
@@ -27,13 +27,16 @@ export type AnalyzeOptions = {
   speech?: IngestSpeech;
 };
 
+/** Etiqueta fixa da chave do cache de transcrição: não é o modelo de IA em uso. Mudá-la refaria a transcrição de todo vídeo já analisado. */
+const ANALYSIS_KEY_TAG = "glm-5.3-flash";
+
 export function analysisKey(sourceSha: string, purpose: AnalysisPurpose = "asr"): string {
   return createHash("sha256")
     .update(JSON.stringify({
       sha: sourceSha,
       language: TRANSCRIBE_LANGUAGE,
       promptVersion: PROMPT_VERSION,
-      model: ZAI_DEFAULT_MODEL,
+      model: ANALYSIS_KEY_TAG,
       ...(purpose === "asr" ? {} : { purpose }),
     }))
     .digest("hex");

@@ -1,16 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 const CLEARED = [
-  "ZAI_API_KEY",
   "OPENAI_API_KEY",
-  "GEMINI_API_KEY",
-  "MINIMAX_API_KEY",
-  "DECUPA_API_KEY",
   "TYPESAFE_API_KEY",
-  "DECUPA_COMPANY_API_KEY",
-  "DECUPA_COMPANY_PRESET",
-  "DECUPA_BASE_URL",
-  "DECUPA_MODEL",
+  "DECUPA_ASSEMBLY_TEXT_PROVIDER",
+  "DECUPA_COMPANY_OPENAI_API_KEY",
+  "DECUPA_COMPANY_TYPESAFE_API_KEY",
+  "DECUPA_TYPESAFE",
 ] as const;
 
 describe("vitest env", () => {

@@ -49,7 +49,7 @@ async function writeInspectFixture(dir: string): Promise<{ indexPath: string; vi
 
 describe("inspect vs visual encode budget", () => {
   beforeEach(() => {
-    vi.stubEnv("ZAI_API_KEY", "test");
+    vi.stubEnv("OPENAI_API_KEY", "test");
   });
   afterEach(() => {
     vi.unstubAllEnvs();
