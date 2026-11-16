@@ -23,6 +23,17 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+
+      # O Decupa recusa envio de mídia com menos de 15 GiB livres além do
+      # arquivo (SPACE_MARGIN_BYTES em apps/cli/src/app/space.ts), e o runner
+      # começa com cerca de 14 GiB. Sem isto o POST /api/uploads responde 507.
+      - name: liberar disco do runner
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          docker system prune -af
+          df -h /
+
       - name: smoke do compose CPU
         run: bash scripts/docker-smoke.sh
 
