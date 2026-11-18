@@ -740,7 +740,7 @@ export async function runTriage(
   return result.keepList;
 }
 
-/** Só detecção: a migração e a exigência do patch pertencem ao setup do T3b. */
+/** Só detecção: o setup instala o trecho (local-engine.patch) e avisa quando um motor preservado não o tem. */
 export async function engineSupportsFillerSpans(engine: string): Promise<boolean> {
   const source = await readFile(join(engine, "mcp", "ve_tools", "condense.py"), "utf8").catch(() => null);
   return source !== null && /["']drop_filler_spans["']/.test(source);
