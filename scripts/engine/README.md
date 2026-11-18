@@ -8,6 +8,11 @@ em 22/09/2026. A licença MIT original está em `LICENSE` e dentro do bundle.
 `node scripts/setup.mjs` clona esse arquivo local e aplica o patch, sem acessar
 um repositório remoto do motor. O destino continua sendo
 `work/video-agent-kit-plugin`; instalações existentes são preservadas.
+O patch inclui `drop_filler_spans` em `condense_plan` (corte de cacoetes por
+palavra, a partir do arquivo de spans que o app gera): o app detecta o trecho em
+`mcp/ve_tools/condense.py` e, sem ele, recua para `--drop-fillers hard`. Um motor
+já instalado com o patch anterior é preservado pelo setup, que avisa do recuo;
+para receber o trecho, mova `work/video-agent-kit-plugin` e rode o setup de novo.
 Os patches individuais antigos são referências; o setup aplica somente
 `local-engine.patch`, que já reúne o estado local completo.
 

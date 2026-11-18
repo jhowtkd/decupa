@@ -2,7 +2,7 @@
 // condense pinado e ambientes Python. Sem dependências de aplicação e sem
 // alterar ferramentas globais. Este módulo não executa nada ao ser importado.
 import { execFileSync, spawn } from 'node:child_process';
-import { access, mkdir, mkdtemp, realpath, rename, rm } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, realpath, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -78,6 +78,19 @@ export async function installEngine(root, { pin = PIN, remote = join(root, 'scri
 }
 
 /**
+ * Diz se o motor instalado já expõe `drop_filler_spans` (corte de cacoetes por
+ * palavra). Mesma verificação que o app faz em runtime; só leitura.
+ *
+ * @param {string} root
+ * @returns {Promise<boolean>}
+ */
+export async function engineHasFillerSpans(root) {
+  const file = join(root, 'work/video-agent-kit-plugin/mcp/ve_tools/condense.py');
+  const text = await readFile(file, 'utf8').catch(() => '');
+  return /["']drop_filler_spans["']/.test(text);
+}
+
+/**
  * Instala o motor. Se ele já existe e só está modificado, preserva e o
  * setup segue (Python, modelos, credencial). `--keep-engine` também
  * preserva clone em outra revisão; clone inválido continua fatal.
@@ -98,6 +111,10 @@ export async function installEngineOrKeep(root, { keepEngine = false, ...opts } 
       console.log(modified
         ? 'Motor existente modificado; preservado. O restante do setup continua.'
         : 'Motor existente preservado (--keep-engine).');
+      if (!(await engineHasFillerSpans(root))) {
+        console.log('Este motor não tem drop_filler_spans: a limpeza de cacoetes usa --drop-fillers hard até o motor ser recriado '
+          + '(mova work/video-agent-kit-plugin para outro lugar e rode o setup de novo).');
+      }
       return 'kept';
     }
     throw error;

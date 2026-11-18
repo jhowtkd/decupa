@@ -1,8 +1,226 @@
 diff --git a/mcp/ve_tools/condense.py b/mcp/ve_tools/condense.py
-index 3e1b135..769a2b7 100644
+index 3e1b135..6ed3014 100644
 --- a/mcp/ve_tools/condense.py
 +++ b/mcp/ve_tools/condense.py
-@@ -3045,5 +3045,3 @@ def _qc_text(report: dict[str, Any], sampled: list[dict[str, Any]], report_path:
+@@ -1015,7 +1015,14 @@ def condense_plan(args: dict, ctx: RunContext) -> ToolResult:
+     lead_out = max(0.0, _number(args.get("lead_out"), DEFAULT_LEAD_OUT))
+     min_clip = _positive(args.get("min_clip"), DEFAULT_MIN_CLIP)
+     snap_window = _positive(args.get("snap_window"), DEFAULT_SNAP_WINDOW)
+-    fillers_mode, filler_error = _resolve_filler_mode(args.get("drop_fillers"), index)
++    filler_spans, span_error = _resolve_filler_spans(args, index, by_id)
++    if span_error:
++        return ToolResult(text=f"[ERROR] {span_error}")
++    if filler_spans is not None:
++        # The caller already chose which words go: the lexical modes stay off.
++        fillers_mode, filler_error = "spans", None
++    else:
++        fillers_mode, filler_error = _resolve_filler_mode(args.get("drop_fillers"), index)
+     if filler_error:
+         return ToolResult(text=f"[ERROR] {filler_error}")
+ 
+@@ -1032,7 +1039,9 @@ def condense_plan(args: dict, ctx: RunContext) -> ToolResult:
+     if not spans:
+         return ToolResult(text="[ERROR] the keep-list resolved to no usable spans (empty after drop, or zero-length)")
+ 
+-    raw_clips, removed = _split_spans(spans, units, tighten=bool(tighten), max_gap=max_gap, fillers_mode=fillers_mode)
++    raw_clips, removed = _split_spans(
++        spans, units, tighten=bool(tighten), max_gap=max_gap, fillers_mode=fillers_mode, filler_spans=filler_spans,
++    )
+     words = _all_words(units)
+     clips, edge_notes = _apply_edges(
+         raw_clips, pauses, words,
+@@ -1047,6 +1056,8 @@ def condense_plan(args: dict, ctx: RunContext) -> ToolResult:
+             "Keep longer runs of units, or lower min_clip if you really want micro-cuts."
+         )
+     edge_notes = _recount_edges(clips)
++    if filler_spans is not None:
++        _measure_filler_spans(removed, clips)
+ 
+     joins = _build_joins(clips, units, words, pauses, snap_window=snap_window, index=index)
+     output_duration = sum(c["duration"] for c in clips)
+@@ -1194,6 +1205,145 @@ def _resolve_filler_mode(value: object, index: dict[str, Any]) -> tuple[str, str
+     return mode, None
+ 
+ 
++def _resolve_filler_spans(
++    args: dict[str, Any], index: dict[str, Any], by_id: dict[str, dict[str, Any]],
++) -> tuple[list[dict[str, Any]] | None, str | None]:
++    """Validate `drop_filler_spans`: word cuts chosen by the caller, in source seconds.
++
++    None means the argument is absent and the lexical `drop_fillers` modes apply.
++    A list, even an empty one, is an explicit decision and replaces them: `[]`
++    keeps every word. Each item needs finite `start` < `end`, the `unit` id the
++    word belongs to and a `candidate_id`; `phrase`, `rule`, `category` and
++    `word_ids` are carried through to the plan. A malformed item is an error, not
++    a silent skip: a caller that sends garbage must not get a plan that looks fine.
++    """
++    value = args.get("drop_filler_spans")
++    if value is None:
++        return None, None
++    if not isinstance(value, list):
++        return None, "drop_filler_spans must be a list of {start, end, unit, candidate_id} objects"
++    mode = args.get("drop_fillers")
++    if mode not in (None, False, "off", "none", "false"):
++        return None, "drop_fillers and drop_filler_spans are mutually exclusive: pass only one"
++    parsed: list[dict[str, Any]] = []
++    for position, item in enumerate(value):
++        label = f"drop_filler_spans[{position}]"
++        if not isinstance(item, dict):
++            return None, f"{label} must be an object"
++        start, end = item.get("start"), item.get("end")
++        if any(isinstance(n, bool) or not isinstance(n, (int, float)) or not math.isfinite(n) for n in (start, end)):
++            return None, f"{label}: start and end must be finite numbers (seconds)"
++        if start < 0 or end <= start:
++            return None, f"{label}: need 0 <= start < end (got {start}..{end})"
++        unit = item.get("unit")
++        if not isinstance(unit, str) or unit.lower() not in by_id:
++            return None, f"{label}: unknown unit {unit!r}"
++        candidate_id = item.get("candidate_id")
++        if not isinstance(candidate_id, str) or not candidate_id:
++            return None, f"{label}: candidate_id must be a non-empty string"
++        parsed.append({
++            "start": float(start), "end": float(end), "unit": unit.lower(),
++            "candidate_id": candidate_id, "phrase": item.get("phrase"),
++            "rule": item.get("rule"), "category": item.get("category"),
++            "word_ids": item.get("word_ids") if isinstance(item.get("word_ids"), list) else [],
++        })
++    if parsed and index.get("timing_source") != "word_timestamps":
++        return None, (
++            "drop_filler_spans needs word-level timestamps, but this transcript is segment-timed "
++            f"(timing_source={index.get('timing_source')!r}); cutting on interpolated boundaries clips the neighbouring word."
++        )
++    return parsed, None
++
++
++def _span_excisions(
++    filler_spans: list[dict[str, Any]], spans: list[dict[str, Any]], units: list[dict[str, Any]],
++) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
++    """Turn the caller's word spans into excisions inside the kept spans.
++
++    Returns (excisions, items, skipped). `items` has one entry per applied span,
++    in the caller's order, with the interval the plan intended to remove; the
++    plan later narrows it to what is really missing from the final clips.
++    Spans are skipped, with a reason the review screen shows, when their unit
++    is not kept, the interval is not inside that unit or its kept span, or it
++    is under 60 ms (below that a cut is audible only as a click).
++    """
++    tolerance = 0.001  # a word edge may sit a rounding error outside its unit
++    excisions: list[dict[str, Any]] = []
++    items: list[dict[str, Any]] = []
++    skipped: list[dict[str, Any]] = []
++    kept_by_unit: dict[str, dict[str, Any]] = {}
++    unit_by_id = {u["id"].lower(): u for u in units}
++    for span in spans:
++        for position in span["unit_indices"]:
++            kept_by_unit[units[position]["id"].lower()] = span
++    for cut in filler_spans:
++        owner = kept_by_unit.get(cut["unit"])
++        if owner is None:
++            skipped.append({"candidate_id": cut["candidate_id"], "reason": "unit_not_kept"})
++            continue
++        start, end = cut["start"], cut["end"]
++        unit = unit_by_id[cut["unit"]]
++        if start < unit["start"] - tolerance or end > unit["end"] + tolerance:
++            # The word is not where its unit says it is: the caller's index and
++            # the engine's disagree, and cutting would remove someone else's speech.
++            skipped.append({"candidate_id": cut["candidate_id"], "reason": "outside_unit"})
++            continue
++        if start < owner["start"] - tolerance or end > owner["end"] + tolerance:
++            skipped.append({"candidate_id": cut["candidate_id"], "reason": "outside_kept_span"})
++            continue
++        start, end = max(start, unit["start"], owner["start"]), min(end, unit["end"], owner["end"])
++        if end - start < 0.06:
++            skipped.append({"candidate_id": cut["candidate_id"], "reason": "below_min_duration"})
++            continue
++        excisions.append({"start": start, "end": end, "unit": cut["unit"], "phrase": cut["phrase"], "kind": "filler"})
++        items.append({
++            "candidate_id": cut["candidate_id"], "category": cut["category"], "rule": cut["rule"],
++            "unit": cut["unit"], "phrase": cut["phrase"], "word_ids": cut["word_ids"],
++            "removed": [{"start": round(start, 3), "end": round(end, 3)}],
++        })
++    return excisions, items, skipped
++
++
++def _measure_filler_spans(removed: dict[str, Any], clips: list[dict[str, Any]]) -> None:
++    """Replace each item's intended interval with what the final clips really omit.
++
++    Lead-in/out and the merge of near clips can put back part of a cut. The
++    review screen reports seconds from these intervals, so they must be measured
++    on the final clips, not copied from the request. An item nothing of which is
++    left omitted moves to `filler_skipped`.
++    """
++    ordered = sorted(((c["start"], c["end"]) for c in clips))
++    kept_items: list[dict[str, Any]] = []
++    for item in removed["filler_items"]:
++        want = item["removed"][0]
++        gaps: list[dict[str, float]] = []
++        cursor = want["start"]
++        for clip_start, clip_end in ordered:
++            if clip_end <= cursor:
++                continue
++            if clip_start >= want["end"]:
++                break
++            if clip_start > cursor:
++                gaps.append({"start": round(cursor, 3), "end": round(min(clip_start, want["end"]), 3)})
++            cursor = max(cursor, clip_end)
++        if cursor < want["end"]:
++            gaps.append({"start": round(cursor, 3), "end": round(want["end"], 3)})
++        gaps = [g for g in gaps if g["end"] > g["start"]]
++        if not gaps:
++            removed["filler_skipped"].append({"candidate_id": item["candidate_id"], "reason": "restored_by_clip_edges"})
++            continue
++        kept_items.append(item | {"removed": gaps})
++    removed["filler_items"] = kept_items
++    union = 0.0
++    last_end = -math.inf
++    for gap in sorted((g for item in kept_items for g in item["removed"]), key=lambda g: g["start"]):
++        union += max(0.0, gap["end"] - max(last_end, gap["start"]))
++        last_end = max(last_end, gap["end"])
++    removed["filler_count"] = len(kept_items)
++    removed["filler_seconds"] = round(union, 3)
++    removed["filler_phrases"] = [item["phrase"] for item in kept_items][:40]
++
++
+ def _split_spans(
+     spans: list[dict[str, Any]],
+     units: list[dict[str, Any]],
+@@ -1201,6 +1351,7 @@ def _split_spans(
+     tighten: bool,
+     max_gap: float,
+     fillers_mode: str,
++    filler_spans: list[dict[str, Any]] | None = None,
+ ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+     """Break each kept span wherever time is being removed from *inside* it.
+ 
+@@ -1210,10 +1361,14 @@ def _split_spans(
+     a single clip precisely because an uncut clip cannot have a bad join.
+     """
+     excisions: list[dict[str, Any]] = []
++    span_items: list[dict[str, Any]] = []
++    span_skipped: list[dict[str, Any]] = []
++    if filler_spans is not None:
++        excisions, span_items, span_skipped = _span_excisions(filler_spans, spans, units)
+     for span in spans:
+         for index in span["unit_indices"]:
+             unit = units[index]
+-            if fillers_mode == "off":
++            if fillers_mode in ("off", "spans"):
+                 continue
+             spans_to_cut = list(unit["disfluency"]["hard"]) + list(unit["disfluency"]["stutter"])
+             if fillers_mode == "aggressive":
+@@ -1275,6 +1430,11 @@ def _split_spans(
+         "filler_seconds": round(sum(e["end"] - e["start"] for e in excisions), 3),
+         "filler_phrases": [e["phrase"] for e in excisions][:40],
+     }
++    if filler_spans is not None:
++        # Always present in span mode, even empty: [] means "cut nothing", and
++        # the caller must not fall back to reading the legacy joins.
++        removed["filler_items"] = span_items
++        removed["filler_skipped"] = span_skipped
+     return clips, removed
+ 
+ 
+@@ -3045,5 +3205,3 @@ def _qc_text(report: dict[str, Any], sampled: list[dict[str, Any]], report_path:
      else:
          lines.append("\nNo cuts to sample (single-clip output), so there are no join artefacts to inspect.")
      return "\n".join(lines)
@@ -813,3 +1031,19 @@ index 89cefbb..68bccc2 100644
  def video_end_pad(plan: dict) -> float:
      try:
          fps = float(plan.get("fps") or 30.0)
+diff --git a/mcp/ve_tools/schemas.py b/mcp/ve_tools/schemas.py
+index 82dc7f7..2066d9f 100644
+--- a/mcp/ve_tools/schemas.py
++++ b/mcp/ve_tools/schemas.py
+@@ -349,6 +349,11 @@ TOOL_SCHEMAS: dict[str, dict] = {
+                 "drop": {"type": "array", "items": {"type": "string"}},
+                 "tighten_pauses": {"type": "boolean", "default": True},
+                 "drop_fillers": {"type": ["boolean", "string"], "description": "false/off, 'hard', or 'aggressive'."},
++                "drop_filler_spans": {
++                    "type": "array",
++                    "items": {"type": "object"},
++                    "description": "Word cuts chosen by the caller: [{start, end, unit, candidate_id, phrase?, rule?, category?, word_ids?}] in source seconds. [] keeps every word. Mutually exclusive with drop_fillers.",
++                },
+                 "max_gap": {"type": "number", "minimum": 0},
+                 "lead_in": {"type": "number", "minimum": 0},
+                 "lead_out": {"type": "number", "minimum": 0},

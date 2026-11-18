@@ -72,6 +72,32 @@ it("instala o bundle real sem remoto, repete e preserva WIP", async () => {
   expect(await readFile(file, "utf8")).toBe("# alteração do usuário\n");
 });
 
+it("o bundle real traz drop_filler_spans e o aviso aparece só em motor antigo preservado", async () => {
+  const root = await mkdtemp(join(tmpdir(), "Decupa Spans "));
+  await cp(join(process.cwd(), "scripts/engine"), join(root, "scripts/engine"), { recursive: true });
+  const { installEngine, installEngineOrKeep, engineHasFillerSpans } = await import("./setup.mjs");
+  expect(await engineHasFillerSpans(root)).toBe(false);
+  await installEngine(root);
+  expect(await engineHasFillerSpans(root)).toBe(true);
+  const condense = join(root, "work/video-agent-kit-plugin/mcp/ve_tools/condense.py");
+  const logs: string[] = [];
+  const log = console.log;
+  console.log = (...args: unknown[]) => { logs.push(args.join(" ")); };
+  try {
+    // Motor já instalado e íntegro: nada a avisar.
+    await expect(installEngineOrKeep(root)).resolves.toBe("installed");
+    expect(logs.join("\n")).not.toMatch(/drop_filler_spans/);
+    // Motor de uma instalação anterior (sem o trecho): preservado, com aviso do recuo para hard.
+    const original = await readFile(condense, "utf8");
+    await writeFile(condense, original.replaceAll("drop_filler_spans", "drop_filler_removed"));
+    await expect(installEngineOrKeep(root)).resolves.toBe("kept");
+    expect(logs.join("\n")).toMatch(/não tem drop_filler_spans.*--drop-fillers hard/);
+    expect(await readFile(condense, "utf8")).not.toContain("drop_filler_spans");
+  } finally {
+    console.log = log;
+  }
+});
+
 it("propaga falha do subprocesso", async () => {
   const { run } = await import("./setup.mjs");
   await expect(run(process.execPath, ["-e", "process.exit(7)"], process.cwd())).rejects.toThrow(/7/);
