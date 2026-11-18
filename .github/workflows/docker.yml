@@ -74,6 +74,17 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+
+      # Constrói a mesma imagem CPU do smoke e, sem isto, o runner (cerca de
+      # 14 GiB livres) fica sem disco: "No space left on device" derruba o
+      # próprio agente do runner e o job termina sem log.
+      - name: liberar disco do runner
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          docker system prune -af
+          df -h /
+
       - name: serve alcança o decupa pela tailnet
         run: bash scripts/tailscale-smoke.sh
 
