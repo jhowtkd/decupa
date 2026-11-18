@@ -105,16 +105,48 @@ jobs:
       # disco livre. Removemos toolchains que o Decupa não usa antes do build.
       - name: liberar disco do runner
         run: |
-          df -h /
+          df -h
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           docker system prune -af
           df -h /
 
+      # Só limpar a raiz não bastou: o build cuda ainda enchia o disco e
+      # derrubava o próprio agente do runner ("No space left on device" em
+      # _diag), e o job terminava sem log. O Docker passa a gravar no disco
+      # temporário (/mnt), separado da raiz: se o espaço acabar lá, o build
+      # falha com mensagem do Docker e o agente continua vivo.
+      - name: Docker no disco temporário
+        run: |
+          mountpoint -q /mnt || { echo "/mnt não é um disco separado da raiz" >&2; exit 1; }
+          df -h / /mnt
+          sudo systemctl stop docker.socket docker containerd
+          sudo mkdir -p /mnt/var-lib-docker /mnt/var-lib-containerd
+          sudo cp -a /var/lib/docker/. /mnt/var-lib-docker/
+          sudo cp -a /var/lib/containerd/. /mnt/var-lib-containerd/
+          sudo mount --bind /mnt/var-lib-docker /var/lib/docker
+          sudo mount --bind /mnt/var-lib-containerd /var/lib/containerd
+          sudo systemctl start containerd docker
+          docker info --format 'raiz={{.DockerRootDir}} driver={{.Driver}}'
+          df -h / /mnt /var/lib/docker /var/lib/containerd
+
       - name: conferir o compose com o perfil de GPU
         run: docker compose -f docker-compose.yml -f docker-compose.gpu.yml config --quiet
 
+      # O df a cada minuto fica no log para mostrar a curva de disco do build.
       - name: build da variante cuda
-        run: docker compose -f docker-compose.yml -f docker-compose.gpu.yml build decupa
+        run: |
+          df -h / /mnt
+          ( while sleep 60; do echo "[$(date -u +%T)] $(df -h --output=avail / /mnt | tail -n +2 | tr -s ' \n' ' ')"; done ) &
+          monitor=$!
+          trap 'kill "$monitor" 2>/dev/null || true' EXIT
+          docker compose -f docker-compose.yml -f docker-compose.gpu.yml build decupa
+          df -h / /mnt
 
       - name: a imagem decupa:cuda existe
         run: docker image inspect decupa:cuda --format 'id={{.Id}} bytes={{.Size}}'
+
+      - name: disco ao fim
+        if: always()
+        run: |
+          df -h / /mnt
+          docker system df || true
