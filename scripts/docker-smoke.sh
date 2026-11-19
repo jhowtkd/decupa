@@ -20,11 +20,24 @@ COMPOSE_ENV=(
   DECUPA_VARIANT=cpu
 )
 
+# Disco do runner e tamanho da imagem: o upload do produto recusa envio com
+# menos de 15 GiB livres (507), então o log precisa dizer quanto sobrou e o que
+# ocupa o espaço, em vez de só o status HTTP.
+disk_report() {
+  {
+    echo "smoke: disco ($1)"
+    df -h / || true
+    docker system df || true
+  } >&2
+}
+
 cleanup() {
   local status=$?
   set +e
   # Logs e o histórico do healthcheck antes do `down`, que apaga os containers.
   if ((status != 0)); then
+    disk_report "na falha"
+    env "${COMPOSE_ENV[@]}" "${COMPOSE[@]}" exec -T decupa df -B1 /data/media >&2
     env "${COMPOSE_ENV[@]}" "${COMPOSE[@]}" logs --no-color
     for container in $(env "${COMPOSE_ENV[@]}" "${COMPOSE[@]}" ps -aq); do
       docker inspect --format '{{.Name}} {{json .State.Health}}' "$container"
@@ -54,7 +67,11 @@ api() {
 }
 
 cd "$ROOT"
+disk_report "antes do build"
 env "${COMPOSE_ENV[@]}" "${COMPOSE[@]}" build --pull decupa
+disk_report "depois do build"
+docker image inspect decupa:cpu --format 'smoke: imagem decupa:cpu {{.Size}} bytes' >&2 || true
+docker history --format 'smoke: camada {{.Size}} {{.CreatedBy}}' decupa:cpu | cut -c1-150 | head -12 >&2 || true
 env "${COMPOSE_ENV[@]}" "${COMPOSE[@]}" up -d
 
 for attempt in $(seq 1 60); do
