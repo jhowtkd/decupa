@@ -10,6 +10,11 @@ com silêncio entre as três frases:
     u001 0.2–2.6  "Bom dia, pessoal hã vamos começar hoje."   hã  1.45–1.75
     u002 3.5–6.0  "A gente precisa de hum atenção total agora."  hum 4.60–4.90
     u003 7.0–9.6  "Isso é tudo por hoje pessoal."
+
+`_measure_filler_spans` é o helper novo e só existe no motor com o patch. Ele é
+buscado dentro do teste (não no import) para que, contra um motor sem o patch,
+os testes de integração rodem e falhem pelo comportamento, e os do helper
+falhem dizendo que o trecho falta, em vez de o arquivo todo parar no import.
 """
 from __future__ import annotations
 
@@ -27,7 +32,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_ROOT = Path(os.environ.get("VE_PLUGIN_ROOT", REPO_ROOT / "work" / "video-agent-kit-plugin"))
 sys.path.insert(0, str(PLUGIN_ROOT / "mcp"))
 
-from ve_tools.condense import _measure_filler_spans, condense_index, condense_plan  # noqa: E402
+import ve_tools.condense as condense_module  # noqa: E402
+from ve_tools.condense import condense_index, condense_plan  # noqa: E402
 from ve_tools.run_context import RunContext  # noqa: E402
 
 
@@ -262,6 +268,12 @@ class DropFillerSpansTest(unittest.TestCase):
 class MeasureFillerSpansTest(unittest.TestCase):
     """O que a tela revisa são os intervalos medidos nos clipes finais."""
 
+    def measure(self, removed, clips):
+        helper = getattr(condense_module, "_measure_filler_spans", None)
+        self.assertIsNotNone(
+            helper, "o motor não tem _measure_filler_spans: falta o trecho drop_filler_spans do local-engine.patch")
+        helper(removed, clips)
+
     @staticmethod
     def removed(*intervals):
         items = [{"candidate_id": f"c{i}", "phrase": f"p{i}", "removed": [{"start": a, "end": b}]}
@@ -271,14 +283,14 @@ class MeasureFillerSpansTest(unittest.TestCase):
 
     def test_clipes_que_voltam_a_cobrir_parte_do_corte_encolhem_o_intervalo(self):
         removed = self.removed((1.0, 1.4))
-        _measure_filler_spans(removed, [{"start": 0.0, "end": 1.1}, {"start": 1.3, "end": 3.0}])
+        self.measure(removed, [{"start": 0.0, "end": 1.1}, {"start": 1.3, "end": 3.0}])
         self.assertEqual(removed["filler_items"][0]["removed"], [{"start": 1.1, "end": 1.3}])
         self.assertAlmostEqual(removed["filler_seconds"], 0.2, places=3)
         self.assertEqual(removed["filler_skipped"], [])
 
     def test_corte_totalmente_recoberto_vira_recusa_com_motivo(self):
         removed = self.removed((1.0, 1.4), (2.0, 2.3))
-        _measure_filler_spans(removed, [{"start": 0.0, "end": 1.5}, {"start": 1.9, "end": 2.2}, {"start": 2.2, "end": 4.0}])
+        self.measure(removed, [{"start": 0.0, "end": 1.5}, {"start": 1.9, "end": 2.2}, {"start": 2.2, "end": 4.0}])
         self.assertEqual(removed["filler_items"], [])
         self.assertEqual(removed["filler_skipped"], [
             {"candidate_id": "c0", "reason": "restored_by_clip_edges"},
@@ -288,14 +300,14 @@ class MeasureFillerSpansTest(unittest.TestCase):
 
     def test_clipe_no_meio_do_corte_gera_dois_intervalos(self):
         removed = self.removed((1.0, 2.0))
-        _measure_filler_spans(removed, [{"start": 0.0, "end": 1.0}, {"start": 1.4, "end": 1.6}, {"start": 2.0, "end": 3.0}])
+        self.measure(removed, [{"start": 0.0, "end": 1.0}, {"start": 1.4, "end": 1.6}, {"start": 2.0, "end": 3.0}])
         self.assertEqual(removed["filler_items"][0]["removed"],
                          [{"start": 1.0, "end": 1.4}, {"start": 1.6, "end": 2.0}])
         self.assertTrue(math.isclose(removed["filler_seconds"], 0.8, abs_tol=1e-6))
 
     def test_segundos_nao_duplicam_cortes_sobrepostos(self):
         removed = self.removed((1.0, 1.3), (1.2, 1.4))
-        _measure_filler_spans(removed, [{"start": 0.0, "end": 1.0}, {"start": 1.4, "end": 2.0}])
+        self.measure(removed, [{"start": 0.0, "end": 1.0}, {"start": 1.4, "end": 2.0}])
         self.assertEqual(removed["filler_count"], 2)
         self.assertAlmostEqual(removed["filler_seconds"], 0.4, places=3)
 
