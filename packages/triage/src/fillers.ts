@@ -40,11 +40,20 @@ export const FILLER_MECHANIC_VERSION: Readonly<Record<FillerFlow, string>> = {
   // T2 incrementa esta versão sempre que mudar snap, clamp ou merge dos cortes.
   montagem: "montagem:2",
   // O motor corta só os spans por palavra que o app envia (drop_filler_spans).
-  // O sufixo é o sha256 (12 hex) dos hunks do local-engine.patch que citam
-  // filler_span em condense.py e schemas.py. fillers.mechanic.test.ts recalcula
-  // esse hash: mudou o trecho, o teste falha até esta versão mudar junto, e
-  // ensaio ouvido com a versão anterior deixa de valer para o mecanismo novo.
-  limpeza: "limpeza:spans@9954cf58fbf0",
+  // Formato: limpeza:spans.r<revisão>@<pin, 7 hex>+<sha256, 12 hex>. O sufixo
+  // vem do commit pinado do motor (const PIN em scripts/setup.mjs) e do
+  // scripts/engine/local-engine.patch inteiro, com quebras de linha em LF:
+  // qualquer mudança no patch, citando filler_span ou não (limite mínimo de
+  // clipe, render), ou no pin muda o valor. fillers.mechanic.test.ts recalcula
+  // os dois: mudou, o teste falha até esta versão mudar junto, e ensaio ouvido
+  // com a versão anterior deixa de valer para o mecanismo novo.
+  // Fora do vínculo: o código deste pacote (snap, clamp e merge dos cortes), os
+  // spans que o app envia, patches que o setup não aplica (assembly-*.patch,
+  // pt-br-lexicon.patch), requirements.lock.txt e o ffmpeg/encoder do ambiente.
+  // Regra manual: mudança nessa lista que altere o que é cortado ou onde o corte
+  // cai sobe <revisão> no mesmo PR (r1 → r2), sem esperar o teste, e exige nova
+  // escuta humana antes de reaproveitar qualquer ensaio.
+  limpeza: "limpeza:spans.r1@d9fe300+96e4e5055b5f",
 };
 
 export function normalizeFillerText(text: string): string {

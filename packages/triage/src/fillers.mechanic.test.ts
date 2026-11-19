@@ -5,62 +5,100 @@ import { evaluateFillerGold, fillerGoldGate, type FillerGoldItem } from "./fille
 import { FILLER_MECHANIC_VERSION, type FillerToken } from "./fillers.ts";
 
 const PATCH = new URL("../../../scripts/engine/local-engine.patch", import.meta.url);
-const SECTION_FILES = new Set(["mcp/ve_tools/condense.py", "mcp/ve_tools/schemas.py"]);
+const SETUP = new URL("../../../scripts/setup.mjs", import.meta.url);
 const PREVIOUS_LIMPEZA_VERSION = "limpeza:lexical-hard+stutter@b17559e";
 
-/** Hunks de condense.py/schemas.py que citam filler_span; só linhas +/-, sem números de linha. */
-function spansSection(patch: string): string[] {
-  const hunks: string[] = [];
-  let file = "";
-  let hunk: string[] | null = null;
-  const flush = (): void => {
-    if (hunk && SECTION_FILES.has(file) && hunk.some(line => line.includes("filler_span"))) {
-      hunks.push(`${file}\n${hunk.join("\n")}`);
-    }
-    hunk = null;
-  };
-  for (const raw of patch.split("\n")) {
-    const line = raw.replace(/\r$/, "");
-    if (line.startsWith("diff --git ")) { flush(); file = line.split(" b/")[1] ?? ""; continue; }
-    if (line.startsWith("@@")) { flush(); hunk = []; continue; }
-    if (hunk && (line.startsWith("+") || line.startsWith("-"))) hunk.push(line);
-  }
-  flush();
-  return hunks;
+/** CRLF e CRCRLF (arquivo convertido duas vezes) viram LF antes de qualquer hash. */
+const lf = (text: string): string => text.replace(/\r+\n/g, "\n");
+
+/** Commit do motor que o setup clona (const PIN em scripts/setup.mjs). */
+function enginePin(setupSource: string): string {
+  const match = /^const PIN = '([0-9a-f]{40})';$/m.exec(lf(setupSource));
+  if (!match) throw new Error("const PIN não encontrada em scripts/setup.mjs");
+  return match[1];
 }
 
-const sectionHash = (patch: string): string =>
-  createHash("sha256").update(spansSection(patch).join("\n@@\n")).digest("hex").slice(0, 12);
+/** O que determina os clipes finais: o pin do motor e o local-engine.patch inteiro. */
+function mechanismDigest(pin: string, patch: string): string {
+  return createHash("sha256").update(`pin ${pin}\n${lf(patch)}`).digest("hex").slice(0, 12);
+}
 
-describe("versão do mecanismo da Limpeza presa ao trecho drop_filler_spans do patch", () => {
+/** Forma `limpeza:spans.r<revisão manual>@<pin 7>+<digest 12>`; a revisão sobe à mão. */
+const versionBody = (pin: string, patch: string): string =>
+  `@${pin.slice(0, 7)}+${mechanismDigest(pin, patch)}`;
+
+// Entrada sintética e estável: não depende de nenhuma assinatura real do patch.
+const SYNTH_PIN = "0123456789abcdef0123456789abcdef01234567";
+const SYNTH_PATCH = [
+  "diff --git a/mcp/ve_tools/condense.py b/mcp/ve_tools/condense.py",
+  "--- a/mcp/ve_tools/condense.py",
+  "+++ b/mcp/ve_tools/condense.py",
+  "@@ -1,2 +1,3 @@",
+  " ctx",
+  "+spans = args.get(\"drop_filler_spans\")",
+  " ctx",
+  "diff --git a/mcp/ve_tools/render.py b/mcp/ve_tools/render.py",
+  "--- a/mcp/ve_tools/render.py",
+  "+++ b/mcp/ve_tools/render.py",
+  "@@ -10,2 +10,2 @@",
+  "-pad = 0.0",
+  "+pad = 0.1",
+  "",
+].join("\n");
+const MIN_CLIP_HUNK = [
+  "diff --git a/mcp/ve_tools/condense.py b/mcp/ve_tools/condense.py",
+  "--- a/mcp/ve_tools/condense.py",
+  "+++ b/mcp/ve_tools/condense.py",
+  "@@ -90,1 +90,1 @@",
+  "-DEFAULT_MIN_CLIP = 0.60",
+  "+DEFAULT_MIN_CLIP = 1.50",
+  "",
+].join("\n");
+
+describe("versão do mecanismo da Limpeza presa ao pin e ao local-engine.patch inteiro", () => {
   const patch = readFileSync(PATCH, "utf8");
+  const pin = enginePin(readFileSync(SETUP, "utf8"));
 
-  it("identifica o mecanismo novo pelo hash do trecho e não pelo léxico antigo", () => {
-    // Falhou aqui? O trecho do patch mudou: atualize o sufixo em fillers.ts e
+  it("identifica o mecanismo novo pelo pin e pelo patch inteiro, não pelo léxico antigo", () => {
+    // Falhou aqui? O patch ou o pin mudou: troque o sufixo em fillers.ts e
     // refaça a escuta humana da Limpeza antes de reaproveitar qualquer ensaio.
-    expect(FILLER_MECHANIC_VERSION.limpeza).toBe(`limpeza:spans@${sectionHash(patch)}`);
+    const match = /^limpeza:spans\.r(\d+)(@[0-9a-f]{7}\+[0-9a-f]{12})$/.exec(FILLER_MECHANIC_VERSION.limpeza);
+    expect(match, FILLER_MECHANIC_VERSION.limpeza).not.toBeNull();
+    expect(Number(match?.[1])).toBeGreaterThanOrEqual(1);
+    expect(match?.[2]).toBe(versionBody(pin, patch));
     expect(FILLER_MECHANIC_VERSION.limpeza).not.toBe(PREVIOUS_LIMPEZA_VERSION);
     expect(FILLER_MECHANIC_VERSION.limpeza).not.toContain("lexical-hard");
   });
 
-  it("o trecho cobre o plumbing em condense.py, o helper novo e o schema", () => {
-    const hunks = spansSection(patch);
-    expect(hunks.filter(hunk => hunk.startsWith("mcp/ve_tools/condense.py\n"))).toHaveLength(7);
-    expect(hunks.filter(hunk => hunk.startsWith("mcp/ve_tools/schemas.py\n"))).toHaveLength(1);
-    expect(hunks.join("\n")).toContain("+def _resolve_filler_spans(");
-    expect(hunks.join("\n")).toContain('"drop_filler_spans": {');
+  it("lê o pin de setup.mjs com qualquer quebra de linha e o patch traz o corte por spans", () => {
+    expect(pin).toMatch(/^[0-9a-f]{40}$/);
+    expect(enginePin(`a\nconst PIN = '${SYNTH_PIN}';\nb\n`)).toBe(SYNTH_PIN);
+    expect(enginePin(`a\r\nconst PIN = '${SYNTH_PIN}';\r\nb\r\n`)).toBe(SYNTH_PIN);
+    expect(() => enginePin("sem pin\n")).toThrow("PIN");
+    expect(lf(patch)).toContain("drop_filler_spans");
   });
 
-  it("muda o hash quando uma linha do trecho muda e ignora o que o trecho não cita", () => {
-    const baseline = sectionHash(patch);
-    const inside = patch.replace("+def _resolve_filler_spans(", "+def _resolve_filler_spans_x(");
-    expect(inside).not.toBe(patch);
-    expect(sectionHash(inside)).not.toBe(baseline);
-    // Hunk de render.py e fim de arquivo de condense.py não citam filler_span.
-    const outside = patch.replace("def video_end_pad(plan: dict) -> float:", "def video_end_pad(plan: dict) -> int:");
-    expect(outside).not.toBe(patch);
-    expect(sectionHash(outside)).toBe(baseline);
-    expect(sectionHash(patch.replace(/\n/g, "\r\n"))).toBe(baseline);
+  it("muda a versão com qualquer mudança no patch ou no pin, citando filler_span ou não", () => {
+    const baseline = versionBody(SYNTH_PIN, SYNTH_PATCH);
+    // Caso do Revisor: hunk válido fora de filler_span (DEFAULT_MIN_CLIP 0,60 → 1,50 s).
+    expect(versionBody(SYNTH_PIN, SYNTH_PATCH + MIN_CLIP_HUNK)).not.toBe(baseline);
+    expect(versionBody(SYNTH_PIN, SYNTH_PATCH.replace("+pad = 0.1", "+pad = 0.2"))).not.toBe(baseline);
+    expect(versionBody(SYNTH_PIN, SYNTH_PATCH.replace("ctx", "contexto"))).not.toBe(baseline);
+    expect(versionBody(`${SYNTH_PIN.slice(0, 39)}8`, SYNTH_PATCH)).not.toBe(baseline);
+  });
+
+  it("o caso do Revisor no patch real: sem trocar a versão, o vínculo acusa a mudança", () => {
+    const changed = patch + (patch.endsWith("\n") ? "" : "\n") + MIN_CLIP_HUNK;
+    expect(versionBody(pin, changed)).not.toBe(versionBody(pin, patch));
+    expect(FILLER_MECHANIC_VERSION.limpeza.endsWith(versionBody(pin, changed))).toBe(false);
+  });
+
+  it("ignora só as quebras de linha: LF, CRLF e CRCRLF dão o mesmo valor", () => {
+    const baseline = versionBody(SYNTH_PIN, SYNTH_PATCH);
+    const crlf = SYNTH_PATCH.replace(/\n/g, "\r\n");
+    expect(versionBody(SYNTH_PIN, crlf)).toBe(baseline);
+    expect(versionBody(SYNTH_PIN, crlf.replace(/\n/g, "\r\n"))).toBe(baseline);
+    expect(versionBody(pin, patch.replace(/\n/g, "\r\n"))).toBe(versionBody(pin, patch));
   });
 });
 
@@ -96,5 +134,11 @@ describe("ensaio ouvido com a versão anterior não vale para o mecanismo novo",
     expect(gate.passed).toBe(false);
     expect(gate.heard).toBe(0);
     expect(gate.reasons).toContain("rode o ensaio de novo para esta célula");
+  });
+
+  it("ensaio ouvido com a versão do head anterior (só hunks filler_span) também deixa de valer", () => {
+    const gate = fillerGoldGate(heardLimpezaTagFinal("limpeza:spans@9954cf58fbf0"), cell);
+    expect(gate.passed).toBe(false);
+    expect(gate.heard).toBe(0);
   });
 });
