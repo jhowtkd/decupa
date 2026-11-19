@@ -46,22 +46,13 @@ RUN pnpm install --frozen-lockfile --prod
 FROM base AS python-deps
 
 ARG DECUPA_VARIANT=cpu
+ARG DECUPA_UID=1000
+ARG DECUPA_GID=1000
 
 COPY scripts/setup.mjs scripts/setup.mjs
 COPY scripts/engine scripts/engine
 COPY services/speech/pyproject.toml services/speech/uv.lock services/speech/
 COPY services/vision/pyproject.toml services/vision/uv.lock services/vision/
-RUN uv python install 3.11 3.12 \
-    && node scripts/setup.mjs --engine-only \
-    && uv sync --locked --no-dev --python 3.11 --directory services/speech \
-    && uv sync --locked --no-dev --python 3.12 --directory services/vision \
-    && uv venv --python 3.11 work/engine-venv \
-    && uv pip install --python work/engine-venv/bin/python \
-      -r work/video-agent-kit-plugin/requirements.txt \
-      -c scripts/engine/requirements.lock.txt \
-    && uv pip install --python work/engine-venv/bin/python --no-deps 'scenedetect>=0.6' \
-      -c scripts/engine/requirements.lock.txt
-
 # O lock da fala foi resolvido contra PyPI para as plataformas locais. Em
 # Linux, substituímos apenas os três pacotes PyTorch pela distribuição CPU e
 # removemos os artefatos CUDA antes de copiar o venv para a imagem final.
@@ -72,7 +63,23 @@ RUN uv python install 3.11 3.12 \
 # A troca dessincroniza o venv do uv.lock de propósito; por isso a imagem
 # valida a fala por import (DECUPA_SIDECAR_CHECK=functional) em vez de
 # `uv sync --check`, e o build falha se o import não resolver.
-RUN test "${DECUPA_VARIANT}" = cpu || test "${DECUPA_VARIANT}" = cuda \
+# Tudo numa só RUN de propósito: o `uv sync` baixa as rodas CUDA do lock
+# (torch e nvidia-*, vários GB) e enche /root/.cache/uv. Apagá-los numa RUN
+# seguinte não devolve o espaço, porque a camada anterior continua na imagem
+# (a imagem CPU manteria as rodas CUDA e o cache do uv numa camada). A troca para CPU, a
+# remoção das rodas CUDA e o `rm -rf /root/.cache/uv` acontecem antes de a
+# camada ser gravada.
+RUN uv python install 3.11 3.12 \
+    && node scripts/setup.mjs --engine-only \
+    && uv sync --locked --no-dev --python 3.11 --directory services/speech \
+    && uv sync --locked --no-dev --python 3.12 --directory services/vision \
+    && uv venv --python 3.11 work/engine-venv \
+    && uv pip install --python work/engine-venv/bin/python \
+      -r work/video-agent-kit-plugin/requirements.txt \
+      -c scripts/engine/requirements.lock.txt \
+    && uv pip install --python work/engine-venv/bin/python --no-deps 'scenedetect>=0.6' \
+      -c scripts/engine/requirements.lock.txt \
+    && { test "${DECUPA_VARIANT}" = cpu || test "${DECUPA_VARIANT}" = cuda; } \
     && if [ "${DECUPA_VARIANT}" = cpu ]; then \
       uv pip install --python services/speech/.venv/bin/python \
       --force-reinstall --no-deps \
@@ -87,7 +94,8 @@ RUN test "${DECUPA_VARIANT}" = cpu || test "${DECUPA_VARIANT}" = cuda \
     && if [ "${DECUPA_VARIANT}" = cuda ]; then \
       services/speech/.venv/bin/python -c 'import sys, whisperx, torch; print(torch.__version__, torch.version.cuda); sys.exit(torch.version.cuda is None)'; \
     fi \
-    && rm -rf /root/.cache/uv
+    && rm -rf /root/.cache/uv \
+    && chown -R "${DECUPA_UID}:${DECUPA_GID}" /opt/decupa
 
 FROM python-deps AS runtime
 
@@ -100,7 +108,7 @@ RUN if id ubuntu >/dev/null 2>&1; then userdel --remove ubuntu; fi \
     && groupadd --gid "${DECUPA_GID}" decupa \
     && useradd --uid "${DECUPA_UID}" --gid "${DECUPA_GID}" --create-home --shell /usr/sbin/nologin decupa \
     && mkdir -p /home/decupa/.cache /home/decupa/.decupa /data/projects /data/media \
-    && chown -R decupa:decupa /home/decupa /data /opt/decupa
+    && chown -R decupa:decupa /home/decupa /data
 
 # Dados NLTK são separados dos pacotes Python. Instalar fora de /root permite
 # que o usuário de runtime encontre o tokenizador sem downloads na transcrição.
