@@ -46,6 +46,8 @@ RUN pnpm install --frozen-lockfile --prod
 FROM base AS python-deps
 
 ARG DECUPA_VARIANT=cpu
+ARG DECUPA_UID=1000
+ARG DECUPA_GID=1000
 
 COPY scripts/setup.mjs scripts/setup.mjs
 COPY scripts/engine scripts/engine
@@ -92,7 +94,8 @@ RUN uv python install 3.11 3.12 \
     && if [ "${DECUPA_VARIANT}" = cuda ]; then \
       services/speech/.venv/bin/python -c 'import sys, whisperx, torch; print(torch.__version__, torch.version.cuda); sys.exit(torch.version.cuda is None)'; \
     fi \
-    && rm -rf /root/.cache/uv
+    && rm -rf /root/.cache/uv \
+    && chown -R "${DECUPA_UID}:${DECUPA_GID}" /opt/decupa
 
 FROM python-deps AS runtime
 
@@ -105,7 +108,7 @@ RUN if id ubuntu >/dev/null 2>&1; then userdel --remove ubuntu; fi \
     && groupadd --gid "${DECUPA_GID}" decupa \
     && useradd --uid "${DECUPA_UID}" --gid "${DECUPA_GID}" --create-home --shell /usr/sbin/nologin decupa \
     && mkdir -p /home/decupa/.cache /home/decupa/.decupa /data/projects /data/media \
-    && chown -R decupa:decupa /home/decupa /data /opt/decupa
+    && chown -R decupa:decupa /home/decupa /data
 
 # Dados NLTK são separados dos pacotes Python. Instalar fora de /root permite
 # que o usuário de runtime encontre o tokenizador sem downloads na transcrição.
