@@ -112,13 +112,17 @@ jobs:
 
       # Só limpar a raiz não bastou: o build cuda ainda enchia o disco e
       # derrubava o próprio agente do runner ("No space left on device" em
-      # _diag), e o job terminava sem log. O Docker passa a gravar no disco
-      # temporário (/mnt), separado da raiz: se o espaço acabar lá, o build
-      # falha com mensagem do Docker e o agente continua vivo.
-      - name: Docker no disco temporário
+      # _diag), e o job terminava sem log. Se o runner tiver um disco temporário
+      # separado em /mnt, o Docker grava lá. Na imagem ubuntu-26.04 o /mnt é a
+      # mesma partição da raiz (run 44295745937), e então o Docker fica na raiz,
+      # com o vigia de disco do passo de build abaixo.
+      - name: Docker no disco temporário, se houver
         run: |
-          mountpoint -q /mnt || { echo "/mnt não é um disco separado da raiz" >&2; exit 1; }
           df -h / /mnt
+          if ! mountpoint -q /mnt; then
+            echo "/mnt não é um disco separado da raiz: Docker continua na raiz"
+            exit 0
+          fi
           sudo systemctl stop docker.socket docker containerd
           sudo mkdir -p /mnt/var-lib-docker /mnt/var-lib-containerd
           sudo cp -a /var/lib/docker/. /mnt/var-lib-docker/
@@ -133,14 +137,31 @@ jobs:
         run: docker compose -f docker-compose.yml -f docker-compose.gpu.yml config --quiet
 
       # O df a cada minuto fica no log para mostrar a curva de disco do build.
+      # O vigia confere a raiz a cada 5 s: com menos de 3 GiB livres ele registra
+      # o estado e para o Docker, para o build falhar com log em vez de derrubar o
+      # agente do runner por falta de espaço.
       - name: build da variante cuda
         run: |
-          df -h / /mnt
-          ( while sleep 60; do echo "[$(date -u +%T)] $(df -h --output=avail / /mnt | tail -n +2 | tr -s ' \n' ' ')"; done ) &
+          df -h /
+          (
+            n=0
+            while sleep 5; do
+              n=$((n+1))
+              avail_kib=$(df --output=avail -k / | tail -n 1 | tr -d ' ')
+              [ $((n % 12)) -eq 0 ] && echo "[$(date -u +%T)] livre na raiz: $((avail_kib/1024)) MiB"
+              if [ "$avail_kib" -lt 3145728 ]; then
+                echo "[$(date -u +%T)] VIGIA: menos de 3 GiB livres na raiz ($((avail_kib/1024)) MiB); parando o Docker"
+                df -h /
+                docker system df || true
+                sudo systemctl stop docker.socket docker containerd || true
+                break
+              fi
+            done
+          ) &
           monitor=$!
           trap 'kill "$monitor" 2>/dev/null || true' EXIT
           docker compose -f docker-compose.yml -f docker-compose.gpu.yml build decupa
-          df -h / /mnt
+          df -h /
 
       - name: a imagem decupa:cuda existe
         run: docker image inspect decupa:cuda --format 'id={{.Id}} bytes={{.Size}}'
@@ -148,5 +169,5 @@ jobs:
       - name: disco ao fim
         if: always()
         run: |
-          df -h / /mnt
+          df -h /
           docker system df || true
