@@ -305,6 +305,11 @@ no `Caddyfile` base o domínio fica definido duas vezes, o Caddy recusa a
 configuração (`ambiguous site definition`) e **o proxy não sobe, para os dois
 produtos**. A validação do passo 2 pega esse caso antes da recriação.
 
+O perfil mantém o Caddy em `winefolio_default` após a recriação. Essa rede
+externa deve existir pelo Compose do Winefolio. Preserve o bloco de
+`bacofolio.com` do Caddyfile local, que aponta para `winefolio-web:3000`.
+O Compose base do Decupa pode ser usado sozinho sem as redes externas.
+
 ### Ativar e migrar
 
 Todos os comandos rodam no terminal, em `/opt/decupa`, e nesta ordem. O perfil
@@ -503,6 +508,12 @@ siga para D. Sem o passo 3 gravado, o script diz "nada a reverter".
 **Rede:** não remova `adscale_default`. O AdScale pode estar nela, e sem
 nenhum contêiner ela é inofensiva; o `ensure-adscale-network.sh` é idempotente.
 
+Se a configuração anterior ligava o Winefolio apenas com `docker network connect`,
+declare a rede externa `winefolio_default` e inclua-a nas redes do serviço
+`caddy` em um arquivo Compose local mantido em `COMPOSE_FILE` após o passo C.
+Confira em `docker compose config` as redes do serviço e o bloco de
+`bacofolio.com` no Caddyfile local antes de recriar.
+
 **D. Valide a configuração anterior e só então recrie.** `--atual` valida no
 Caddy o que o Compose usa hoje (o `COMPOSE_FILE` do `.env` ou do shell, sem o
 perfil da VPS), com as mesmas montagens. Se falhar, nada é recriado. Se o
@@ -531,7 +542,7 @@ recriação mexe só no `caddy`; o `decupa` e o AdScale não são recriados.
   definido num só lugar. `DECUPA_TLS_MODE` vale também para o AdScale.
   `ADSCALE_DOMAIN` e `ADSCALE_UPSTREAM` mudam o domínio e o destino (padrões:
   `adscaleapp.com` e `app:3000`).
-- O Caddy fica nas redes do Decupa e `adscale_default`. O compose recusa subir
+- O Caddy fica nas redes do Decupa, `adscale_default` e `winefolio_default`. O compose recusa subir
   se `adscale_default` não existe; o script de rede a cria, com os rótulos do
   Compose, e o AdScale a adota depois. Sem o AdScale no ar, o Decupa segue
   normal e o domínio do AdScale responde 502.

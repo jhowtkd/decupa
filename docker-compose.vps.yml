@@ -18,11 +18,8 @@
 # Só vale com o Caddy (modo padrão). Com o perfil Tailscale o Caddy não sobe e os
 # scripts de docker/vps recusam a combinação.
 #
-# O Caddy passa a ficar em duas redes: a do Decupa (default) e a do AdScale. O
-# nome do upstream (app) só existe na rede do AdScale; o Decupa não define
-# nenhum serviço chamado app. Não adicione ao Caddy outra rede que tenha um
-# serviço app (por exemplo a do Winefolio): o DNS do Docker deixaria de ser
-# inequívoco. Nesse caso, use um alias exclusivo em ADSCALE_UPSTREAM.
+# O Caddy alcança decupa:7788, app:3000 (AdScale) e winefolio-web:3000.
+# O Compose do Winefolio é o dono de winefolio_default.
 services:
   caddy:
     environment:
@@ -38,8 +35,12 @@ services:
     networks:
       - default
       - adscale
+      - winefolio
 
 networks:
   adscale:
     name: adscale_default
+    external: true
+  winefolio:
+    name: winefolio_default
     external: true

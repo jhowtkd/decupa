@@ -72,9 +72,13 @@ cleanup() {
   for v in $("$REAL_DOCKER" volume ls -q --filter "label=com.docker.compose.project=$PROJECT"); do
     "$REAL_DOCKER" volume rm "$v" >/dev/null 2>&1
   done
+  if [ -n "${wine_container:-}" ]; then "$REAL_DOCKER" rm -f "$wine_container" >/dev/null; fi
+  "$REAL_DOCKER" network rm "$WINE_NET_ID" >/dev/null
   rm -rf "$WORK"
   exit "$status"
 }
+# O ID identifica exclusivamente a rede criada por esta execução.
+WINE_NET_ID="$("$REAL_DOCKER" network create winefolio_default)" || { rm -rf "$WORK"; exit 2; }
 trap cleanup EXIT
 
 # ---------------------------------------------------------------- preparação
@@ -650,6 +654,30 @@ for i in 1 2 3 4 5 6 7 8; do
 done
 case "$a" in ADSCALE*adscaleapp.com*) ok "6h. adscaleapp.com (domínio e destino entre aspas no .env) -> AdScale: $a" ;; *) bad "6h. AdScale não respondeu: '$a'" ;; esac
 case "$d" in DECUPA*decupa.test*) ok "6i. decupa.test continua no Decupa: $d" ;; *) bad "6i. Decupa não respondeu: '$d'" ;; esac
+
+# Mesmo bloco local usado após a migração; o Compose recria só o Caddy.
+cat >> Caddyfile <<'EOF'
+bacofolio.test {
+    tls internal
+    reverse_proxy winefolio-web:3000
+}
+EOF
+wine_container="$("$REAL_DOCKER" run -d --network "$WINE_NET_ID" --network-alias winefolio-web \
+  ${VPS_SMOKE_PIDS_LIMIT:+--pids-limit "$VPS_SMOKE_PIDS_LIMIT"} node:22-alpine \
+  node -e "require('http').createServer((q,r)=>r.end('WINEFOLIO')).listen(3000)")" || exit 1
+old_caddy="$(docker compose ps -q caddy)"
+docker compose up -d --no-deps --force-recreate caddy || exit 1
+new_caddy="$(docker compose ps -q caddy)"
+[ -n "$new_caddy" ] && [ "$old_caddy" != "$new_caddy" ] || exit 1
+for attempt in {1..15}; do
+  w="$(get_host bacofolio.test "$HTTPS_PORT")"
+  a="$(get_host adscaleapp.com "$HTTPS_PORT")"
+  d="$(get_host decupa.test "$HTTPS_PORT")"
+  if [[ "$w" == WINEFOLIO && "$a" == ADSCALE*adscaleapp.com* && "$d" == DECUPA*decupa.test* ]]; then break; fi
+  sleep 1
+done
+[[ "$w" == WINEFOLIO && "$a" == ADSCALE*adscaleapp.com* && "$d" == DECUPA*decupa.test* ]] \
+  && ok "6j. Caddy recriado encaminhou os três hosts aos destinos corretos" || bad "6j. respostas: $d / $a / $w"
 
 # --------------------------------------------------------------- 7. GPU e CPU
 section "7. o perfil preserva a configuração de GPU (e a de CPU)"
