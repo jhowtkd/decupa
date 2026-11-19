@@ -39,9 +39,12 @@ export const FILLER_MIN_GAP_SECONDS: Readonly<Record<FillerFlow, number>> = {
 export const FILLER_MECHANIC_VERSION: Readonly<Record<FillerFlow, string>> = {
   // T2 incrementa esta versão sempre que mudar snap, clamp ou merge dos cortes.
   montagem: "montagem:2",
-  // Seleção lexical atual do motor. T3 substitui pelo hash do trecho
-  // drop_filler_spans do local-engine.patch, com teste de vínculo ao trecho.
-  limpeza: "limpeza:lexical-hard+stutter@b17559e",
+  // O motor corta só os spans por palavra que o app envia (drop_filler_spans).
+  // O sufixo é o sha256 (12 hex) dos hunks do local-engine.patch que citam
+  // filler_span em condense.py e schemas.py. fillers.mechanic.test.ts recalcula
+  // esse hash: mudou o trecho, o teste falha até esta versão mudar junto, e
+  // ensaio ouvido com a versão anterior deixa de valer para o mecanismo novo.
+  limpeza: "limpeza:spans@9954cf58fbf0",
 };
 
 export function normalizeFillerText(text: string): string {
