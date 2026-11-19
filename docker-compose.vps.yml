@@ -1,0 +1,45 @@
+# Perfil da VPS Contabo: o mesmo Caddy do Decupa também atende o AdScale.
+#
+# Ativação (passo a passo em docs/implantacao-docker.md): valide e recrie num
+# comando encadeado (docker/vps/check-config.sh e docker/vps/resolve.sh files),
+# e só depois grave no .env da VPS o COMPOSE_FILE que o resolve.sh imprime, por
+# exemplo:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.vps.yml
+# Este perfil substitui o bloco manual do AdScale no Caddyfile base: com os dois
+# o domínio fica duplicado e o Caddy não sobe (docker/vps/remove-manual-block.sh).
+# O roteiro mais antigo usava o host adscale.45-81-6-225.sslip.io; o removedor
+# também o retira (como "legado", sem confundi-lo com o domínio final).
+# Se a ativação falhar depois de o Caddyfile ou o compose terem mudado, a volta
+# está em docs/implantacao-docker.md ("Se a ativação falhar") e em
+# docker/vps/restore-manual-block.sh.
+# Instalações que não usam este arquivo continuam exatamente como antes: o
+# docker-compose.yml, o Caddyfile e o entrypoint base não mudam.
+#
+# Só vale com o Caddy (modo padrão). Com o perfil Tailscale o Caddy não sobe e os
+# scripts de docker/vps recusam a combinação.
+#
+# O Caddy passa a ficar em duas redes: a do Decupa (default) e a do AdScale. O
+# nome do upstream (app) só existe na rede do AdScale; o Decupa não define
+# nenhum serviço chamado app. Não adicione ao Caddy outra rede que tenha um
+# serviço app (por exemplo a do Winefolio): o DNS do Docker deixaria de ser
+# inequívoco. Nesse caso, use um alias exclusivo em ADSCALE_UPSTREAM.
+services:
+  caddy:
+    environment:
+      ADSCALE_DOMAIN: "${ADSCALE_DOMAIN:-adscaleapp.com}"
+      ADSCALE_UPSTREAM: "${ADSCALE_UPSTREAM:-app:3000}"
+    volumes:
+      # O Caddyfile base segue sendo a única definição do site do Decupa; o da
+      # VPS o importa. O mesmo destino do volume base é substituído por este.
+      - ./Caddyfile:/etc/caddy/decupa.caddy:ro
+      - ./docker/vps/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./docker/vps/caddy-entrypoint.sh:/usr/local/bin/decupa-vps-caddy-entrypoint.sh:ro
+    entrypoint: ["/bin/sh", "/usr/local/bin/decupa-vps-caddy-entrypoint.sh"]
+    networks:
+      - default
+      - adscale
+
+networks:
+  adscale:
+    name: adscale_default
+    external: true

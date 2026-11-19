@@ -291,6 +291,258 @@ Tire `docker-compose.tailscale.yml` de `COMPOSE_FILE`, volte `DECUPA_DOMAIN` e
 `tailscale-state` continua existindo. Se não for usar mais o nó, remova-o no
 painel do Tailscale.
 
+## Proxy compartilhado com o AdScale (VPS Contabo)
+
+Na VPS, o Caddy do Decupa também atende o AdScale em `adscaleapp.com`,
+encaminhando a `app:3000` pela rede `adscale_default`. É um perfil à parte: sem
+ele, o compose, o Caddyfile e o entrypoint se comportam como antes.
+
+**Este perfil substitui o procedimento manual** de acrescentar `adscaleapp.com`
+ao `Caddyfile` e as redes ao compose. O site do AdScale passa a ser definido só
+em `docker/vps/Caddyfile`, com os mesmos limites de 30 minutos de leitura e
+escrita do site do Decupa. Não use os dois ao mesmo tempo: com o bloco manual
+no `Caddyfile` base o domínio fica definido duas vezes, o Caddy recusa a
+configuração (`ambiguous site definition`) e **o proxy não sobe, para os dois
+produtos**. A validação do passo 2 pega esse caso antes da recriação.
+
+### Ativar e migrar
+
+Todos os comandos rodam no terminal, em `/opt/decupa`, e nesta ordem. O perfil
+só é gravado no `.env` no fim, depois que a validação e a recriação passaram.
+Os scripts leem `ADSCALE_DOMAIN`, `ADSCALE_UPSTREAM` e `COMPOSE_FILE` do jeito
+que o Compose os interpreta (aspas, comentário na linha, `export`, e o ambiente
+do shell acima do `.env`); não precisa repetir nada nos comandos.
+
+**1. Se a instalação já tem o bloco manual, retire-o.** O roteiro antigo
+escrevia o site em `ADSCALE_HOST`, cujo padrão era
+`adscale.45-81-6-225.sslip.io`. A instalação pode então ter o bloco com esse
+endereço (o **legado**), com `adscaleapp.com` (o **domínio final**, se o
+`ADSCALE_HOST` foi esse) ou com os dois. O script trata os dois nomes sem
+confundi-los:
+
+| No `Caddyfile` | O que o script faz | Efeito |
+| --- | --- | --- |
+| só o legado (`adscale.45-81-6-225.sslip.io`) | retira esse bloco | o endereço sslip deixa de responder; o AdScale passa a responder só no domínio final |
+| só o domínio final (`adscaleapp.com`) | retira esse bloco: o perfil o define e os dois juntos o duplicariam | o endereço é o mesmo, agora definido pelo perfil |
+| os dois | retira os dois e avisa que havia os dois | idem |
+| nenhum dos dois | "nada a remover" | pule para o passo 2 |
+| outro `ADSCALE_HOST` usado no roteiro | passe-o: `--host NOME` (pode repetir) | como o legado |
+
+Veja primeiro o que o script retiraria; com `--dry-run` ele não grava nada:
+
+```bash
+sh docker/vps/remove-manual-block.sh --dry-run
+```
+
+Com "nada a remover" (a mensagem lista os nomes que conferiu), não há bloco.
+Com diferença, rode sem `--dry-run`: ele guarda uma cópia do arquivo
+(`Caddyfile.bak-<data>`) e o texto do que retirou
+(`Caddyfile.bloco-removido-<data>`, a volta do passo "Se a ativação falhar"), e
+remove cada bloco inteiro, do endereço até a chave que o fecha, sem tocar no
+resto do arquivo (ajustes locais, outros sites, comentários).
+
+```bash
+sh docker/vps/remove-manual-block.sh
+```
+
+Cada nome só vale se casar EXATAMENTE com o endereço do site e o bloco tiver o
+formato do roteiro antigo (`reverse_proxy app:3000`, com no máximo
+`transport http` com os dois timeouts). Um comentário que cite o nome, um
+subdomínio (`reports.adscaleapp.com`), um curinga ou outro site que use
+`app:3000` não são o bloco e ficam como estão. Quando é ambíguo, ele recusa sem
+alterar nada e pede edição manual: o endereço lista mais de um nome
+(`adscaleapp.com, www.adscaleapp.com`), há mais de um bloco do mesmo nome, um
+bloco tem outra diretiva ou outro destino, está escrito numa linha só, ou as
+chaves do arquivo não fecham. Se um dos dois blocos recusa, nenhum dos dois é
+retirado. Apagar só as linhas que um `grep` mostra deixaria chaves órfãs, e
+restaurar o arquivo inteiro do release perderia ajustes locais: use o script.
+
+Se o `docker-compose.yml` da VPS também foi editado à mão para ligar o Caddy a
+`adscale_default`, desfaça só essas linhas (o perfil declara a rede), mas
+guarde antes uma cópia e, depois, a diferença, que é o que permite voltar sem
+perder outros ajustes do arquivo:
+
+```bash
+cp -p docker-compose.yml docker-compose.yml.pre-adscale
+```
+
+Edite o arquivo, tirando só as linhas do AdScale, e então:
+
+```bash
+diff -u docker-compose.yml.pre-adscale docker-compose.yml > docker-compose.yml.desfazer.patch || true
+```
+
+(O `diff` sai com 1 quando há diferença; é o esperado.)
+
+**2. Valide e recrie, num único comando encadeado.** A recriação só roda se a
+rede existe e a validação termina com `OK`; qualquer falha interrompe a cadeia
+antes do `up`. Cole o bloco inteiro:
+
+```bash
+sh docker/vps/ensure-adscale-network.sh \
+  && sh docker/vps/check-config.sh \
+  && files="$(sh docker/vps/resolve.sh files)" \
+  && COMPOSE_FILE="$files" docker compose up -d --force-recreate caddy
+```
+
+O `resolve.sh` monta o `COMPOSE_FILE` efetivo: o da instalação (do `.env` ou do
+shell, por exemplo `docker-compose.yml:docker-compose.gpu.yml`, que continua
+valendo) mais `docker-compose.vps.yml`. Por isso a cadeia roda antes de o perfil
+estar no `.env` e recria o Caddy com a mesma configuração de CPU ou GPU. Se esse
+conjunto incluir `docker-compose.tailscale.yml`, a cadeia recusa antes de criar
+rede ou subir qualquer coisa: o Tailscale desliga o Caddy.
+
+O `check-config.sh` roda `caddy validate` no serviço `caddy` com as mesmas
+variáveis e montagens da recriação (inclusive de arquivos extras do
+`COMPOSE_FILE`, como um volume de certificados), num contêiner descartável, sem
+portas e com o armazenamento do Caddy trocado por volumes anônimos: o proxy em
+uso não é tocado. Um site referenciando um certificado local que não está
+montado, ou um Caddyfile inválido, falha aqui, antes do `up`. Depois ele confere,
+em cada produto, a rota do domínio na configuração adaptada: o domínio em uma só
+rota, o destino esperado (`decupa:7788`; o do AdScale é `ADSCALE_UPSTREAM`) e os
+dois timeouts de 30 minutos nessa mesma rota. Outros sites no Caddyfile, com ou
+sem timeouts, não entram na conta. Se falhar, nada foi recriado: corrija e cole
+de novo.
+
+**3. Grave o perfil**, para que todo `docker compose` seguinte o use. Primeiro
+guarde a linha `COMPOSE_FILE` de agora (o arquivo fica vazio se ela não existe:
+é o registro que a volta usa), depois imprima o valor novo e coloque-o no `.env`
+da VPS, na linha `COMPOSE_FILE` (troque a linha se ela já existir):
+
+```bash
+grep -E '^(export +)?COMPOSE_FILE=' .env > compose-file.pre-adscale || true
+sh docker/vps/resolve.sh files
+```
+
+A linha fica assim (é conteúdo do arquivo, não um comando; o valor é a saída do
+comando acima):
+
+```dotenv
+COMPOSE_FILE=docker-compose.yml:docker-compose.vps.yml
+```
+
+Até gravá-la, um `docker compose up` sem a variável recriaria o Caddy sem o
+AdScale. Com o perfil de GPU, o valor impresso inclui `docker-compose.gpu.yml`.
+
+**4. Confirme:**
+
+```bash
+docker compose config | grep -c adscale_default
+docker compose ps
+```
+
+O primeiro comando deve imprimir um número maior que zero. No `ps`, o `caddy`
+precisa estar `running`/`Up` (não reiniciando) e responder pelos dois domínios;
+se não estiver, veja a seção a seguir.
+
+### Se a ativação falhar: voltar à configuração anterior
+
+Os passos 1 a 3 mudam arquivos no disco (o `Caddyfile`, talvez o compose e o
+`.env`) antes de o proxy ser recriado, então uma falha deixa o disco diferente
+do que está no ar. Primeiro veja em que ponto a cadeia do passo 2 parou:
+
+```bash
+docker compose ps caddy
+```
+
+- **Falhou antes do `up`** (a cadeia terminou com `ERRO:` do `ensure`, da
+  validação ou da conferência das rotas, e o `caddy` está `Up` há o mesmo tempo
+  de antes): nada foi recriado. O proxy segue no ar com a configuração que já
+  tinha carregado (o Caddy não relê o arquivo sozinho), mas ele reiniciaria
+  com o disco novo. Corrija a causa e cole o passo 2 de novo, que é o caminho
+  normal; ou volte ao disco anterior (A a C abaixo) e pare aqui, sem recriar
+  nada.
+- **O `up` falhou ou terminou com o proxy ruim** (erro do `docker compose up`, ou
+  o `caddy` parado, ausente, reiniciando ou sem responder): o contêiner antigo
+  já foi substituído, então o Decupa e o AdScale podem estar fora do ar. Volte
+  ao disco anterior (A a C) e recrie com a configuração anterior (D).
+
+Volte só o que mudou, sem restaurar arquivos inteiros (ajustes feitos depois
+ficam):
+
+**A. `Caddyfile`:** recoloque o bloco (ou os blocos) retirado no passo 1. O
+script usa o `Caddyfile.bloco-removido-<data>` mais recente e recusa, sem
+alterar nada, se um desses endereços já existir no arquivo.
+
+```bash
+sh docker/vps/restore-manual-block.sh --dry-run
+sh docker/vps/restore-manual-block.sh
+```
+
+**B. `docker-compose.yml`** (só se você desfez as linhas do AdScale no passo
+1): aplique ao contrário a diferença guardada. Com `--dry-run` primeiro, ele
+recusa se uma alteração posterior colidir com ela, e então é edição à mão.
+
+```bash
+patch --dry-run -R docker-compose.yml < docker-compose.yml.desfazer.patch \
+  && patch --no-backup-if-mismatch -R docker-compose.yml < docker-compose.yml.desfazer.patch
+```
+
+**C. `.env`** (só se você já gravou o passo 3): tire da linha `COMPOSE_FILE`
+só o que a ativação acrescentou, `docker-compose.vps.yml`. **Não reponha a linha
+antiga por inteiro nem a apague**: um arquivo posto depois da ativação (um
+`late.yml` que liga o Caddy à rede de outro site, por exemplo) sairia junto e o
+Caddy seria recriado sem essa rede, sem que `--atual` percebesse. O script compara
+o `COMPOSE_FILE` em uso com o que o passo 3 gravou (pelo registro
+`compose-file.pre-adscale`), tira só o perfil e mantém as demais entradas e a
+ordem delas. A linha só é apagada se não existia antes e o que sobra é a
+seleção padrão.
+
+```bash
+sh docker/vps/revert-compose-file.sh --dry-run
+sh docker/vps/revert-compose-file.sh
+```
+
+Se terminar com `PAROU, nada foi alterado` (código 4), o `.env` não foi tocado e
+**não se deve recriar o proxy**: a linha não é a que a ativação gravou (ambiente
+do shell, comentário na linha, mais de uma linha, o perfil duas vezes) ou, sem o
+perfil, o Compose não carrega o que sobra. Edite à mão tirando só
+`docker-compose.vps.yml`, confira com `sh docker/vps/resolve.sh atual` e só então
+siga para D. Sem o passo 3 gravado, o script diz "nada a reverter".
+
+**Rede:** não remova `adscale_default`. O AdScale pode estar nela, e sem
+nenhum contêiner ela é inofensiva; o `ensure-adscale-network.sh` é idempotente.
+
+**D. Valide a configuração anterior e só então recrie.** `--atual` valida no
+Caddy o que o Compose usa hoje (o `COMPOSE_FILE` do `.env` ou do shell, sem o
+perfil da VPS), com as mesmas montagens. Se falhar, nada é recriado. Se o
+contêiner antigo ainda está no ar (falha antes do `up`), não há o que recriar:
+pare depois da validação. Se ele foi substituído, recrie na mesma cadeia:
+
+```bash
+sh docker/vps/check-config.sh --atual
+```
+
+```bash
+sh docker/vps/revert-compose-file.sh \
+  && sh docker/vps/check-config.sh --atual \
+  && docker compose up -d --force-recreate caddy
+```
+
+(A cadeia repete o C, que não faz nada se já foi feito: se o C parou com
+código 4, a recriação também não roda.)
+
+Confirme com `docker compose ps caddy` e pedindo os dois domínios. A
+recriação mexe só no `caddy`; o `decupa` e o AdScale não são recriados.
+
+### Como funciona
+
+- O Caddyfile da VPS importa o Caddyfile base, então o site do Decupa continua
+  definido num só lugar. `DECUPA_TLS_MODE` vale também para o AdScale.
+  `ADSCALE_DOMAIN` e `ADSCALE_UPSTREAM` mudam o domínio e o destino (padrões:
+  `adscaleapp.com` e `app:3000`).
+- O Caddy fica nas redes do Decupa e `adscale_default`. O compose recusa subir
+  se `adscale_default` não existe; o script de rede a cria, com os rótulos do
+  Compose, e o AdScale a adota depois. Sem o AdScale no ar, o Decupa segue
+  normal e o domínio do AdScale responde 502.
+- O nome `app` só pode existir em `adscale_default`. Se outra rede ligada ao
+  Caddy (por exemplo a de outro app) tiver um serviço `app`, o nome passa a
+  resolver para mais de um IP; use então um alias exclusivo em
+  `ADSCALE_UPSTREAM`.
+- O registro DNS do domínio precisa apontar para a VPS antes de recriar o
+  proxy: com `DECUPA_TLS_MODE=auto` o Caddy pede o certificado público.
+- Não vale com o perfil Tailscale, que não usa o Caddy.
+
 ## Atualização e parada
 
 ```bash
@@ -308,6 +560,12 @@ nomeados. Faça backup de `decupa-config`, `decupa-projects` e `decupa-media`.
 
 O smoke test reproduzível está em `scripts/docker-smoke.sh`; ele constrói a
 variante CPU e exercita todos os pedidos pelo Caddy.
+
+O perfil da VPS (proxy compartilhado com o AdScale) tem o seu em
+`scripts/vps-smoke.sh`: roda numa cópia descartável, com um eco no lugar do
+Decupa e outro no do AdScale, e exercita o removedor, a cadeia deste documento
+(inclusive falhas que a interrompem antes do `up`), a GPU e o Tailscale. Não
+está ligado ao CI; rode à mão num motor Docker sem AdScale.
 
 O perfil Tailscale tem o seu em `scripts/tailscale-smoke.sh`: sobe o `decupa` e o
 `tailscale` com um Headscale descartável no lugar do control server e pede pela

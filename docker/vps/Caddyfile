@@ -1,0 +1,25 @@
+# Caddyfile da VPS: o site do Decupa (inalterado) e o do AdScale.
+# O bloco global do arquivo importado fica antes de qualquer site.
+#
+# O site do AdScale é definido SÓ aqui. Se o Caddyfile base (/opt/decupa/Caddyfile)
+# tiver o bloco manual do roteiro antigo, o domínio fica duplicado e o Caddy não
+# sobe: rode sh docker/vps/check-config.sh antes de recriar o proxy. O mesmo vale
+# para o host legado adscale.45-81-6-225.sslip.io do roteiro mais antigo (o
+# check-config.sh avisa se ele ainda estiver lá; docker/vps/remove-manual-block.sh
+# o retira e docker/vps/restore-manual-block.sh o recoloca).
+import /etc/caddy/decupa.caddy
+
+# Sem o AdScale no ar o nome do upstream não resolve: o Caddy sobe do mesmo
+# jeito, este domínio responde 502 e o Decupa não é afetado.
+{$ADSCALE_CADDY_SITE} {
+	{$ADSCALE_CADDY_TLS}
+
+	# Mesmos limites de 30 minutos do site do Decupa e do roteiro do AdScale:
+	# uploads e respostas longas não podem cair no padrão do Caddy.
+	reverse_proxy {$ADSCALE_UPSTREAM} {
+		transport http {
+			read_timeout 30m
+			write_timeout 30m
+		}
+	}
+}
