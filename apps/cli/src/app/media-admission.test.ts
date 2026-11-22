@@ -41,7 +41,7 @@ vi.mock("node:fs/promises", async importOriginal => {
       const path = String(args[0]);
       const override = path.endsWith("/pool") ? statfsControl.override?.pool ?? statfsControl.override
         : statfsControl.override?.tmp ?? statfsControl.override;
-      if (override?.error) throw new Error("statfs failed");
+      if (override?.error) throw new Error(`statfs failed: ${path}`);
       if (statfsControl.override?.materializedRoot) {
         const temporary = join(statfsControl.override.materializedRoot, ".tmp");
         let materialized = 0;
@@ -471,10 +471,11 @@ it("exige margem fixa de 15 GiB para admitir um upload local", async () => {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ nome: "small.mp4", tamanho: 100 }),
   });
-  expect(response.status, await response.clone().text()).toBe(507);
+  expect(response.status).toBe(507);
+  expect(await response.json()).toEqual({ error: "não há espaço suficiente no volume de Mídias" });
 });
 
-it("fecha a admissão com 507 quando statfs falha", async () => {
+it("fecha a admissão com mensagem segura quando statfs falha", async () => {
   const root = await mkdtemp(join(tmpdir(), "media-admission-statfs-error-"));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
   statfsControl.override = { bavail: 0, bsize: 0, error: true };
@@ -483,7 +484,10 @@ it("fecha a admissão com 507 quando statfs falha", async () => {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ nome: "small.mp4", tamanho: 100 }),
   });
-  expect(response.status).toBe(507);
+  expect(response.status).toBe(503);
+  expect(await response.json()).toEqual({ error: "não foi possível verificar o espaço disponível no volume de Mídias" });
+  statfsControl.override = { bavail: 16 * 1024 ** 3, bsize: 1 };
+  expect((await createLocal(app.base, 100)).response.status).toBe(201);
 });
 
 it("conta 2V no mesmo device, V por device distinto e desconta parcial materializado", async () => {

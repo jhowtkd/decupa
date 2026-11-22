@@ -1,4 +1,4 @@
-import { createSpaceManager, withCapacityLock as sharedCapacityLock } from "./space.ts";
+import { createSpaceManager, SpaceCapacityError, withCapacityLock as sharedCapacityLock } from "./space.ts";
 import { createHash, randomUUID, type Hash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import {
@@ -150,6 +150,8 @@ class UploadHttpError extends Error {
     this.status = status;
   }
 }
+
+class UploadCapacityError extends UploadHttpError {}
 
 function sendJson(res: ServerResponse, body: unknown, status = 200): void {
   const payload = JSON.stringify(body);
@@ -387,7 +389,12 @@ export async function createMediaRuntime(opts: MediaRuntimeOptions): Promise<Med
 
   async function assertCapacity(id: string, candidate: UploadState): Promise<void> {
     try { await space.assertUpload(id, candidate.tamanhoTotal); }
-    catch { throw new UploadHttpError(507, "não há espaço suficiente no volume de Mídias"); }
+    catch (error) {
+      if (error instanceof SpaceCapacityError) {
+        throw new UploadCapacityError(507, "não há espaço suficiente no volume de Mídias");
+      }
+      throw new UploadCapacityError(503, "não foi possível verificar o espaço disponível no volume de Mídias");
+    }
   }
 
   async function reserve(id: string): Promise<void> {
@@ -439,7 +446,7 @@ export async function createMediaRuntime(opts: MediaRuntimeOptions): Promise<Med
     for (;;) {
       signal.throwIfAborted();
       try { await withUploadLock(id, () => reserve(id)); return; }
-      catch (error) { if (!(error instanceof UploadHttpError) || error.status !== 507) throw error; }
+      catch (error) { if (!(error instanceof UploadCapacityError)) throw error; }
       // O envio continua persistido e visível em espera quando outro consumidor
       // ocupou o disco durante a parada. Cancelamento/close não deixam timers.
       await new Promise<void>((resolve, reject) => {
@@ -483,7 +490,7 @@ export async function createMediaRuntime(opts: MediaRuntimeOptions): Promise<Med
         return release;
       } catch (error) {
         release();
-        if (!(error instanceof UploadHttpError) || error.status !== 507) throw error;
+        if (!(error instanceof UploadCapacityError)) throw error;
       }
     }
   }
@@ -1265,7 +1272,7 @@ export async function createMediaRuntime(opts: MediaRuntimeOptions): Promise<Med
         await assertCapacity(id, state);
         state.reserva = true;
         await writeState(id, state);
-      } catch (error) { if (!(error instanceof UploadHttpError) || error.status !== 507) throw error; }
+      } catch (error) { if (!(error instanceof UploadCapacityError)) throw error; }
     }
     shared.users++;
   });
