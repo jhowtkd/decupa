@@ -108,10 +108,22 @@ docker compose up -d decupa winefolio-web app seaweed
 export S3_DIRECT_PORT="$(docker compose port seaweed 8333 | sed 's/.*://')"
 sh docker/vps/remove-manual-block.sh
 sh docker/vps/check-config.sh
-if ADSCALE_S3_PUBLIC_HOST="$ADSCALE_S3_PRIVATE_HOST" sh docker/vps/check-config.sh >/dev/null 2>&1; then
-  echo "O preflight aceitou dois hosts S3 iguais." >&2
-  exit 1
-fi
+expect_preflight_error() {
+  local diagnosis="$1" output
+  shift
+  if output="$(env "$@" sh docker/vps/check-config.sh 2>&1)"; then
+    printf 'O preflight não rejeitou a configuração. Esperava: %s\n' "$diagnosis" >&2
+    exit 1
+  fi
+  if ! grep -Fxq "$diagnosis" <<< "$output"; then
+    printf 'O preflight falhou por outra causa. Esperava: %s\n%s\n' "$diagnosis" "$output" >&2
+    exit 1
+  fi
+}
+expect_preflight_error "ERRO: ADSCALE_DOMAIN precisa ser um hostname DNS válido." ADSCALE_DOMAIN=$'adscale.test\n'
+expect_preflight_error "ERRO: Os hosts S3 precisam ser distintos." ADSCALE_S3_PUBLIC_HOST="$ADSCALE_S3_PRIVATE_HOST"
+expect_preflight_error "ERRO: Os buckets S3 precisam ter de 3 a 63 caracteres, com letras minúsculas, números e hífens." S3_PRIVATE_BUCKET=invalid/private
+expect_preflight_error "ERRO: O S3 exige DECUPA_TLS_MODE=auto ou internal." DECUPA_TLS_MODE=off
 printf 'COMPOSE_FILE=%s\n' "$COMPOSE_FILE" > compose-file.pre-adscale
 printf 'COMPOSE_FILE=%s\n' "$(sh docker/vps/resolve.sh files)" > .env
 unset COMPOSE_FILE

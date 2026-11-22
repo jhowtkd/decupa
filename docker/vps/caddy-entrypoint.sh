@@ -21,25 +21,30 @@ esac
 # valida o conjunto antes de permitir que seus valores entrem no Caddyfile.
 ADSCALE_S3_IMPORT=""
 if [ -n "${ADSCALE_S3_PRIVATE_HOST:-}${ADSCALE_S3_PUBLIC_HOST:-}${S3_PRIVATE_BUCKET:-}${S3_PUBLIC_BUCKET:-}" ]; then
-  fail_s3() { echo "ERRO: configure dois hosts DNS distintos, dois buckets S3 distintos e TLS auto ou internal." >&2; exit 2; }
+  fail_s3() { printf 'ERRO: %s\n' "$1" >&2; exit 2; }
   valid_host() {
+    # grep trabalha por linha. Confere os caracteres do valor inteiro antes da regex.
+    case "$1" in
+      *[!a-z0-9.-]*) return 1 ;;
+    esac
     [ "${#1}" -le 253 ] && printf '%s\n' "$1" |
       grep -Eq '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$'
   }
   valid_bucket() {
+    case "$1" in
+      *[!a-z0-9-]*) return 1 ;;
+    esac
     [ "${#1}" -ge 3 ] && [ "${#1}" -le 63 ] && printf '%s\n' "$1" |
       grep -Eq '^[a-z0-9][a-z0-9-]+[a-z0-9]$'
   }
-  # Rejeita espaço, nova linha e outros caracteres que poderiam injetar diretivas.
-  case "${ADSCALE_S3_PRIVATE_HOST:-}${ADSCALE_S3_PUBLIC_HOST:-}${S3_PRIVATE_BUCKET:-}${S3_PUBLIC_BUCKET:-}" in
-    *[!a-z0-9.-]*) fail_s3 ;;
-  esac
-  valid_host "$ADSCALE_DOMAIN" && valid_host "${ADSCALE_S3_PRIVATE_HOST:-}" &&
-    valid_host "${ADSCALE_S3_PUBLIC_HOST:-}" &&
-    valid_bucket "${S3_PRIVATE_BUCKET:-}" && valid_bucket "${S3_PUBLIC_BUCKET:-}" || fail_s3
-  [ "$ADSCALE_S3_PRIVATE_HOST" != "$ADSCALE_S3_PUBLIC_HOST" ] &&
-    [ "$S3_PRIVATE_BUCKET" != "$S3_PUBLIC_BUCKET" ] &&
-    [ "${DECUPA_TLS_MODE:-auto}" != off ] || fail_s3
+  valid_host "$ADSCALE_DOMAIN" || fail_s3 "ADSCALE_DOMAIN precisa ser um hostname DNS válido."
+  valid_host "${ADSCALE_S3_PRIVATE_HOST:-}" &&
+    valid_host "${ADSCALE_S3_PUBLIC_HOST:-}" || fail_s3 "Os hosts S3 precisam ser hostnames DNS válidos."
+  valid_bucket "${S3_PRIVATE_BUCKET:-}" && valid_bucket "${S3_PUBLIC_BUCKET:-}" ||
+    fail_s3 "Os buckets S3 precisam ter de 3 a 63 caracteres, com letras minúsculas, números e hífens."
+  [ "$ADSCALE_S3_PRIVATE_HOST" != "$ADSCALE_S3_PUBLIC_HOST" ] || fail_s3 "Os hosts S3 precisam ser distintos."
+  [ "$S3_PRIVATE_BUCKET" != "$S3_PUBLIC_BUCKET" ] || fail_s3 "Os buckets S3 precisam ser distintos."
+  [ "${DECUPA_TLS_MODE:-auto}" != off ] || fail_s3 "O S3 exige DECUPA_TLS_MODE=auto ou internal."
   ADSCALE_S3_IMPORT="import /etc/caddy/adscale-s3.caddy"
 fi
 
