@@ -25,7 +25,7 @@ if ! envout="$(docker compose config --environment)"; then
   exit 1
 fi
 # Só as chaves usadas aqui: o resto do ambiente (senhas, chaves) não é guardado.
-envout="$(printf '%s\n' "$envout" | grep -E '^(COMPOSE_FILE|COMPOSE_PATH_SEPARATOR|ADSCALE_DOMAIN|ADSCALE_UPSTREAM|DECUPA_DOMAIN|DECUPA_TLS_MODE)=' || true)"
+envout="$(printf '%s\n' "$envout" | grep -E '^(COMPOSE_FILE|COMPOSE_PATH_SEPARATOR|ADSCALE_DOMAIN|ADSCALE_UPSTREAM|ADSCALE_S3_PRIVATE_HOST|ADSCALE_S3_PUBLIC_HOST|DECUPA_DOMAIN|DECUPA_TLS_MODE)=' || true)"
 get() { printf '%s\n' "$envout" | sed -n "s/^$1=//p" | tail -n 1; }
 
 sep="$(get COMPOSE_PATH_SEPARATOR)"
@@ -95,3 +95,5 @@ printf 'adscale_domain=%s\n' "${adscale_domain:-adscaleapp.com}"
 printf 'adscale_upstream=%s\n' "${adscale_upstream:-app:3000}"
 printf 'decupa_domain=%s\n' "${decupa_domain:-localhost}"
 printf 'tls_mode=%s\n' "${tls_mode:-auto}"
+printf 's3_private_host=%s\n' "$(get ADSCALE_S3_PRIVATE_HOST)"
+printf 's3_public_host=%s\n' "$(get ADSCALE_S3_PUBLIC_HOST)"

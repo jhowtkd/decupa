@@ -7,10 +7,12 @@
 # único destino (dial) igual ao esperado e read_timeout e write_timeout iguais a
 # `want` (30 minutos em nanossegundos). Nada é contado no arquivo todo: outros
 # sites (inclusive um terceiro válido) não entram na conta nem a satisfazem.
-# Sai com 0 se os dois produtos passam; 1 com uma mensagem ERRO por falha.
+# d3/d4, se definidos, conferem também os dois hosts S3 com destino s3.
+# Sai com 0 se as rotas passam; 1 com uma mensagem ERRO por falha.
 # Lê JSON em qualquer formatação (pretty ou compacto) e funciona em mawk e gawk.
 
 function leaf(isstr, val) {
+  if (isstr && pending == "level" && toupper(val) == "DEBUG") debug_log = 1
   if (rid == "") return
   if (pending == "dial" && isstr) {
     nd[rid]++; dial[rid, nd[rid]] = val
@@ -96,7 +98,13 @@ END {
     i = j
   }
   if (nroutes == 0) { print "ERRO: nenhuma rota HTTP na configuração adaptada."; exit 1 }
+  if ((d3 != "" || d4 != "") && debug_log) {
+    print "ERRO: use INFO ou superior com os hosts S3; DEBUG pode registrar URLs assinadas."
+    exit 1
+  }
   bad = check(d1, u1, n1)
   bad2 = check(d2, u2, n2)
-  exit (bad || bad2) ? 1 : 0
+  bad3 = d3 != "" ? check(d3, s3, "S3 privado") : 0
+  bad4 = d4 != "" ? check(d4, s3, "S3 público") : 0
+  exit (bad || bad2 || bad3 || bad4) ? 1 : 0
 }

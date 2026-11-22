@@ -6,18 +6,31 @@ on:
       - Dockerfile
       - docker-compose.yml
       - docker-compose.gpu.yml
+      - docker-compose.vps.yml
       - docker-compose.tailscale.yml
       - Caddyfile
       - .dockerignore
       - .env.example
       - docker/**
       - scripts/docker-smoke.sh
+      - scripts/vps-s3-smoke.*
       - scripts/tailscale-primeira-subida.sh
       - scripts/tailscale-smoke.sh
       - .github/workflows/docker.yml
   workflow_dispatch:
 
 jobs:
+  vps-s3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: smoke HTTPS S3 do proxy
+        run: bash scripts/vps-s3-smoke.sh
+
   smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 45

@@ -536,6 +536,81 @@ código 4, a recriação também não roda.)
 Confirme com `docker compose ps caddy` e pedindo os dois domínios. A
 recriação mexe só no `caddy`; o `decupa` e o AdScale não são recriados.
 
+### Origens S3 do AdScale
+
+O perfil pode atender dois hosts HTTPS adicionais no mesmo Caddy. Use a mesma
+árvore para `docker-compose.vps.yml` e todos os arquivos de `docker/vps/`.
+Instale `docker/vps/Caddyfile` e `docker/vps/adscale-s3.caddy` como arquivos antes
+do preflight. Preserve o Caddyfile **local** na raiz, inclusive o Winefolio.
+
+Defina as quatro variáveis juntas no ambiente do Compose do Decupa. Os nomes
+abaixo são exclusivos do ensaio interno.
+
+```dotenv
+ADSCALE_S3_PRIVATE_HOST=signed.test
+ADSCALE_S3_PUBLIC_HOST=assets.test
+S3_PRIVATE_BUCKET=private-objects
+S3_PUBLIC_BUCKET=public-objects
+```
+
+Em produção, os dois nomes devem ser distintos, ter DNS apontando para o
+Caddy e permitir emissão e renovação dos certificados HTTPS. Use
+`DECUPA_TLS_MODE=auto` e confirme que nenhum cookie da aplicação tem escopo para
+esses hosts, inclusive cookies com `Domain` de um domínio pai. O HTTPS com
+`DECUPA_TLS_MODE=internal` permite testar antes de publicar o DNS.
+
+No Compose do AdScale, associe ao serviço `seaweed` o alias
+`adscale-seaweed-s3` na rede `adscale_default`. Exemplo para um override
+aplicado ao Compose do AdScale:
+
+```yaml
+services:
+  seaweed:
+    networks:
+      default:
+        aliases: [adscale-seaweed-s3]
+```
+
+O Caddy usa o alias na porta interna 8333. O endpoint interno da aplicação
+continua `http://seaweed:8333`. Configure `S3_BROWSER_ORIGIN` com o HTTPS do host
+privado e `S3_PUBLIC_BASE_URL` com o HTTPS do host público seguido pelo bucket
+público. Use os mesmos buckets e mantenha `APP_URL` igual à origem HTTPS do
+AdScale para CORS. Configure o Inngest e o worker pelo Compose interno. O
+`/api/inngest` recebe 404 no host público do app.
+
+O proxy aceita PUT, GET e HEAD pré-assinados para objetos privados e OPTIONS
+para o preflight da origem do AdScale. O público aceita GET e HEAD de objetos
+do bucket público. O SeaweedFS valida SigV4 e a política de leitura anônima.
+O proxy encaminha o caminho, a query pré-assinada, o Host e os cabeçalhos de
+conteúdo e Range. Descarta Cookie, Set-Cookie e CORS com credenciais nos dois hosts. Use INFO ou
+superior e evite ferramentas que registrem a requisição bruta. O Caddy pula o
+log de acesso nesses hosts e responde a falhas locais do proxy sem imprimir a
+requisição no log de erro em INFO.
+
+Com Decupa, AdScale e Winefolio já no ar, acrescente `--no-deps` ao
+`docker compose up` do Caddy no passo 2 e no passo D. Isso restringe a
+recriação ao proxy. Após o preflight, confira o upload do navegador, um GET privado assinado, um
+GET público com Range, a rejeição de listagem e de acesso externo ao Inngest,
+e a saúde de Decupa, AdScale e Winefolio. Repita depois de recriar o Caddy.
+Para voltar só os hosts S3, retire as quatro variáveis, rode o preflight e
+recrie somente o Caddy. Para desfazer o perfil inteiro, siga A a D acima.
+Se o bloco público anterior do AdScale voltar no passo A, mantenha estes
+duas linhas dentro do bloco de site antes de validar e recriar no passo D:
+
+```caddyfile
+@inngest path /api/inngest /api/inngest/*
+respond @inngest 404
+```
+
+Na volta, confira os três sites, a rede do Winefolio e o 404 externo de
+`/api/inngest`. Alinhe `S3_BROWSER_ORIGIN` e `S3_PUBLIC_BASE_URL` com o estado
+do proxy ao reverter.
+
+O ensaio isolado `bash scripts/vps-s3-smoke.sh` usa TLS interno, SeaweedFS e as
+versões do AWS SDK fixadas no AdScale #829. O app, Decupa e Winefolio são
+representados por ecos HTTP. O aceite de produção deve exercitar o registro
+e o worker reais do AdScale.
+
 ### Como funciona
 
 - O Caddyfile da VPS importa o Caddyfile base, então o site do Decupa continua
