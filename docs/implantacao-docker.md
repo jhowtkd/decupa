@@ -582,7 +582,11 @@ O proxy aceita PUT, GET e HEAD pré-assinados para objetos privados e OPTIONS
 para o preflight da origem do AdScale. O público aceita GET e HEAD de objetos
 do bucket público. O SeaweedFS valida SigV4 e a política de leitura anônima.
 O proxy encaminha o caminho, a query pré-assinada, o Host e os cabeçalhos de
-conteúdo e Range. Descarta Cookie, Set-Cookie e CORS com credenciais nos dois hosts. Use INFO ou
+conteúdo e Range. Em GET e HEAD nos dois hosts, HTML, XHTML e SVG são entregues como
+`attachment` com `X-Content-Type-Options: nosniff`, mesmo quando o
+metadado de disposição é inline ou está ausente. Quando o Content-Type é
+ausente ou genérico, a extensão HTML, XHTML ou SVG também ativa a proteção.
+Outros tipos mantêm a disposição do objeto. Descarta Cookie, Set-Cookie e CORS com credenciais. Use INFO ou
 superior e evite ferramentas que registrem a requisição bruta. O Caddy pula o
 log de acesso nesses hosts e responde a falhas locais do proxy sem imprimir a
 requisição no log de erro em INFO.

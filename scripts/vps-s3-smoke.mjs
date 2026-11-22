@@ -12,6 +12,14 @@ const appOrigin = "https://adscale.test";
 const key = "folder/espaço +%/payload.bin";
 const publicUrl = `${publicOrigin}/${publicBucket}/${key.split("/").map(encodeURIComponent).join("/")}`;
 const content = "0123456789";
+const legacyFixtures = [
+  { key: "legacy/inline.html", type: "text/html; charset=utf-8", disposition: "inline", body: "<p>Fixture benigna</p>" },
+  { key: "legacy/no-disposition.svg", type: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg"/>' },
+  { key: "legacy/mixed-case.svg", type: "Image/SVG+XML; charset=utf-8", disposition: "inline", body: '<svg xmlns="http://www.w3.org/2000/svg"/>' },
+  { key: "legacy/generic.html", type: "application/octet-stream", body: "<p>Fixture benigna</p>" },
+  { key: "legacy/legacy.xhtml", type: "application/xhtml+xml", disposition: "inline", body: "<html/>" },
+  { key: "media/image.png", type: "image/png", disposition: "inline", body: "fixture", inline: true },
+];
 const contentHeaders = {
   "content-type": "application/octet-stream",
   "content-disposition": "attachment",
@@ -87,14 +95,48 @@ async function setup() {
     Bucket: publicBucket, Key: key, Body: content,
     ContentType: contentHeaders["content-type"], ContentDisposition: "attachment",
   }));
+  for (const Bucket of [privateBucket, publicBucket]) {
+    for (const fixture of legacyFixtures) {
+      await app.send(new PutObjectCommand({
+        Bucket, Key: fixture.key, Body: fixture.body,
+        ContentType: fixture.type, ContentDisposition: fixture.disposition,
+      }));
+    }
+  }
   await sites();
   const result = await proxy(upload, "PUT", { ...contentHeaders, Cookie: "BROWSER_COOKIE_CANARY" }, content);
   const code = result.data.match(/<Code>([A-Za-z]+)<\/Code>/)?.[1];
   assert.equal(result.status, 200, `PUT assinado (${code ?? "sem código S3"})`);
 }
 
+async function verifyLegacyDelivery() {
+  for (const fixture of legacyFixtures) {
+    const object = { Bucket: privateBucket, Key: fixture.key };
+    const publicObject = `${publicOrigin}/${publicBucket}/${fixture.key}`;
+    for (const [method, Command] of [["GET", GetObjectCommand], ["HEAD", HeadObjectCommand]]) {
+      for (const url of [publicObject, await signed(new Command(object))]) {
+        const r = await proxy(url, method);
+        assert.equal(r.status, 200, `${method} ${fixture.key}`);
+        if (fixture.type === "application/octet-stream") {
+          // SeaweedFS pode inferir HTML para o objeto com metadado genérico.
+          assert.ok([fixture.type, "text/html; charset=utf-8"].includes(r.headers["content-type"]));
+        } else {
+          assert.equal(r.headers["content-type"], fixture.type);
+        }
+        assert.equal(r.headers["content-disposition"], fixture.inline ? "inline" : "attachment");
+        if (!fixture.inline) assert.equal(r.headers["x-content-type-options"], "nosniff");
+        assert.equal(r.data, method === "GET" ? fixture.body : "");
+      }
+      assert.equal((await proxy(`${privateOrigin}/${privateBucket}/${fixture.key}`, method)).status, 403);
+      assert.equal((await proxy(`${publicOrigin}/${privateBucket}/${fixture.key}`, method)).status, 403);
+    }
+  }
+  console.log("S3 smoke: HTML/SVG legado e mídia inline nos dois hosts OK");
+}
+
 async function verify() {
   await sites();
+  await verifyLegacyDelivery();
   const preflight = {
     Origin: appOrigin, "Access-Control-Request-Method": "PUT",
     "Access-Control-Request-Headers": "content-type,content-disposition",
@@ -161,6 +203,21 @@ switch (process.argv[2]) {
       assert.ok(observed.cookie === null && observed.authorization === null, "cabeçalhos sensíveis removidos");
       assert.equal(observed.range, "bytes=2-4");
     }
+    const legacy = legacyFixtures.find((fixture) => fixture.type === "application/octet-stream");
+    for (const [method, Command] of [["GET", GetObjectCommand], ["HEAD", HeadObjectCommand]]) {
+      const urls = [
+        `${publicOrigin}/${publicBucket}/${legacy.key}`,
+        await signed(new Command({ Bucket: privateBucket, Key: legacy.key })),
+      ];
+      for (const url of urls) {
+        const r = await proxy(url, method);
+        assert.equal(r.status, 200);
+        assert.equal(r.headers["content-type"], "application/octet-stream");
+        assert.equal(r.headers["content-disposition"], "attachment");
+        assert.equal(r.headers["x-content-type-options"], "nosniff");
+      }
+    }
+    console.log("S3 smoke: extensão HTML com MIME genérico nos dois hosts OK");
     break;
   }
   case "rollback":

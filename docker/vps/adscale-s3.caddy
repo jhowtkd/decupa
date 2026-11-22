@@ -6,6 +6,20 @@
 		header_up -Authorization
 		header_down -Set-Cookie
 		header_down -Access-Control-Allow-Credentials
+		handle_response {
+			@activeDocument {
+				method GET HEAD
+				# Objetos importados podem ter Content-Type genérico ou ausente.
+				expression `({http.reverse_proxy.header.Content-Type} != null && {http.reverse_proxy.header.Content-Type}.matches('(?i)^[[:space:]]*(text/html|application/xhtml[+]xml|image/svg[+]xml)[[:space:]]*(;|$)')) || ({http.request.uri.path}.matches('(?i)[.](html?|xhtml|svgz?)$') && ({http.reverse_proxy.header.Content-Type} == null || {http.reverse_proxy.header.Content-Type}.matches('(?i)^[[:space:]]*((application|binary)/octet-stream)?[[:space:]]*(;|$)')))`
+			}
+			route {
+				header @activeDocument {
+					>Content-Disposition attachment
+					>X-Content-Type-Options nosniff
+				}
+				copy_response
+			}
+		}
 		transport http {
 			read_timeout 30m
 			write_timeout 30m

@@ -80,7 +80,7 @@ services:
   echo:
     profiles: [echo]
     image: node:22-alpine
-    command: ["node", "-e", "require('node:http').createServer((q,r)=>{r.setHeader('Set-Cookie','UPSTREAM_COOKIE_CANARY');r.end(JSON.stringify({host:q.headers.host,uri:q.url,cookie:q.headers.cookie ?? null,authorization:q.headers.authorization ?? null,range:q.headers.range ?? null}))}).listen(8333)"]
+    command: ["node", "-e", "require('node:http').createServer((q,r)=>{r.setHeader('Set-Cookie','UPSTREAM_COOKIE_CANARY');if(q.url.split('?')[0].endsWith('/legacy/generic.html'))r.setHeader('Content-Type','application/octet-stream');r.end(JSON.stringify({host:q.headers.host,uri:q.url,cookie:q.headers.cookie ?? null,authorization:q.headers.authorization ?? null,range:q.headers.range ?? null}))}).listen(8333)"]
     networks:
       adscale:
         aliases: [adscale-seaweed-s3]
