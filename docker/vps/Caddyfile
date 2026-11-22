@@ -8,11 +8,15 @@
 # check-config.sh avisa se ele ainda estiver lá; docker/vps/remove-manual-block.sh
 # o retira e docker/vps/restore-manual-block.sh o recoloca).
 import /etc/caddy/decupa.caddy
+{$ADSCALE_S3_IMPORT}
 
 # Sem o AdScale no ar o nome do upstream não resolve: o Caddy sobe do mesmo
 # jeito, este domínio responde 502 e o Decupa não é afetado.
 {$ADSCALE_CADDY_SITE} {
 	{$ADSCALE_CADDY_TLS}
+
+	@inngest path /api/inngest /api/inngest/*
+	respond @inngest 404
 
 	# Mesmos limites de 30 minutos do site do Decupa e do roteiro do AdScale:
 	# uploads e respostas longas não podem cair no padrão do Caddy.

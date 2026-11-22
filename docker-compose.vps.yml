@@ -25,11 +25,26 @@ services:
     environment:
       ADSCALE_DOMAIN: "${ADSCALE_DOMAIN:-adscaleapp.com}"
       ADSCALE_UPSTREAM: "${ADSCALE_UPSTREAM:-app:3000}"
+      ADSCALE_S3_PRIVATE_HOST: "${ADSCALE_S3_PRIVATE_HOST:-}"
+      ADSCALE_S3_PUBLIC_HOST: "${ADSCALE_S3_PUBLIC_HOST:-}"
+      S3_PRIVATE_BUCKET: "${S3_PRIVATE_BUCKET:-}"
+      S3_PUBLIC_BUCKET: "${S3_PUBLIC_BUCKET:-}"
     volumes:
       # O Caddyfile base segue sendo a única definição do site do Decupa; o da
       # VPS o importa. O mesmo destino do volume base é substituído por este.
       - ./Caddyfile:/etc/caddy/decupa.caddy:ro
-      - ./docker/vps/Caddyfile:/etc/caddy/Caddyfile:ro
+      - type: bind
+        source: ./docker/vps/Caddyfile
+        target: /etc/caddy/Caddyfile
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./docker/vps/adscale-s3.caddy
+        target: /etc/caddy/adscale-s3.caddy
+        read_only: true
+        bind:
+          create_host_path: false
       - ./docker/vps/caddy-entrypoint.sh:/usr/local/bin/decupa-vps-caddy-entrypoint.sh:ro
     entrypoint: ["/bin/sh", "/usr/local/bin/decupa-vps-caddy-entrypoint.sh"]
     networks:

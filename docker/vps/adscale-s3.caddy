@@ -1,0 +1,74 @@
+# A porta 8333 é interna à rede adscale_default. O alias pertence ao serviço
+# SeaweedFS do projeto AdScale. Não troque Host nem reescreva a URI do cliente.
+(adscale_s3_proxy) {
+	reverse_proxy adscale-seaweed-s3:8333 {
+		header_up -Cookie
+		header_up -Authorization
+		header_down -Set-Cookie
+		header_down -Access-Control-Allow-Credentials
+		handle_response {
+			@activeDocument {
+				method GET HEAD
+				# Objetos importados podem ter Content-Type genérico ou ausente.
+				expression `({http.reverse_proxy.header.Content-Type} != null && {http.reverse_proxy.header.Content-Type}.matches('(?i)^[[:space:]]*(text/html|application/xhtml[+]xml|image/svg[+]xml)[[:space:]]*(;|$)')) || ({http.request.uri.path}.matches('(?i)[.](html?|xhtml|svgz?)$') && ({http.reverse_proxy.header.Content-Type} == null || {http.reverse_proxy.header.Content-Type}.matches('(?i)^[[:space:]]*((application|binary)/octet-stream)?[[:space:]]*(;|$)')))`
+			}
+			route {
+				header @activeDocument {
+					>Content-Disposition attachment
+					>X-Content-Type-Options nosniff
+				}
+				copy_response
+			}
+		}
+		transport http {
+			read_timeout 30m
+			write_timeout 30m
+		}
+	}
+}
+
+# O log_skip vale também se o Caddyfile local ativa access logs para outros sites.
+# handle_errors evita que falhas do upstream gravem o request no log de erro
+# no nível INFO. Não habilite DEBUG no Caddy com URLs pré-assinadas.
+(adscale_s3_logging) {
+	log_skip
+	handle_errors {
+		respond "" {err.status_code}
+	}
+}
+
+{$ADSCALE_S3_PRIVATE_HOST} {
+	{$ADSCALE_CADDY_TLS}
+	import adscale_s3_logging
+
+	# Exige o prefixo literal antes da decodificação e rejeita raiz do bucket
+	# e segmentos de navegação. Mantém as chaves escapadas intactas no proxy.
+	@object expression `{http.request.orig_uri}.startsWith('/{$S3_PRIVATE_BUCKET}/') && {http.request.uri.path}.matches('^/[^/]+/[^/].*') && !{http.request.uri.path}.matches('/[.]{1,2}(/|$)')`
+	handle @object {
+		# Somente os parâmetros emitidos pelo presigner do AdScale. Subrecursos
+		# S3 mudam a operação mesmo com o método e caminho corretos.
+		@signedQuery {
+			method PUT GET HEAD OPTIONS
+			not header X-Amz-Copy-Source *
+			expression `{http.request.uri.query}.matches('^((X-Amz-(Algorithm|Content-Sha256|Credential|Date|Expires|Signature|SignedHeaders)|x-id|x-amz-checksum-mode)=[a-zA-Z0-9%._~-]+&)*((X-Amz-(Algorithm|Content-Sha256|Credential|Date|Expires|Signature|SignedHeaders)|x-id|x-amz-checksum-mode)=[a-zA-Z0-9%._~-]+)$') && {http.request.uri.query}.matches('(^|&)X-Amz-Signature=[a-f0-9]+(&|$)') && ({http.request.method} != 'OPTIONS' || ({http.request.header.Origin} == 'https://{$ADSCALE_DOMAIN}' && {http.request.header.Access-Control-Request-Method} in ['PUT', 'GET', 'HEAD']))`
+		}
+		handle @signedQuery {
+			import adscale_s3_proxy
+		}
+	}
+	respond 403
+}
+
+{$ADSCALE_S3_PUBLIC_HOST} {
+	{$ADSCALE_CADDY_TLS}
+	import adscale_s3_logging
+
+	@object {
+		method GET HEAD
+		expression `{http.request.orig_uri}.startsWith('/{$S3_PUBLIC_BUCKET}/') && {http.request.uri.path}.matches('^/[^/]+/[^/].*') && !{http.request.uri.path}.matches('/[.]{1,2}(/|$)') && {http.request.uri.query} == ''`
+	}
+	handle @object {
+		import adscale_s3_proxy
+	}
+	respond 403
+}
