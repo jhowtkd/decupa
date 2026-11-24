@@ -582,11 +582,24 @@ O proxy aceita PUT, GET e HEAD pré-assinados para objetos privados e OPTIONS
 para o preflight da origem do AdScale. O público aceita GET e HEAD de objetos
 do bucket público. O SeaweedFS valida SigV4 e a política de leitura anônima.
 O proxy encaminha o caminho, a query pré-assinada, o Host e os cabeçalhos de
-conteúdo e Range. Em GET e HEAD nos dois hosts, HTML, XHTML e SVG são entregues como
-`attachment` com `X-Content-Type-Options: nosniff`, mesmo quando o
-metadado de disposição é inline ou está ausente. Quando o Content-Type é
-ausente ou genérico, a extensão HTML, XHTML ou SVG também ativa a proteção.
-Outros tipos mantêm a disposição do objeto. Descarta Cookie, Set-Cookie e CORS com credenciais. Use INFO ou
+conteúdo e Range. Com `ADSCALE_S3_VERIFIED_INLINE=0` (padrão), GET e HEAD
+de objetos com resposta 200 ou 206 nos dois hosts recebem
+`Content-Disposition: attachment` e `Content-Type: application/octet-stream`.
+Isso inclui objetos legados e mídia cujo tipo só consta dos metadados do S3.
+
+Mantenha `ADSCALE_S3_VERIFIED_INLINE=0`. A opção `1` preserva os cabeçalhos
+de entrega somente para tipos de imagem raster, áudio e vídeo da lista do
+Caddy e chaves no prefixo reservado `_adscale_verified_media_v1/`. Para
+habilitá-la no futuro, confirme que o prefixo estava vazio ao ser reservado
+nos dois buckets e que somente o produtor interno confiável grava nele.
+Esse produtor deve validar os bytes, gerar o MIME canônico e a disposição
+e publicar em uma chave nova e imutável. O Caddy bloqueia PUT externo nesse
+prefixo.
+
+As respostas HTTPS dos hosts de arquivos recebem
+`Content-Security-Policy: sandbox; default-src 'none'` e
+`X-Content-Type-Options: nosniff`. O proxy descarta Cookie, Set-Cookie e
+CORS com credenciais. Use INFO ou
 superior e evite ferramentas que registrem a requisição bruta. O Caddy pula o
 log de acesso nesses hosts e responde a falhas locais do proxy sem imprimir a
 requisição no log de erro em INFO.

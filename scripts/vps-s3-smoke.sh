@@ -81,7 +81,8 @@ services:
   echo:
     profiles: [echo]
     image: node:22-alpine
-    command: ["node", "-e", "require('node:http').createServer((q,r)=>{r.setHeader('Set-Cookie','UPSTREAM_COOKIE_CANARY');r.setHeader('Set-Cookie2','UPSTREAM_COOKIE_CANARY');r.setHeader('Access-Control-Allow-Credentials','true');r.setHeader('Content-Security-Policy','default-src *');if(q.url.split('?')[0].endsWith('/legacy/generic.html'))r.setHeader('Content-Type','application/octet-stream');r.end(JSON.stringify({host:q.headers.host,uri:q.url,cookie:q.headers.cookie ?? null,authorization:q.headers.authorization ?? null,range:q.headers.range ?? null}))}).listen(8333)"]
+    command: ["node", "/run/s3-upstream.cjs"]
+    volumes: ["./s3-upstream.cjs:/run/s3-upstream.cjs:ro"]
     networks:
       adscale:
         aliases: [adscale-seaweed-s3]
@@ -94,6 +95,31 @@ networks:
     name: winefolio_default
     external: true
 YAML
+cat > s3-upstream.cjs <<'JS'
+const { createServer } = require("node:http");
+createServer((req, res) => {
+  res.setHeader("Set-Cookie", "UPSTREAM_COOKIE_CANARY");
+  res.setHeader("Set-Cookie2", "UPSTREAM_COOKIE_CANARY");
+  res.setHeader("Access-Control-Allow-Credentials", "true");
+  res.setHeader("Content-Security-Policy", "default-src *");
+  res.setHeader("X-Content-Type-Options", "fixture");
+
+  const path = req.url.split("?")[0];
+  const status = path.match(/\/smoke-status\/(302|304|403|416|500)$/)?.[1];
+  if (status) {
+    res.statusCode = Number(status);
+    if (status === "302") res.setHeader("Location", "/smoke-redirect-target");
+    if (status === "416") res.setHeader("Content-Range", "bytes */10");
+    res.end();
+    return;
+  }
+  if (path.endsWith("/legacy/generic.html")) res.setHeader("Content-Type", "application/octet-stream");
+  res.end(JSON.stringify({
+    host: req.headers.host, uri: req.url, cookie: req.headers.cookie ?? null,
+    authorization: req.headers.authorization ?? null, range: req.headers.range ?? null,
+  }));
+}).listen(8333);
+JS
 cat > s3.json <<'JSON'
 {"identities":[
   {"name":"bootstrap","credentials":[{"accessKey":"smoke-admin","secretKey":"smoke-bootstrap-only"}],"actions":["Admin"]},

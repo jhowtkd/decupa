@@ -373,6 +373,22 @@ switch (process.argv[2]) {
       }
     }
     console.log("S3 smoke: extensão HTML com MIME genérico nos dois hosts OK");
+    for (const status of [302, 304, 403, 416, 500]) {
+      const Key = `smoke-status/${status}`;
+      const urls = [
+        `${publicOrigin}/${publicBucket}/${Key}`,
+        await signed(new GetObjectCommand({ Bucket: privateBucket, Key })),
+      ];
+      for (const url of urls) {
+        const response = await proxy(url);
+        assert.equal(response.status, status, `status upstream ${status} em ${new URL(url).hostname}`);
+        assertSafeHeaders(response);
+        if (status === 302) assert.equal(response.headers.location, "/smoke-redirect-target");
+        if (status === 304) assert.equal(response.body.length, 0);
+        if (status === 416) assert.equal(response.headers["content-range"], "bytes */10");
+      }
+    }
+    console.log("S3 smoke: cabeçalhos dos status 302/304/403/416/500 nos dois hosts OK");
     break;
   }
   case "rollback":
