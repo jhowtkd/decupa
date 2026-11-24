@@ -4,9 +4,9 @@ O alvo de certificação do servidor é **Linux, Ubuntu 24.04, na VPS/Docker**.
 A cada PR e push em `main`, a suíte básica ([ci-suite.yml](../.github/workflows/ci-suite.yml):
 lint, typecheck, smoke, a suíte JavaScript/TypeScript completa e os testes
 Python com mocks) roda só em Linux, no [ci.yml](../.github/workflows/ci.yml):
-Ubuntu 24.04 em runner hospedado pelo GitHub, mais o e2e no mesmo tipo de
-runner. Esse é o único workflow que verifica o código a cada commit. macOS e
-Windows não têm job de CI desde 03/11/2026 (ver [Verificação só em Linux](#verificação-só-em-linux-03112026)).
+Ubuntu 24.04 no runner `boat` (Boat CI), mais o e2e no mesmo runner. Esse é o
+único workflow que verifica o código a cada commit. macOS e Windows não têm job
+de CI desde 03/11/2026 (ver [Verificação só em Linux](#verificação-só-em-linux-03112026)).
 
 Os testes Python do render rodam no job Linux (dependem de `ps` e sinais
 POSIX). A certificação exige o job correspondente verde; configurar um job não
@@ -74,12 +74,8 @@ Em 03/11/2026 Jhonatan decidiu: "o Decupa roda no Linux, então pode tirar essas
 conferências de Mac e do Windows". O `ci-plataformas.yml` foi removido, e o
 `ci-suite.yml` deixou de ter entradas e condições para macOS e Windows, sem
 mudar nenhum passo da suíte Linux. A verificação automática passa a ser só
-Linux: Ubuntu 24.04, nos jobs `test (ubuntu-24.04) / suíte` e `e2e` do `ci`.
-Windows nativo continua fora do escopo (decisão de 30/10/2026).
-
-Entre 03/11 e 24/11/2026 esses dois jobs rodaram no Boat CI (runner `boat`).
-Com a saída do Boat CI, voltaram para o runner `ubuntu-24.04` hospedado pelo
-GitHub, onde a limpeza de disco do #209 é o que garante os 15 GiB do `space.ts`.
+Linux: Ubuntu 24.04 no runner `boat`, nos jobs `test (ubuntu-24.04) / suíte` e
+`e2e` do `ci`. Windows nativo continua fora do escopo (decisão de 30/10/2026).
 
 ## Sincronismo no corte duro
 

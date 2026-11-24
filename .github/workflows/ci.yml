@@ -10,11 +10,11 @@ on:
 # docs/plataformas-suportadas.md.
 jobs:
   test:
-    # Linux roda no Jog (usejog.com), que é Ubuntu 24.04. Passos em ci-suite.yml.
+    # Linux roda no Boat CI (Ubuntu 24.04, 4 vCPU/8 GB). Passos em ci-suite.yml.
     name: test (ubuntu-24.04)
     uses: ./.github/workflows/ci-suite.yml
     with:
-      runner: jog
+      runner: boat
 
   e2e:
     # Testes de navegador (Playwright) da jornada do studio contra o servidor
@@ -23,7 +23,7 @@ jobs:
     # aqui) e a prévia sai do motor real, clonado do bundle do repositório sem
     # rede. O p95 medido é relatório; o teto de 100 ms vale no ambiente de
     # referência (docs/superpowers/evidence/2026-10-23-studio-ensaios.md).
-    runs-on: jog
+    runs-on: boat
     # Acima do globalTimeout do Playwright (25 min): ele para sozinho e grava os
     # relatórios antes de o job ser cancelado.
     timeout-minutes: 40
