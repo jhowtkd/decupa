@@ -29,6 +29,7 @@ services:
       ADSCALE_S3_PUBLIC_HOST: "${ADSCALE_S3_PUBLIC_HOST:-}"
       S3_PRIVATE_BUCKET: "${S3_PRIVATE_BUCKET:-}"
       S3_PUBLIC_BUCKET: "${S3_PUBLIC_BUCKET:-}"
+      ADSCALE_S3_VERIFIED_INLINE: "${ADSCALE_S3_VERIFIED_INLINE:-0}"
     volumes:
       # O Caddyfile base segue sendo a única definição do site do Decupa; o da
       # VPS o importa. O mesmo destino do volume base é substituído por este.

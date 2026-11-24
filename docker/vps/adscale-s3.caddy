@@ -4,18 +4,23 @@
 	reverse_proxy adscale-seaweed-s3:8333 {
 		header_up -Cookie
 		header_up -Authorization
-		header_down -Set-Cookie
-		header_down -Access-Control-Allow-Credentials
-		handle_response {
-			@activeDocument {
+		@objectResponse status 200 206
+		handle_response @objectResponse {
+			@download {
 				method GET HEAD
-				# Objetos importados podem ter Content-Type genérico ou ausente.
-				expression `({http.reverse_proxy.header.Content-Type} != null && {http.reverse_proxy.header.Content-Type}.matches('(?i)^[[:space:]]*(text/html|application/xhtml[+]xml|image/svg[+]xml)[[:space:]]*(;|$)')) || ({http.request.uri.path}.matches('(?i)[.](html?|xhtml|svgz?)$') && ({http.reverse_proxy.header.Content-Type} == null || {http.reverse_proxy.header.Content-Type}.matches('(?i)^[[:space:]]*((application|binary)/octet-stream)?[[:space:]]*(;|$)')))`
+				# O produtor interno é o único que pode gravar neste prefixo. A extensão
+				# não autentica o tipo: exigimos também o MIME da lista, sem parâmetros.
+				expression `!(
+				  '{$ADSCALE_S3_VERIFIED_INLINE:0}' == '1'
+				  && {http.request.orig_uri}.matches('^/{args[0]}/_adscale_verified_media_v1/[a-z0-9_-]+([.][a-z0-9]+)?([?]|$)')
+				  && {rp.header.Content-Type} != null
+				  && {rp.header.Content-Type}.matches('^(image/(avif|gif|jpeg|png|webp)|video/(mp4|quicktime|webm)|audio/(aac|flac|mp4|mpeg|ogg|wav|webm))$')
+				)`
 			}
 			route {
-				header @activeDocument {
+				header @download {
 					>Content-Disposition attachment
-					>X-Content-Type-Options nosniff
+					>Content-Type application/octet-stream
 				}
 				copy_response
 			}
@@ -27,12 +32,23 @@
 	}
 }
 
+(adscale_s3_headers) {
+	header {
+		>X-Content-Type-Options nosniff
+		>Content-Security-Policy "sandbox; default-src 'none'"
+		-Set-Cookie
+		-Set-Cookie2
+		-Access-Control-Allow-Credentials
+	}
+}
+
 # O log_skip vale também se o Caddyfile local ativa access logs para outros sites.
 # handle_errors evita que falhas do upstream gravem o request no log de erro
 # no nível INFO. Não habilite DEBUG no Caddy com URLs pré-assinadas.
 (adscale_s3_logging) {
 	log_skip
 	handle_errors {
+		import adscale_s3_headers
 		respond "" {err.status_code}
 	}
 }
@@ -40,10 +56,21 @@
 {$ADSCALE_S3_PRIVATE_HOST} {
 	{$ADSCALE_CADDY_TLS}
 	import adscale_s3_logging
+	import adscale_s3_headers
 
 	# Exige o prefixo literal antes da decodificação e rejeita raiz do bucket
 	# e segmentos de navegação. Mantém as chaves escapadas intactas no proxy.
 	@object expression `{http.request.orig_uri}.startsWith('/{$S3_PRIVATE_BUCKET}/') && {http.request.uri.path}.matches('^/[^/]+/[^/].*') && !{http.request.uri.path}.matches('/[.]{1,2}(/|$)')`
+	@unsafeUpload {
+		method PUT
+		# O caminho decodificado também cobre as grafias escapadas do prefixo.
+		# Recuse caminhos de PUT cuja interpretação possa variar no storage.
+		expression `{http.request.uri.path}.matches('^/{$S3_PRIVATE_BUCKET}/_adscale_verified_media_v1(/|$)|//|[\\\\]|%[0-9a-fA-F]{2}')`
+	}
+	handle @unsafeUpload {
+		respond 403
+	}
+
 	handle @object {
 		# Somente os parâmetros emitidos pelo presigner do AdScale. Subrecursos
 		# S3 mudam a operação mesmo com o método e caminho corretos.
@@ -53,7 +80,7 @@
 			expression `{http.request.uri.query}.matches('^((X-Amz-(Algorithm|Content-Sha256|Credential|Date|Expires|Signature|SignedHeaders)|x-id|x-amz-checksum-mode)=[a-zA-Z0-9%._~-]+&)*((X-Amz-(Algorithm|Content-Sha256|Credential|Date|Expires|Signature|SignedHeaders)|x-id|x-amz-checksum-mode)=[a-zA-Z0-9%._~-]+)$') && {http.request.uri.query}.matches('(^|&)X-Amz-Signature=[a-f0-9]+(&|$)') && ({http.request.method} != 'OPTIONS' || ({http.request.header.Origin} == 'https://{$ADSCALE_DOMAIN}' && {http.request.header.Access-Control-Request-Method} in ['PUT', 'GET', 'HEAD']))`
 		}
 		handle @signedQuery {
-			import adscale_s3_proxy
+			import adscale_s3_proxy {$S3_PRIVATE_BUCKET}
 		}
 	}
 	respond 403
@@ -62,13 +89,14 @@
 {$ADSCALE_S3_PUBLIC_HOST} {
 	{$ADSCALE_CADDY_TLS}
 	import adscale_s3_logging
+	import adscale_s3_headers
 
 	@object {
 		method GET HEAD
 		expression `{http.request.orig_uri}.startsWith('/{$S3_PUBLIC_BUCKET}/') && {http.request.uri.path}.matches('^/[^/]+/[^/].*') && !{http.request.uri.path}.matches('/[.]{1,2}(/|$)') && {http.request.uri.query} == ''`
 	}
 	handle @object {
-		import adscale_s3_proxy
+		import adscale_s3_proxy {$S3_PUBLIC_BUCKET}
 	}
 	respond 403
 }

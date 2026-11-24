@@ -7,8 +7,9 @@ work="$(mktemp -d)"
 project="decupa-s3-smoke-$$"
 cd "$work"
 export DECUPA_AUTH_PASSWORD=smoke-only DECUPA_DOMAIN=decupa.test DECUPA_TLS_MODE=internal
-export ADSCALE_DOMAIN=adscale.test ADSCALE_S3_PRIVATE_HOST=signed.test ADSCALE_S3_PUBLIC_HOST=assets.test
-export S3_PRIVATE_BUCKET=private-objects S3_PUBLIC_BUCKET=public-objects
+export ADSCALE_DOMAIN=adscaleapp.com ADSCALE_S3_PRIVATE_HOST=upload.adscaleapp.com ADSCALE_S3_PUBLIC_HOST=assets.adscaleapp.com
+export S3_PRIVATE_BUCKET=adscale-private S3_PUBLIC_BUCKET=adscale-public
+export ADSCALE_S3_VERIFIED_INLINE=0
 export COMPOSE_FILE=docker-compose.yml:fixtures.yml
 export COMPOSE_PROJECT_NAME="$project"
 adscale_network=""
@@ -39,7 +40,7 @@ bacofolio.test {
 	log
 	reverse_proxy winefolio-web:3000
 }
-adscale.test {
+adscaleapp.com {
 	reverse_proxy app:3000
 }
 CADDY
@@ -68,7 +69,7 @@ services:
     pids_limit: 200
   seaweed:
     image: docker.io/chrislusf/seaweedfs@sha256:4b42c212543a0acd4c0e675215ecdcaf62a186ef98def76c7e12701871222d15
-    command: ["server", "-ip=seaweed", "-ip.bind=0.0.0.0", "-dir=/data", "-master.volumeSizeLimitMB=1024", "-volume.max=8", "-s3", "-s3.config=/run/s3.json", "-s3.iam=false", "-s3.allowedOrigins=https://adscale.test", "-s3.externalUrl=https://signed.test"]
+    command: ["server", "-ip=seaweed", "-ip.bind=0.0.0.0", "-dir=/data", "-master.volumeSizeLimitMB=1024", "-volume.max=8", "-s3", "-s3.config=/run/s3.json", "-s3.iam=false", "-s3.allowedOrigins=https://adscaleapp.com", "-s3.externalUrl=https://upload.adscaleapp.com"]
     environment:
       WEED_MASTER_VOLUME_GROWTH_COPY_1: "1"
     volumes: ["./s3.json:/run/s3.json:ro"]
@@ -80,7 +81,7 @@ services:
   echo:
     profiles: [echo]
     image: node:22-alpine
-    command: ["node", "-e", "require('node:http').createServer((q,r)=>{r.setHeader('Set-Cookie','UPSTREAM_COOKIE_CANARY');if(q.url.split('?')[0].endsWith('/legacy/generic.html'))r.setHeader('Content-Type','application/octet-stream');r.end(JSON.stringify({host:q.headers.host,uri:q.url,cookie:q.headers.cookie ?? null,authorization:q.headers.authorization ?? null,range:q.headers.range ?? null}))}).listen(8333)"]
+    command: ["node", "-e", "require('node:http').createServer((q,r)=>{r.setHeader('Set-Cookie','UPSTREAM_COOKIE_CANARY');r.setHeader('Set-Cookie2','UPSTREAM_COOKIE_CANARY');r.setHeader('Access-Control-Allow-Credentials','true');r.setHeader('Content-Security-Policy','default-src *');if(q.url.split('?')[0].endsWith('/legacy/generic.html'))r.setHeader('Content-Type','application/octet-stream');r.end(JSON.stringify({host:q.headers.host,uri:q.url,cookie:q.headers.cookie ?? null,authorization:q.headers.authorization ?? null,range:q.headers.range ?? null}))}).listen(8333)"]
     networks:
       adscale:
         aliases: [adscale-seaweed-s3]
@@ -96,8 +97,8 @@ YAML
 cat > s3.json <<'JSON'
 {"identities":[
   {"name":"bootstrap","credentials":[{"accessKey":"smoke-admin","secretKey":"smoke-bootstrap-only"}],"actions":["Admin"]},
-  {"name":"test-app","credentials":[{"accessKey":"SMOKE_ACCESS_CANARY","secretKey":"smoke-app-only"}],"actions":["Read:private-objects","Write:private-objects","Read:public-objects","Write:public-objects"]},
-  {"name":"anonymous","actions":["Read:public-objects"]}
+  {"name":"test-app","credentials":[{"accessKey":"SMOKE_ACCESS_CANARY","secretKey":"smoke-app-only"}],"actions":["Read:adscale-private","Write:adscale-private","Read:adscale-public","Write:adscale-public"]},
+  {"name":"anonymous","actions":["Read:adscale-public"]}
 ]}
 JSON
 
@@ -120,10 +121,11 @@ expect_preflight_error() {
     exit 1
   fi
 }
-expect_preflight_error "ERRO: ADSCALE_DOMAIN precisa ser um hostname DNS válido." ADSCALE_DOMAIN=$'adscale.test\n'
+expect_preflight_error "ERRO: ADSCALE_DOMAIN precisa ser um hostname DNS válido." ADSCALE_DOMAIN=$'adscaleapp.com\n'
 expect_preflight_error "ERRO: Os hosts S3 precisam ser distintos." ADSCALE_S3_PUBLIC_HOST="$ADSCALE_S3_PRIVATE_HOST"
 expect_preflight_error "ERRO: Os buckets S3 precisam ter de 3 a 63 caracteres, com letras minúsculas, números e hífens." S3_PRIVATE_BUCKET=invalid/private
 expect_preflight_error "ERRO: O S3 exige DECUPA_TLS_MODE=auto ou internal." DECUPA_TLS_MODE=off
+expect_preflight_error "ERRO: ADSCALE_S3_VERIFIED_INLINE precisa ser 0 ou 1." ADSCALE_S3_VERIFIED_INLINE=true
 printf 'COMPOSE_FILE=%s\n' "$COMPOSE_FILE" > compose-file.pre-adscale
 printf 'COMPOSE_FILE=%s\n' "$(sh docker/vps/resolve.sh files)" > .env
 unset COMPOSE_FILE
@@ -141,6 +143,7 @@ proxy_test() {
 proxy_test setup
 docker logs "$(docker compose ps -q caddy)" > caddy.log 2>&1
 old_caddy="$(docker compose ps -q caddy)"
+export ADSCALE_S3_VERIFIED_INLINE=1
 docker compose up -d --no-deps --force-recreate caddy
 [ "$(docker compose ps -q caddy)" != "$old_caddy" ]
 proxy_test verify
@@ -161,7 +164,7 @@ fi
 
 sh docker/vps/restore-manual-block.sh
 # O bloco anterior ao perfil não tinha o bloqueio. Preserva-o na volta.
-sed -i '/^adscale\.test {$/a\	@inngest path /api/inngest /api/inngest/*\n	respond @inngest 404' Caddyfile
+sed -i '/^adscaleapp\.com {$/a\	@inngest path /api/inngest /api/inngest/*\n	respond @inngest 404' Caddyfile
 sh docker/vps/revert-compose-file.sh
 sh docker/vps/check-config.sh --atual
 docker compose up -d --no-deps --force-recreate caddy

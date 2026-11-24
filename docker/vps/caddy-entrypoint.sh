@@ -45,6 +45,10 @@ if [ -n "${ADSCALE_S3_PRIVATE_HOST:-}${ADSCALE_S3_PUBLIC_HOST:-}${S3_PRIVATE_BUC
   [ "$ADSCALE_S3_PRIVATE_HOST" != "$ADSCALE_S3_PUBLIC_HOST" ] || fail_s3 "Os hosts S3 precisam ser distintos."
   [ "$S3_PRIVATE_BUCKET" != "$S3_PUBLIC_BUCKET" ] || fail_s3 "Os buckets S3 precisam ser distintos."
   [ "${DECUPA_TLS_MODE:-auto}" != off ] || fail_s3 "O S3 exige DECUPA_TLS_MODE=auto ou internal."
+  case "${ADSCALE_S3_VERIFIED_INLINE:-0}" in
+    0|1) ;;
+    *) fail_s3 "ADSCALE_S3_VERIFIED_INLINE precisa ser 0 ou 1." ;;
+  esac
   ADSCALE_S3_IMPORT="import /etc/caddy/adscale-s3.caddy"
 fi
 
