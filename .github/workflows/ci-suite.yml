@@ -1,7 +1,8 @@
 name: ci-suite
 
 # Suíte básica (lint, typecheck, smoke, testes JS e Python com mocks) em Linux.
-# O ci.yml chama para o Ubuntu 24.04 do Boat CI, alvo de produção e bloqueante.
+# O ci.yml chama para o Ubuntu 24.04 hospedado pelo GitHub, alvo de produção e
+# bloqueante.
 # Cobertura e política por SO: docs/plataformas-suportadas.md.
 #
 # A suíte é portátil: os fixtures saem do FFmpeg (lavfi) e nada mais chama
@@ -13,7 +14,7 @@ on:
   workflow_call:
     inputs:
       runner:
-        description: rótulo do runner Linux (boat)
+        description: rótulo do runner Linux (ubuntu-24.04)
         required: true
         type: string
 
