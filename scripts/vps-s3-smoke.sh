@@ -65,7 +65,7 @@ services:
   app:
     image: node:22-alpine
     networks: [adscale]
-    command: ["node", "-e", "require('node:http').createServer((q,r)=>r.end(q.url === '/api/inngest' ? 'inngest' : 'adscale')).listen(3000)"]
+    command: ["node", "-e", "require('node:http').createServer((q,r)=>{if(q.url === '/browser-session')r.setHeader('Set-Cookie','__Host-decupa-smoke=fixture; Secure; HttpOnly; Path=/; SameSite=Lax');r.end(q.url === '/api/inngest' ? 'inngest' : 'adscale')}).listen(3000)"]
     pids_limit: 200
   seaweed:
     image: docker.io/chrislusf/seaweedfs@sha256:4b42c212543a0acd4c0e675215ecdcaf62a186ef98def76c7e12701871222d15
@@ -102,9 +102,10 @@ cat > s3.json <<'JSON'
 ]}
 JSON
 
-# As versões são as do lockfile do AdScale #829 no head de referência.
+# SDK do AdScale #829 e Playwright na mesma versão da suíte E2E do Decupa.
 npm install --silent --ignore-scripts --no-save --no-package-lock \
-  @aws-sdk/client-s3@3.1037.0 @aws-sdk/s3-request-presigner@3.1037.0
+  @aws-sdk/client-s3@3.1037.0 @aws-sdk/s3-request-presigner@3.1037.0 playwright@1.64.1
+npx --no-install playwright install --only-shell chromium
 docker compose up -d decupa winefolio-web app seaweed
 export S3_DIRECT_PORT="$(docker compose port seaweed 8333 | sed 's/.*://')"
 sh docker/vps/remove-manual-block.sh
@@ -141,6 +142,7 @@ proxy_test() {
   node vps-s3-smoke.mjs "$1"
 }
 proxy_test setup
+proxy_test browser
 docker logs "$(docker compose ps -q caddy)" > caddy.log 2>&1
 old_caddy="$(docker compose ps -q caddy)"
 export ADSCALE_S3_VERIFIED_INLINE=1

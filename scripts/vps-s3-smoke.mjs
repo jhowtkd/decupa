@@ -225,8 +225,118 @@ async function verify() {
   assert.equal((await proxy(`${appOrigin}/api/inngest/`)).status, 404);
 }
 
+async function verifyBrowser() {
+  const { chromium } = await import("playwright");
+  const origins = [appOrigin, privateOrigin, publicOrigin];
+  // Preserve as origens HTTPS e o Host assinado. O Chromium só resolve os três
+  // hosts do ensaio, encaminhados à porta local publicada pelo Caddy.
+  const rules = origins.map((origin) => `MAP ${new URL(origin).hostname} 127.0.0.1:${CADDY_PORT}`);
+  const driver = await chromium.launch({
+    args: ["--no-proxy-server", `--host-resolver-rules=${[...rules, "MAP * ~NOTFOUND"].join(",")}`],
+  });
+  try {
+    const context = await driver.newContext({ ignoreHTTPSErrors: true });
+    const page = await context.newPage();
+    page.setDefaultTimeout(10_000);
+    const appUrl = `${appOrigin}/browser-session`;
+    await page.goto(appUrl);
+    const session = (await context.cookies()).find((cookie) => cookie.name === "__Host-decupa-smoke");
+    assert.equal(session?.domain, new URL(appOrigin).hostname);
+    assert.equal(session.path, "/");
+    assert.equal(session.secure, true);
+    assert.equal(session.httpOnly, true);
+    const sessionHeader = `${session.name}=${session.value}`;
+    const apex = await page.goto(appOrigin);
+    assert.equal(await apex.request().headerValue("cookie"), sessionHeader);
+    await page.setContent('<a id="download">Abrir fixture</a>');
+
+    const marker = "document.documentElement.setAttribute('data-smoke-executed', 'true')";
+    const documents = [
+      { key: "browser/document.html", type: "text/html", body: `<!doctype html><script>${marker}</script>` },
+      { key: "browser/document.svg", type: "image/svg+xml", body: `<svg xmlns="http://www.w3.org/2000/svg"><script>${marker}</script></svg>` },
+    ];
+    const rasters = [];
+    for (const format of ["png", "jpeg", "webp"]) {
+      const type = `image/${format}`;
+      const dataUrl = await page.evaluate((mime) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 4;
+        canvas.height = 3;
+        const paint = canvas.getContext("2d");
+        paint.fillStyle = "#286496";
+        paint.fillRect(0, 0, 4, 3);
+        return canvas.toDataURL(mime);
+      }, type);
+      assert.ok(dataUrl.startsWith(`data:${type};base64,`), type);
+      rasters.push({ key: `browser/raster.${format}`, type, body: Buffer.from(dataUrl.split(",")[1], "base64") });
+    }
+    const writer = new S3Client({ ...options, endpoint: directEndpoint });
+    const link = page.locator("#download");
+    const fileOrigins = new Set([privateOrigin, publicOrigin]);
+    const requests = [];
+    const responses = [];
+    const documentCommits = [];
+    context.on("request", (req) => {
+      if (fileOrigins.has(new URL(req.url()).origin)) requests.push(req);
+    });
+    context.on("response", (res) => {
+      if (fileOrigins.has(new URL(res.url()).origin)) responses.push(res);
+    });
+    page.on("framenavigated", (frame) => {
+      if (fileOrigins.has(new URL(frame.url()).origin)) documentCommits.push(frame);
+    });
+
+    for (const [Bucket, origin] of [[privateBucket, privateOrigin], [publicBucket, publicOrigin]]) {
+      for (const { key: Key, type, body } of [...documents, ...rasters]) {
+        await writer.send(new PutObjectCommand({
+          Bucket, Key, ContentType: type, ContentDisposition: "inline", Body: body,
+        }));
+        const url = Bucket === privateBucket
+          ? String(await signed(new GetObjectCommand({ Bucket, Key })))
+          : `${origin}/${Bucket}/${Key}`;
+        const response = page.waitForResponse((res) => res.url() === url);
+        if (type.startsWith("image/") && type !== "image/svg+xml") {
+          const size = await page.evaluate(async (src) => {
+            const image = new Image();
+            image.src = src;
+            document.body.append(image);
+            await image.decode();
+            return [image.naturalWidth, image.naturalHeight];
+          }, url);
+          assert.deepEqual(size, [4, 3], `${origin} ${type}`);
+          console.log(`Chromium img: ${origin} ${type} 4×3`);
+        } else {
+          await link.evaluate((anchor, href) => { anchor.href = href; }, url);
+          const [download] = await Promise.all([page.waitForEvent("download"), link.click()]);
+          assert.deepEqual(readFileSync(await download.path()), Buffer.from(body));
+          assert.equal(page.url(), `${appOrigin}/`);
+          assert.equal(await page.locator("[data-smoke-executed]").count(), 0);
+          console.log(`Chromium navegação: ${origin} ${type} baixado`);
+        }
+        const delivered = await response;
+        assert.equal(delivered.status(), 200);
+        assert.equal(await delivered.headerValue("content-type"), "application/octet-stream");
+        assert.equal(await delivered.headerValue("content-disposition"), "attachment");
+        assertSafeHeaders({ headers: await delivered.allHeaders() });
+      }
+    }
+    assert.equal(documentCommits.length, 0);
+    assert.equal(requests.length, 2 * (documents.length + rasters.length));
+    assert.equal(responses.length, requests.length);
+    for (const req of requests) assert.equal(await req.headerValue("cookie"), null);
+    for (const res of responses) assert.deepEqual(await res.headerValues("set-cookie"), []);
+    assert.deepEqual(await context.cookies(), [session]);
+    const after = await page.goto(appOrigin);
+    assert.equal(await after.request().headerValue("cookie"), sessionHeader);
+    console.log(`Chromium ${driver.version()}: sessão do apex preservada, sem Cookie ou Set-Cookie nos hosts de arquivos`);
+  } finally {
+    await driver.close();
+  }
+}
+
 switch (process.argv[2]) {
   case "setup": await setup(); break;
+  case "browser": await verifyBrowser(); break;
   case "verify": await verify(); break;
   case "failure": {
     const r = await proxy(download, "GET", { Cookie: "BROWSER_COOKIE_CANARY", Authorization: "AUTH_HEADER_CANARY" });
