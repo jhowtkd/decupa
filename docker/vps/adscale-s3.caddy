@@ -4,6 +4,16 @@
 	reverse_proxy adscale-seaweed-s3:8333 {
 		header_up -Cookie
 		header_up -Authorization
+		@storageError status 4xx 5xx
+		handle_response @storageError {
+			route {
+				header {
+					>Content-Disposition attachment
+					>Content-Type application/octet-stream
+				}
+				copy_response
+			}
+		}
 		@objectResponse status 200 206
 		handle_response @objectResponse {
 			@download {

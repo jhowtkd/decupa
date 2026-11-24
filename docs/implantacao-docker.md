@@ -586,6 +586,10 @@ conteúdo e Range. Com `ADSCALE_S3_VERIFIED_INLINE=0` (padrão), GET e HEAD
 de objetos com resposta 200 ou 206 nos dois hosts recebem
 `Content-Disposition: attachment` e `Content-Type: application/octet-stream`.
 Isso inclui objetos legados e mídia cujo tipo só consta dos metadados do S3.
+Respostas 4xx e 5xx encaminhadas pelo storage também recebem esses dois
+cabeçalhos, inclusive com inline habilitado. Em redirecionamentos o Caddy
+preserva o `Location`. O smoke segue um 302 de teste para outro objeto no
+mesmo host e verifica os cabeçalhos de proteção na origem e no destino.
 
 Mantenha `ADSCALE_S3_VERIFIED_INLINE=0`. A opção `1` preserva os cabeçalhos
 de entrega somente para tipos de imagem raster, áudio e vídeo da lista do

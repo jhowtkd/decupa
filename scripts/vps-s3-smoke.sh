@@ -108,9 +108,15 @@ createServer((req, res) => {
   const status = path.match(/\/smoke-status\/(302|304|403|416|500)$/)?.[1];
   if (status) {
     res.statusCode = Number(status);
-    if (status === "302") res.setHeader("Location", "/smoke-redirect-target");
+    if (status === "302") res.setHeader("Location", req.headers["x-smoke-redirect-to"]);
     if (status === "416") res.setHeader("Content-Range", "bytes */10");
-    res.end();
+    if (res.statusCode >= 400) {
+      res.setHeader("Content-Type", "text/html");
+      res.setHeader("Content-Disposition", "inline");
+      res.end('<p>Fixture HTML</p><svg xmlns="http://www.w3.org/2000/svg"></svg>');
+    } else {
+      res.end();
+    }
     return;
   }
   if (path.endsWith("/legacy/generic.html")) res.setHeader("Content-Type", "application/octet-stream");

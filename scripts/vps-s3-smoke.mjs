@@ -380,11 +380,31 @@ switch (process.argv[2]) {
         await signed(new GetObjectCommand({ Bucket: privateBucket, Key })),
       ];
       for (const url of urls) {
-        const response = await proxy(url);
+        const origin = new URL(url).origin;
+        const redirectKey = "legacy/generic.html";
+        const target = status !== 302 ? null : new URL(origin === privateOrigin
+          ? await signed(new GetObjectCommand({ Bucket: privateBucket, Key: redirectKey }))
+          : `${publicOrigin}/${publicBucket}/${redirectKey}`);
+        const response = await proxy(url, "GET", target ? {
+          "X-Smoke-Redirect-To": target.pathname + target.search,
+        } : {});
         assert.equal(response.status, status, `status upstream ${status} em ${new URL(url).hostname}`);
         assertSafeHeaders(response);
-        if (status === 302) assert.equal(response.headers.location, "/smoke-redirect-target");
+        if (target) {
+          const destination = new URL(response.headers.location, url);
+          assert.ok(destination.origin === origin && destination.href === target.href, "destino do redirect");
+          const followed = await proxy(destination);
+          assert.equal(followed.status, 200);
+          assertSafeHeaders(followed);
+          assert.equal(followed.headers["content-disposition"], "attachment");
+          assert.equal(followed.headers["content-type"], "application/octet-stream");
+        }
         if (status === 304) assert.equal(response.body.length, 0);
+        if (status >= 400) {
+          assert.equal(response.headers["content-disposition"], "attachment");
+          assert.equal(response.headers["content-type"], "application/octet-stream");
+          assert.equal(response.data, '<p>Fixture HTML</p><svg xmlns="http://www.w3.org/2000/svg"></svg>');
+        }
         if (status === 416) assert.equal(response.headers["content-range"], "bytes */10");
       }
     }
