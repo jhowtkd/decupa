@@ -352,6 +352,11 @@ describe("importação do Drive na gaveta", () => {
 
   it("erros do Drive falam de importação e reaproveitam o servidor", () => {
     expect(mensagemDeErroDeEnvio({ status: 503 }, "drive")).toMatch(/não está configurada/);
+    const capacity = { status: 503, code: "UPLOAD_CAPACITY_UNAVAILABLE" };
+    const retry = "Não foi possível verificar o espaço disponível no volume de Mídias. Tente de novo em instantes.";
+    expect(mensagemDeErroDeEnvio(capacity, "drive")).toBe(retry);
+    expect(mensagemDeErroDeEnvio(capacity)).toBe(retry);
+    expect(mensagemDeErroDeEnvio({ status: 507 }, "drive")).toMatch(/Libere espaço/);
     expect(mensagemDeErroDeEnvio({ status: 404 }, "drive")).toMatch(/sem link público/);
     expect(mensagemDeErroDeEnvio({ status: 403 }, "drive")).toMatch(/Google recusou/);
     expect(mensagemDeErroDeEnvio(new TypeError("Failed to fetch"), "drive")).toMatch(/acompanhar a importação/);

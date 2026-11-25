@@ -199,3 +199,12 @@ it("mantém a sessão salva quando o servidor está indisponível", async () => 
   const upload = new ResumableMediaUpload({ storage, fetchImpl: async () => response({ error: "R2 indisponível" }, 503) });
   await expect(upload.start(file())).rejects.toMatchObject({ status: 503 });
 });
+
+it("preserva o código de indisponibilidade de capacidade ao criar o envio", async () => {
+  const code = "UPLOAD_CAPACITY_UNAVAILABLE";
+  const upload = new ResumableMediaUpload({
+    storage: { getItem: () => null, setItem: () => {} },
+    fetchImpl: async () => response({ code, error: "não foi possível verificar o espaço disponível no volume de Mídias" }, 503),
+  });
+  await expect(upload.start(file())).rejects.toMatchObject({ status: 503, code });
+});

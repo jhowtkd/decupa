@@ -506,6 +506,9 @@ describe("manifesto decupa.materiais.v1", () => {
     expect(motivoInvalido({ size: 1, type: "video/mp4" })).toBeNull();
     expect(motivoInvalido({ size: 1, type: "text/plain" })).toMatch(/Não é vídeo/);
     expect(mensagemDeErro({ status: 507 }, "equipe")).toMatch(/espaço/);
+    expect(mensagemDeErro({ status: 503, code: "UPLOAD_CAPACITY_UNAVAILABLE" }, "equipe"))
+      .toBe("Não foi possível verificar o espaço disponível no volume de Mídias. Tente de novo em instantes.");
+    expect(mensagemDeErro({ status: 503, message: "R2 indisponível" }, "equipe")).toBe("R2 indisponível");
     expect(mensagemDeErro({ status: 404 }, "equipe")).toMatch(/expirou/);
     expect(mensagemDeErro({ status: 404 }, "local")).toBe("Não foi possível enviar este arquivo.");
     expect(mensagemDeErro({ status: 409 }, "local")).toMatch(/projeto mudou/);

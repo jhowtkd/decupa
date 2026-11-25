@@ -40,6 +40,9 @@ export function validarDriveUrl(valor) {
 
 export function mensagemDeErroDeEnvio(erro, origem = "envio") {
   const status = erro?.status;
+  if (status === 503 && erro?.code === "UPLOAD_CAPACITY_UNAVAILABLE") {
+    return "Não foi possível verificar o espaço disponível no volume de Mídias. Tente de novo em instantes.";
+  }
   if (origem === "drive") {
     if (status === undefined) return "Conexão com a VPS interrompida. Tente de novo para acompanhar a importação.";
     if (status === 503) return "A importação do Drive não está configurada na VPS.";
