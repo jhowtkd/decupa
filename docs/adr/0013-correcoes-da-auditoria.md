@@ -30,3 +30,12 @@
 - **Contexto:** `begin()` aborta o controller compartilhado e `beginPreview()` incrementa `opGen`. Um segundo "Preparar" com pedido, "Ajustar", `speech-proposal`, `propose`, `analyze`, `source-role` ou `preview` matava a preparação paga, que rodava de novo e cobrava de novo.
 - **Decisão:** A guarda fica dentro de `begin` e `beginPreview`, então toda rota que os chama responde 409 enquanto `preparationSignal` estiver ativo, com ou sem pedido. `prepare`/`adjust` chama a guarda antes de agendar o trabalho. `source-role` chama no início, porque grava o papel antes de analisar e responderia 409 com o projeto já alterado. Em `speech-proposal`, `begin` vem antes de marcar `speechProposalInFlight`, para um 409 não deixar a marca presa. Cancelar continua sendo o caminho para trocar de ação.
 - **Consequências:** A prévia automática da página também recebe 409 enquanto a preparação roda.
+
+## Limpeza
+
+### 0013.4 MP4 da limpeza renderizado à parte e trocado por rename
+
+- **Onde:** `apps/cli/src/app/cleanup/routes.ts` (export `mp4`)
+- **Contexto:** O render escrevia direto em `workDir/corte.mp4` e o ffmpeg trunca o arquivo ao começar. Render que falhava ou era cancelado apagava o MP4 bom, e um download durante o render recebia arquivo pela metade.
+- **Decisão:** O render escreve em `exportDir/corte.mp4` (a pasta temporária que já existia) e, só depois do sucesso, `rename` troca o `corte.mp4` do trabalho. O rename fica dentro da mesma fila serial do render, para dois exports seguidos não trocarem fora de ordem.
+- **Consequências:** Durante o render o download serve o MP4 anterior, inteiro. Um download já aberto continua lendo o arquivo antigo até o fim.

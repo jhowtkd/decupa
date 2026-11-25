@@ -1,5 +1,5 @@
 import { createReadStream } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -325,7 +325,11 @@ export function createCleanupRuntime(opts: CleanupRuntimeDeps): CleanupRuntime {
           try {
             await mkdir(join(exportDir, "out"), { recursive: true });
             await writeFile(join(exportDir, "out", "condense_plan.json"), `${JSON.stringify(plan)}\n`, "utf8");
-            await serializeMp4Export(() => runRender({ ...pipelineJob, workDir: exportDir }, out, exec, opts.coordinator));
+            const rendered = join(exportDir, "corte.mp4");
+            await serializeMp4Export(async () => {
+              await runRender({ ...pipelineJob, workDir: exportDir }, rendered, exec, opts.coordinator);
+              await rename(rendered, out);
+            });
           } finally {
             await rm(exportDir, { recursive: true, force: true });
           }

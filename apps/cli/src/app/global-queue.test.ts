@@ -120,7 +120,10 @@ it("export de MP4 passa pela fila global sem mudar o estágio do job", async () 
   }), "utf8");
   const renders: string[] = [];
   const executor: Executor = { run: async (call) => {
-    if (call.args.includes("render")) renders.push(call.args.at(-1)!);
+    if (call.args.includes("render")) {
+      renders.push(call.args.at(-1)!);
+      await writeFile(call.args.at(-1)!, "mp4");
+    }
     return { code: 0, stdout: "", stderr: "" };
   } };
   const app = await startApp({
@@ -176,6 +179,7 @@ it("export de MP4 congela o plano antes de esperar a fila global", async () => {
         clips: { unit_ids: string[] }[];
       };
       renderedPlans.push(plan.clips.flatMap((clip) => clip.unit_ids).join(","));
+      await writeFile(call.args.at(-1)!, "mp4");
     }
     return { code: 0, stdout: "", stderr: "" };
   } };
