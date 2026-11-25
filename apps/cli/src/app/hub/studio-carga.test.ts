@@ -1,6 +1,3 @@
-// O hub do studio roda o MESMO hub/page.js sobre hub/studio.html: carregar a
-// página só lê a lista de Projetos e abrir a gaveta só lê o acervo. Nada de
-// criar, enviar ou processar até a pessoa escolher um arquivo.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,7 +16,6 @@ const HTML = readFileSync(new URL("./studio.html", import.meta.url), "utf8");
 const BODY = /<body[^>]*>([\s\S]*)<\/body>/.exec(HTML)![1]!.replace(/<script[\s\S]*?<\/script>/g, "");
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-/** page.js serve ./media-upload.js pelo servidor; aqui o import aponta para o arquivo do editor. */
 async function carregarPagina() {
   const dir = mkdtempSync(join(tmpdir(), "hub-studio-carga-"));
   const aqui = (arquivo: string) => new URL(arquivo, import.meta.url).href;
@@ -81,7 +77,6 @@ it("modelo: a gaveta não chama transporte nem criação até haver arquivo", ()
   expect(gaveta.instantanea().itens ?? []).toHaveLength(0);
 });
 
-/** O elemento ou algum ancestral é um <details>? (Fechado, esconderia o texto.) */
 function dentroDeDetails(el: { tag: string; parentElement: unknown }): boolean {
   for (let no = el as { tag: string; parentElement: typeof no | null } | null; no; no = no.parentElement) {
     if (no.tag === "details") return true;
@@ -106,7 +101,6 @@ it("sem acervo configurado a frase que explica fica em #libraryStatus, fora de <
   expect(status.textContent).toBe("O acervo de Mídias não está configurado neste servidor.");
   expect(dentroDeDetails(status)).toBe(false);
   expect(document.getElementById("mediaFiles")!.disabled).toBe(true);
-  // E abrir a gaveta não lê o acervo que não existe.
   document.getElementById("newProject")!.click();
   await flush();
   expect(chamadas.filter((chamada) => chamada.url === "/api/media")).toEqual([]);

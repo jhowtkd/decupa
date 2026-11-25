@@ -5,12 +5,10 @@ export interface SrtWord {
 }
 
 export interface SrtClip {
-  /** segundos na fonte */
   start: number;
   end: number;
 }
 
-/** ms → `HH:MM:SS,mmm`, o formato SRT (vírgula decimal, não ponto). */
 export function srtTimestamp(totalMs: number): string {
   const ms = Math.max(0, Math.round(totalMs));
   const h = Math.floor(ms / 3_600_000);
@@ -21,12 +19,6 @@ export function srtTimestamp(totalMs: number): string {
   return `${pad(h)}:${pad(m)}:${pad(s)},${pad(rest, 3)}`;
 }
 
-/**
- * Legendas do corte: para cada clipe do plano, as palavras do WhisperX que
- * caem dentro, remarcadas na timeline de saída. O corte remove tempo entre
- * clipes — a legenda tem que sofrer o mesmo deslocamento, senão dessincroniza
- * exatamente nos pontos onde cortou.
- */
 export function buildSrt(opts: {
   clips: SrtClip[];
   words: SrtWord[];
@@ -41,7 +33,7 @@ export function buildSrt(opts: {
   const gapMs = opts.gapMs ?? 700;
 
   const cues: { startMs: number; endMs: number; text: string }[] = [];
-  let at = 0; // cursor da timeline de saída, em ms
+  let at = 0;
 
   for (const clip of [...clips].sort((a, b) => a.start - b.start)) {
     const clipStartMs = Math.round(clip.start * 1_000);
@@ -65,8 +57,6 @@ export function buildSrt(opts: {
       if (cue.length > 0) {
         const gap = word.startMs - cue[cue.length - 1]!.endMs;
         const dur = cue[cue.length - 1]!.endMs - cue[0]!.startMs;
-        // Quebra nos mesmos sinais que um leitor percebe: pausa comprida,
-        // cue longa demais, linha que não cabe.
         if (gap > gapMs || dur > maxMs || cueChars + word.text.length + 1 > maxChars) flush();
       }
       cue.push(word);

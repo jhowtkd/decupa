@@ -6,8 +6,6 @@ import {
 
 const all = new Set(FILLER_CATEGORIES);
 
-// Os casos de regra usam a folga mais conservadora; os limites por fluxo
-// são exercitados explicitamente nos testes de corredor.
 const classifyFillers = (tokens: FillerToken[], auto: ReadonlySet<FillerCategory>) =>
   classifyWithGap(tokens, auto, FILLER_MIN_GAP_SECONDS.montagem);
 

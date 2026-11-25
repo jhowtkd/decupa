@@ -87,10 +87,10 @@ describe("checkpoint H4 de proposeScenes", () => {
       expect(repeated.proposalConfigKey).toBe(first.proposalConfigKey);
       stored = { ...stored, openaiApiKey: "fake-openai-key-2" };
       const keyChanged = await resolve();
-      expect(keyChanged.proposalConfigKey).toBe(first.proposalConfigKey); // a chave não entra na identidade
+      expect(keyChanged.proposalConfigKey).toBe(first.proposalConfigKey);
       stored = { ...stored, assemblyTextProvider: "openai" };
       const modelChanged = await resolve();
-      expect(modelChanged.proposalConfigKey).not.toBe(first.proposalConfigKey); // Sol é outro modelo
+      expect(modelChanged.proposalConfigKey).not.toBe(first.proposalConfigKey);
 
       await writeFile(join(dir, ".decupa", "decision.json"), JSON.stringify({ mode: "observe", model: "fake-jev-model" }));
       const decisionChanged = await resolve();

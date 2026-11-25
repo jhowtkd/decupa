@@ -43,8 +43,6 @@ it("expõe slot ativo com metadados enquanto o mesmo Projeto também tem waiter,
     expect(beforeBeat[0]).toMatchObject({ projectId: "project-a", stage: "transcription" });
     expect(beforeBeat[0]?.startedAt).toEqual(expect.any(Number));
 
-    // Passa mais de um lease. O heartbeat deve renovar até, e sem apagar os
-    // metadados observáveis do Slot.
     await new Promise<void>((resolve) => setTimeout(resolve, 700));
     const afterBeat = await holdersOf(coordinator);
     expect(afterBeat).toMatchObject([

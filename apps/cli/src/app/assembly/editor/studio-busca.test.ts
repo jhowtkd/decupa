@@ -29,8 +29,6 @@ function projeto(cenas: Take[][], palavras: Palavra[]) {
   };
 }
 
-// s1: t1a [0,1] (um, Dois,) + t1b [1,1.5] (tres); s2: t2 [4,5.5] (seis, Sétima, tres).
-// Fora da montagem: quatro tres (perto de s1) e nove (depois de s2, perto de s2).
 const PALAVRAS: Palavra[] = [
   { id: "w1", text: "um", start: 0, end: 0.5 },
   { id: "w2", text: "Dois,", start: 0.5, end: 1 },
@@ -45,8 +43,6 @@ const PALAVRAS: Palavra[] = [
 
 const base = () => projeto([[take("t1a", 0, 1), take("t1b", 1, 1.5)], [take("t2", 4, 5.5)]], PALAVRAS);
 const k = (cena: string, take: string, id: string) => selectionKey(cena, take, id);
-
-/* ---------- puras ---------- */
 
 it("normalizarBusca ignora acento, caixa e pontuação", () => {
   expect(normalizarBusca("  Ação, ÉLÉ!!  ")).toBe("acao ele");
@@ -72,7 +68,6 @@ it("a ocorrência começa no início de uma palavra e não se sobrepõe", () => 
   expect(chaves("acao")).toEqual([["m3"]]);
   expect(chaves("cao")).toEqual([]);
   expect(chaves("agem")).toEqual([]);
-  // "aa aa" cabe uma vez em "aa aa aa": a segunda tentativa começaria dentro da primeira.
   expect(chaves("aa aa")).toEqual([["m4", "m5"]]);
   expect(chaves("aa")).toEqual([["m4"], ["m5"], ["m6"]]);
 });
@@ -80,19 +75,15 @@ it("a ocorrência começa no início de uma palavra e não se sobrepõe", () => 
 it("uma frase atravessa takes da mesma cena, mas não cenas", () => {
   const p = base();
   expect(ocorrencias(p, "dois tres").map((o) => o.chaves)).toEqual([[k("s1", "t1a", "w2"), k("s1", "t1b", "w3")]]);
-  // tres (fim de s1) e seis (começo de s2) são vizinhas no documento, mas de cenas diferentes.
   expect(ocorrencias(p, "tres seis")).toEqual([]);
 });
 
 it("o material fora da montagem conta uma vez só, na zona da cena mais próxima no tempo", () => {
   const p = base();
-  // "nove" aparece na zona de toda cena, mas conta uma vez: na de s2 (take mais perto).
   expect(ocorrencias(p, "nove")).toEqual([{ chaves: [k("s2", "", "w9")], omitida: true, fonte: "a" }]);
-  // "quatro tres" fica na zona de s1, e a frase cobre as duas palavras não usadas.
   expect(ocorrencias(p, "quatro tres")).toEqual([
     { chaves: [k("s1", "", "w4"), k("s1", "", "w5")], omitida: true, fonte: "a" },
   ]);
-  // "tres": fala de s1, zona de s1 e fala de s2, na ordem do documento.
   expect(ocorrencias(p, "tres").map((o) => [o.chaves, o.omitida])).toEqual([
     [[k("s1", "t1b", "w3")], false],
     [[k("s1", "", "w5")], true],
@@ -102,7 +93,6 @@ it("o material fora da montagem conta uma vez só, na zona da cena mais próxima
 
 it("palavra cortada continua pesquisável e projeto sem cenas não tem ocorrência", () => {
   const p = base();
-  // Outra revisão: o índice em cache do conteúdo anterior não vale para o projeto mutado.
   p.revision = 77;
   p.scenes[0]!.takes[0]!.removed = [{ start: 0.5, end: 1 }] as never[];
   expect(ocorrencias(p, "dois")).toHaveLength(1);
@@ -146,8 +136,6 @@ it("contadorDaBusca: n de m, nenhuma ocorrência e fora da montagem", () => {
   expect(contadorDaBusca("x", [dentro, fora], 0)).toBe("1 de 2");
   expect(contadorDaBusca("x", [dentro, fora], 1)).toBe("2 de 2 · fora da montagem");
 });
-
-/* ---------- DOM ---------- */
 
 const HTML = '<main id="center"><div id="textoHead"><span class="spacer"></span><span id="undoSlot"></span></div>'
   + '<section id="texto"></section></main><div id="dropzone" hidden></div>';
@@ -321,8 +309,6 @@ it("um projeto novo mantém a busca aberta e refaz a lista sem rolar", () => {
   }
 });
 
-/* ---------- janela virtualizada ---------- */
-
 function virtualGeometry(document: FakeDocument) {
   const original = El.prototype.getBoundingClientRect;
   const root = document.getElementById("texto")!;
@@ -350,7 +336,6 @@ function virtualGeometry(document: FakeDocument) {
 
 function vinte() {
   const palavras: Palavra[] = Array.from({ length: 20 }, (_, i) => ({ id: `w${i + 1}`, text: `palavra${i + 1}`, start: i, end: i + 0.5 }));
-  // Fora da montagem: mais perto do take de s20.
   palavras.push({ id: "w21", text: "zeta", start: 25, end: 25.5 });
   return projeto(Array.from({ length: 20 }, (_, i) => [take(`t${i + 1}`, i, i + 0.5)]), palavras);
 }
@@ -393,8 +378,6 @@ it("ocorrência fora da montagem em cena desmontada abre a zona ao montar a cena
     geometria.restore();
   }
 });
-
-/* ---------- revisão do PR 3 ---------- */
 
 it("Ctrl+F com o texto escondido não abre a caixa nem tira o atalho do navegador", () => {
   const { document, state } = montar();
@@ -445,7 +428,6 @@ it("a ocorrência atual que some segue na mais perto de onde estava", () => {
   tecla(document, "Enter");
   expect(contador(document)).toBe("2 de 3 · fora da montagem");
 
-  // A palavra da 2ª ocorrência (w5) é refeita por uma correção alinhada, com ID novo e o mesmo texto.
   const corrigido = { ...base(), revision: 2, corrections: [correcao("aligned", [treNova])] };
   state.set("project", corrigido);
   expect(contador(document)).toBe("2 de 3 · fora da montagem");

@@ -8,11 +8,6 @@ export type AnalysisCredentials = Credentials & {
   typesafeApiKeySource?: "user" | "project";
 };
 
-/**
- * Só campos conhecidos passam: nada de provedor, endpoint ou chave antiga de
- * um arquivo (nem de um projeto recebido) chega a quem monta o cliente.
- * A configuração do usuário vence a do projeto.
- */
 export async function readAnalysisCredentials(dir: string, userDir: string,
   read: typeof readCredentials = readCredentials): Promise<AnalysisCredentials | null> {
   const project = await read(dir).catch(() => null);
@@ -22,7 +17,6 @@ export async function readAnalysisCredentials(dir: string, userDir: string,
   if (project?.legacyProvider || user?.legacyProvider) out.legacyProvider = true;
   const openaiApiKey = user?.openaiApiKey ?? project?.openaiApiKey;
   if (openaiApiKey) { out.openaiApiKey = openaiApiKey; out.openaiApiKeySource = user?.openaiApiKey ? "user" : "project"; }
-  // A escolha paga do Sol pertence ao computador, não ao projeto recebido.
   const assemblyTextProvider = user?.assemblyTextProvider ?? (project?.assemblyTextProvider === "text" ? "text" : undefined);
   if (assemblyTextProvider) { out.assemblyTextProvider = assemblyTextProvider; out.assemblyTextProviderSource = user?.assemblyTextProvider ? "user" : "project"; }
   const typesafeApiKey = user?.typesafeApiKey ?? project?.typesafeApiKey;
@@ -32,7 +26,6 @@ export async function readAnalysisCredentials(dir: string, userDir: string,
   return out;
 }
 
-/** A instância pertence ao servidor; não retém configurações de outras sessões. */
 export function createCredentialsReader(load: typeof readCredentials = readCredentials) {
   const cached = mtimeCached(path => load(dirname(dirname(path))).catch(() => null));
   return Object.assign((dir: string) => cached(credentialsPath(dir)), {

@@ -4,7 +4,6 @@ import { dirname, extname, join, resolve } from "node:path";
 import { createSpaceManager } from "./space.ts";
 
 type Source = { sha256: string; path?: string; size?: number; mtimeMs?: number };
-/** Inspeciona apenas ancestrais do arquivo escolhido, sem descobrir irmãos. */
 async function owningProject(path: string): Promise<string | null> {
   let dir = dirname(path);
   for (;;) {
@@ -27,7 +26,6 @@ async function committedPaths(dir: string): Promise<Set<string> | null> {
     return new Set(project.assembly.sources.flatMap(source => source.path ? [source.path] : []));
   } catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT" ? new Set() : null; }
 }
-/** Entre ledgers a fonte passa a ter nome próprio, preservado mesmo quando a origem sai. */
 export async function withProjectSourceImports<T>(
   dir: string, root: string, sources: Source[], sameScope: (ownerDir: string) => Promise<boolean>, publish: () => Promise<T>,
 ): Promise<T> {
@@ -64,7 +62,6 @@ export async function withProjectSourceImports<T>(
         if (!["EXDEV", "EPERM", "EACCES", "ENOTSUP", "EOPNOTSUPP", "EMLINK"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
         const release = await createSpaceManager(resolve(root)).reserve("source-import", [{ path: importsDir, bytes: entry.size, materializedPath: destination }]);
         reservations.push(release);
-        // O placeholder exclusivo permite limpar um parcial sem apagar arquivo alheio.
         const file = await open(destination, "wx"); await file.close();
         created.push({ source, original: { ...source }, path: destination });
         await copyFile(original, destination);
@@ -79,7 +76,6 @@ export async function withProjectSourceImports<T>(
   } catch (error) {
     const saved = await committedPaths(dir);
     for (const item of created) {
-      // Uma falha depois do rename de project.json pode ter publicado a fonte.
       if (saved === null || saved.has(item.path)) continue;
       await rm(item.path, { force: true }).catch(() => {});
       item.source.path = item.original.path;
@@ -87,7 +83,6 @@ export async function withProjectSourceImports<T>(
     }
     throw error;
   } finally {
-    // Falha de manutenção posterior não invalida um commit editorial durável.
     for (const release of reservations) await release().catch(() => {});
   }
 }

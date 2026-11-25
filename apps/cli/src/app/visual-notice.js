@@ -1,5 +1,4 @@
 function stackToast(banner) {
-  // Mede as quebras de linha reais, inclusive quando a janela é estreita.
   document.documentElement.style.setProperty("--visual-notice-height", `${banner.hidden ? 0 : banner.getBoundingClientRect().height}px`);
 }
 export async function refreshVisualNotice() {
@@ -13,7 +12,7 @@ export async function refreshVisualNotice() {
     banner.querySelector("a").textContent = state.notice ?? "";
     banner.hidden = !state.notice;
     stackToast(banner);
-  } catch { /* O aviso inicial do servidor continua válido durante desconexão. */ }
+  } catch {}
 }
 void refreshVisualNotice();
 window.addEventListener("focus", refreshVisualNotice);

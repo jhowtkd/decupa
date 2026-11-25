@@ -4,7 +4,6 @@ import { promisify } from "node:util";
 
 const run = promisify(execFile);
 
-/** Script constante: sem interpolação de path ou input do usuário. */
 export const SELECT_SCRIPT = `
 set AppleScript's text item delimiters to linefeed
 try

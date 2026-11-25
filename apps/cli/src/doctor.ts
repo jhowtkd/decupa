@@ -9,38 +9,21 @@ export interface DoctorLine {
   ok: boolean;
   name: string;
   detail: string;
-  /** O que fazer quando não passa. */
   fix?: string;
 }
 
 export interface DoctorDeps {
-  /** Injetável: testes não dependem do PATH da máquina. */
   run?: (command: string, args: string[]) => Promise<{ code: number }>;
   env?: Record<string, string | undefined>;
   engine?: string;
-  /**
-   * true = só prontidão local: dispensa provedor/IA (chave da OpenAI e Jev), mas
-   * ainda executa os imports reais de fala/visão e o Python do motor.
-   */
   localOnly?: boolean;
-  /** Onde fica `.decupa/credentials` do usuário; os testes não leem o real. */
   home?: string;
   projectDir?: string;
 }
 
-/** Mínimo de vite 8 e oxlint; o mesmo número de `engines` e do setup. */
 const NODE_MIN = [22, 12] as const;
 
-/**
- * Diagnóstico sem efeito colateral: não baixa, não chama rede, não escreve.
- * As checagens são as mesmas do preflight do app — a diferença é que o doctor
- * reporta tudo de uma vez, em vez de estourar na primeira que falta.
- * Com `localOnly`, o relatório omite chave de IA e nota de endpoint: prova a
- * máquina (imports nos venvs dos sidecars + Python do motor) sem credencial.
- */
 export async function runDoctor(deps: DoctorDeps = {}): Promise<DoctorLine[]> {
-  // O Executor do pipeline devolve {code, stdout, stderr}; o doctor só precisa
-  // do código — o adaptador mantém a injeção de teste com essa forma enxuta.
   const run = deps.run
     ?? (async (command: string, args: string[]) => {
       const { code } = await new SpawnExecutor().run({ command, args });
@@ -58,8 +41,6 @@ export async function runDoctor(deps: DoctorDeps = {}): Promise<DoctorLine[]> {
         fix: `o decupa precisa de Node >= ${NODE_MIN.join(".")} — veja o guia em docs/setup/GUIA.md`,
       });
 
-  // Pré-requisito de sistema aponta ao guia, não a um gerenciador de uma
-  // plataforma só (brew não existe no Windows).
   for (const bin of ["ffmpeg", "ffprobe"]) {
     const { code } = await run(bin, ["-version"]);
     lines.push(code === 0
@@ -67,9 +48,6 @@ export async function runDoctor(deps: DoctorDeps = {}): Promise<DoctorLine[]> {
       : { ok: false, name: bin, detail: "fora do PATH", fix: "veja o guia em docs/setup/GUIA.md" });
   }
 
-  // Sidecar de fala = `uv run python transcribe.py` em services/speech — a
-  // mesma dupla que o preflight exige; faltar qualquer uma das duas quebra a
-  // transcrição do mesmo jeito, então a linha é uma só.
   const uv = await run("uv", ["--version"]);
   const hasSpeech = await access(SPEECH_SCRIPT).then(() => true, () => false);
   lines.push(uv.code === 0 && hasSpeech
@@ -96,11 +74,6 @@ export async function runDoctor(deps: DoctorDeps = {}): Promise<DoctorLine[]> {
       : { ok: false, name: "patch PT-BR do motor", detail: patchError, fix: "bash scripts/setup-engine.sh" });
   }
 
-  // Existir no PATH não basta: o sidecar só funciona se o pacote importa no
-  // venv dele. O import roda no Python do próprio venv, sem `uv run`: mesmo
-  // com --no-sync, o uv criava um .venv vazio quando ele faltava, e o doctor
-  // não pode instalar nada. Venv ausente é spawn que falha — ambiente
-  // incompleto. O caminho é absoluto, derivado de SPEECH_SCRIPT.
   const speechDir = dirname(SPEECH_SCRIPT);
   const venvBin = process.platform === "win32" ? "Scripts/python.exe" : "bin/python";
   for (const [name, dir, code] of [
@@ -116,8 +89,6 @@ export async function runDoctor(deps: DoctorDeps = {}): Promise<DoctorLine[]> {
     });
   }
 
-  // Versão não basta: o motor importa cv2, numpy e scenedetect, e o python3
-  // de uma máquina limpa passa na versão e quebra no primeiro condense.
   const enginePy = enginePython(env);
   const version = await run(enginePy, ["-c", "import sys; assert sys.version_info >= (3, 11)"]);
   const imports = version.code === 0 ? await run(enginePy, ["-c", "import cv2, numpy, scenedetect"]) : version;
@@ -129,10 +100,7 @@ export async function runDoctor(deps: DoctorDeps = {}): Promise<DoctorLine[]> {
         fix: "execute node scripts/setup.mjs (cria work/engine-venv com as dependências do motor)",
       });
 
-  // Provedor/IA só entra no relatório completo: `--local` prova a máquina
-  // sem exigir credencial (exit 0 quando apenas o provedor falta).
   if (!deps.localOnly) {
-    // Ambiente, usuário e projeto, nessa ordem; arquivo ilegível vale como ausente.
     const home = deps.home ?? homedir(), projectDir = deps.projectDir ?? process.cwd();
     const stored = await readAnalysisCredentials(projectDir, home);
     const origins = { environment: "ambiente", user: "usuário (tela)", project: "projeto", credentials: "credenciais", default: "padrão" };

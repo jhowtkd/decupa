@@ -94,7 +94,7 @@ async function runWizard(root: string, pathDir: string, answers: string[], extra
     child.once("close", (status) => { clearTimeout(timer); resolveExit(status); });
   });
   let dockerCalls = "";
-  try { dockerCalls = await readFile(calls, "utf8"); } catch { /* sem chamadas */ }
+  try { dockerCalls = await readFile(calls, "utf8"); } catch {}
   return { code, output, root, calls: dockerCalls };
 }
 
@@ -131,9 +131,6 @@ linuxIt.each([
   const initialEnv = FIXTURE_ENV.replace("Senha-Ficticia-123", "troque-esta-senha");
   const { root, pathDir } = await fixture(initialEnv);
   try {
-    // Antes da correção, a segunda tentativa é lida como confirmação da primeira
-    // e acaba gravada. Com a validação, ambas são recusadas e EOF interrompe o
-    // wizard antes da primeira gravação.
     const result = await runWizard(root, pathDir, ["", "", rejectedSecret, rejectedSecret]);
     expect(await readFile(join(root, ".env"), "utf8")).toBe(initialEnv);
     expect(result.output).toMatch(/não pode conter apóstrofo/);
@@ -250,8 +247,6 @@ linuxIt("mantém DECUPA_DOMAIN decupa-1.exemplo.ts.net ao interromper o rerun an
   const expected = "decupa-1.exemplo.ts.net";
   const { root, pathDir } = await fixture(FIXTURE_ENV.replace("decupa.falso.ts.net", expected));
   try {
-    // Enter mantém o domínio completo no prompt novo; no fluxo antigo, os
-    // valores de contingência ainda fazem o wizard terminar antes do build.
     const result = await runWizard(root, pathDir, ["", "", "", "", "", "", "", "", "n"]);
     expect(result.code).toBe(1);
     expect(result.output).toMatch(/Parei antes do build/);

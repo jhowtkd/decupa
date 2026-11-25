@@ -44,7 +44,6 @@ async function post(base: string, path: string, body: unknown): Promise<{ status
   return { status: res.status, project: json.project ?? ({} as Project), undoRevision: json.undoRevision ?? null };
 }
 
-/** Palavras cujo intervalo cai dentro de um corte do take. */
 function cortadas(project: Project): string[] {
   const take = project.scenes[0]?.takes[0];
   const words = project.analyses[0]?.words ?? [];
@@ -54,7 +53,6 @@ function cortadas(project: Project): string[] {
     .map((word) => word.id);
 }
 
-/** Cena com N palavras encostadas, para o corte de cada uma ser um intervalo próprio. */
 async function montar(dir: string, n: number): Promise<string> {
   const p = await loadProject(dir);
   const fonte = fixtureAssembly().sources[0]!;
@@ -155,7 +153,6 @@ it("a pilha guarda no máximo 20 passos: o 21º desfazer não volta a primeira f
     }
     contagens.push(cortadas(res.project).length);
   }
-  // 21 cortes, 20 fotos: cada desfazer tira um, e o que sobra é o primeiro corte.
   expect({ contagens, extra }).toEqual({
     contagens: Array.from({ length: 20 }, (_, i) => 20 - i),
     extra: 409,

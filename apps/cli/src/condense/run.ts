@@ -11,18 +11,9 @@ export interface CondensePrepDeps {
 export interface CondensePrepResult {
   segments: number;
   words: number;
-  /** Silêncio devolvido como pausa ao aparar o fim de palavra. */
   trimmedSeconds: number;
 }
 
-/**
- * O comando `condense-prep` como função: transcreve, apara o fim de palavra que
- * o alinhador esticou sobre o silêncio, e grava no formato do motor.
- *
- * Dependências injetadas porque o valor de teste está na fiação — idioma que
- * passa adiante, `--no-trim` que realmente pula o detector — e não em rodar
- * WhisperX de novo.
- */
 export async function runCondensePrep(
   opts: { input: string; out: string; language?: string; model?: string; trim?: boolean },
   deps: CondensePrepDeps = { transcribe, detectSilence },
@@ -33,9 +24,6 @@ export async function runCondensePrep(
     model: opts.model,
   });
 
-  // O alinhador estica a última palavra de um segmento sobre o silêncio que vem
-  // depois. Sem consertar isso, o motor de corte fica cego para essas pausas e
-  // elas sobrevivem inteiras dentro do clipe.
   const silences = opts.trim === false
     ? undefined
     : await deps.detectSilence({ input: opts.input, thresholdDb: -35, minDurationMs: 150 });

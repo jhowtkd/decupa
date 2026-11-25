@@ -14,34 +14,26 @@ export interface DensityRequest {
 export interface DensityCandidate {
   unit_ids: string[];
   note: string;
-  /** 1 é o primeiro a sair. */
   rank: number;
 }
 
 export interface InspectRequest {
   unitId: string;
-  /** JPEG file paths, 3–4 frames from that unit only */
   frames: string[];
 }
 
 export interface InspectVerdict {
   unitId: string;
-  /** drop | keep | unsure */
   decision: "drop" | "keep" | "unsure";
   note: string;
 }
 
-/**
- * A única superfície que fala com um LLM. Tudo o mais no pacote é função pura
- * sobre o índice, e por isso testa offline.
- */
 export interface TriageModel {
   structure(req: StructureRequest): Promise<StructureClaim[]>;
   density(req: DensityRequest): Promise<DensityCandidate[]>;
   inspect(req: InspectRequest): Promise<InspectVerdict>;
 }
 
-/** Devolve respostas roteirizadas — inclusive erradas, de propósito. */
 export class FakeTriageModel implements TriageModel {
   readonly calls: {
     kind: "structure" | "density" | "inspect";

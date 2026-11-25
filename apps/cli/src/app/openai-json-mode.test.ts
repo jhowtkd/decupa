@@ -15,12 +15,6 @@ import { proposeSpeechAdjustment } from "./assembly/speech-proposal.ts";
 import type { Project } from "./assembly/types.ts";
 import type { ExecCall } from "./pipeline.ts";
 
-/**
- * A OpenAI recusa com HTTP 400 um pedido em modo json_object cujas mensagens não
- * contêm a palavra "json". O perfil openai-reasoning-none/medium SEMPRE manda
- * response_format json_object, então todo prompt que passa por ele precisa pedir
- * JSON por escrito. Este simulador devolve o mesmo 400 e anota quem foi recusado.
- */
 const REFUSAL = "'messages' must contain the word 'json' in some form, to use 'response_format' of type 'json_object'.";
 
 function strictOpenAi(answer: (body: any) => unknown = () => ({ claims: [], candidates: [], spans: [], rules: [], cuts: [] })) {
@@ -79,7 +73,6 @@ describe("todo prompt que passa pelo perfil da OpenAI pede JSON por escrito (nen
     }, new AbortController().signal);
     expect(sim.refused).toEqual([]);
     expect(result.analysis.status).toBe("ready");
-    // visão (com imagens) e síntese (só texto) foram as duas chamadas.
     expect(sim.bodies.map(hasImages)).toEqual([true, false]);
   });
 
@@ -120,7 +113,6 @@ describe("todo prompt que passa pelo perfil da OpenAI pede JSON por escrito (nen
   }
 
   it("proposta de cenas (scenes.ts) e o reparo de resposta inválida (model-response.ts)", async () => {
-    // A resposta vazia reprova na validação: sai o prompt real e depois o de reparo.
     const sim = strictOpenAi();
     const { textSend } = resolveAppTransports({ env, fetchImpl: sim.fetchImpl });
     await proposeScenes(project(), "abrir", new AbortController().signal, { send: textSend }).catch(() => undefined);

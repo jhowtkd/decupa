@@ -190,7 +190,6 @@ it("serve a página de montagem, não a de limpeza", async () => {
   const contexto = await (await fetch(`${base}/editor/contexto.js`)).text();
   expect(html).toContain("decupa · montagem");
   expect(html).not.toContain("decupa · limpar fala");
-  // Bancada: topbar + 4 mounts (rail/texto/contexto/faixa) preservados.
   expect(html).toContain('id="topbar"');
   expect(html).toContain('id="status"');
   expect(html).toContain('id="rail"');
@@ -297,7 +296,6 @@ it("marcar Fala transcreve só áudio e adia imagens para a montagem", async () 
   expect(project.analyses[0]?.speech.length).toBeGreaterThan(0);
   expect(project.analyses[0]?.words[0]?.text).toBe("oi");
   expect(project.analyses[0]?.visual).toEqual([]);
-  // Mesmo um pedido visual explícito na análise inicial respeita a categoria Fala.
   const again = await fetch(`${base}/project/analyze`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -307,7 +305,6 @@ it("marcar Fala transcreve só áudio e adia imagens para a montagem", async () 
   expect(worker).toHaveBeenCalledTimes(1);
   expect(send).not.toHaveBeenCalled();
   expect(run.mock.calls.some(([call]) => call.command === "ffmpeg" && call.args.some((arg) => arg.includes("%03d")))).toBe(false);
-  // Voltar a marcar Fala após uma montagem preserva os resultados já disponíveis.
   const visual = [{
     id: "visual-1", sourceId: sourceIds[0]!, start: 0, end: 0.04,
     text: "pessoa falando", confidence: "observed" as const, tags: [],
@@ -363,9 +360,6 @@ it("POST /analyze no serviço residente usa o worker e não spawnam transcribe.p
   expect(res.status).toBe(200);
   const stored = opened.project.assembly.sources[0]?.path;
   expect(stored).toBeTruthy();
-  // sourceFromFile canonicaliza com realpath: no macOS /var vs /private/var,
-  // no Windows 8.3 (RUNNER~1) vs o caminho longo. A chave do worker começa
-  // nesse path gravado (e pode trazer tamanho, mtime, modelo e idioma).
   expect(workerCalls).toHaveLength(1);
   expect(workerCalls[0]!.split("#")[0]).toBe(stored);
   expect(stored).toBe(await realpath(clip));
@@ -542,7 +536,6 @@ it("prepare com opt-in devolve 202 e interrompe sem fala em projeto vazio", asyn
     }
   }
   expect(status).toBe("interrupted");
-  // O terminal em disco pode aparecer antes de a operação em memória terminar.
   await vi.waitFor(async () => {
     const finished = await (await fetch(`${base}/project`)).json() as { operation: { stage: string; error: string } };
     expect(finished.operation).toMatchObject({ stage: "error", error: "sem fala transcrita nas fontes incluídas" });
@@ -610,7 +603,6 @@ it("duas prévias da mesma revisão usam pastas de trabalho distintas", async ()
       async run(call) {
         const work = call.env?.CLAUDE_PROJECT_DIR ?? call.cwd ?? "";
         workDirs.push(work);
-        // Mídia válida: o probe recusa bytes arbitrários com 500.
         if (!(await writeTimelineReference(call)) && work) {
           await copyFile(join(FIXTURES, "clip.mp4"), join(work, "reference.mp4"));
         }
@@ -974,10 +966,8 @@ it("publishCorrection faz rebase e publica quando a revisão avançou por ediç�
   });
   await createProject(dir, p);
 
-  // Simula que uma edição de usuário passou na frente e avançou a revisão para 1
   await saveProject(dir, 0, (curr) => ({ ...curr, revision: 1 }));
 
-  // publishCorrection chamado com base revision 0 original
   await publishCorrection(dir, 0, "corr-1", {
     words: [{ text: "certa", start: 0, end: 1, confidence: 0.95 }],
   });
@@ -1125,8 +1115,6 @@ it("GET /project não trata prepare em voo como reinício do servidor", async ()
     }),
   });
   expect(started.status).toBe(202);
-  // Consulta até ver a preparação em voo (prazo generoso para runner lento) e
-  // mais algumas vezes depois: nenhuma consulta pode tratá-la como reinício.
   let sawRunning = false;
   let pollsAfterRunning = 0;
   const deadline = Date.now() + 15_000;
@@ -1252,8 +1240,6 @@ it("canvas vem do primeiro vídeo mesmo com áudio já cadastrado", () => {
   expect(afterSecond.assembly.width).toBe(1920);
   expect(afterSecond.assembly.fps).toEqual({ num: 30000, den: 1001 });
 });
-
-// --- ICE3-01: snapshot de histórico no /apply (chamada direta, sem listen) ---
 
 type RespostaDireta = { status: number; corpo: Record<string, unknown> };
 
@@ -1516,17 +1502,13 @@ it("relatório do template acompanha aceite/rejeição/desfazer (#68)",async()=>
  await saveProject(dir,p.revision,()=>p);
  type Report={recipe:{id:string;revision:number}|null;rules:{ruleId:string;status:string;sceneIds:string[]|null}[];animations:{id:string;sceneId:string;durationFrames:number}[]};
  const getReport=async()=>((await (await fetch(base+"/project")).json()) as {templateReport:Report}).templateReport;
- // Projeto sem template: relatório vazio e explícito.
  expect(await getReport()).toEqual({recipe:null,rules:[],animations:[]});
- // Proposta rejeitada não deixa relatório nem receita.
  const first=await fetch(base+"/project/template-proposal",{method:"POST",body:JSON.stringify({baseRevision:p.revision,templateId:recipe.id,templateRevision:1,modelOptIn:true})});
  expect(first.status).toBe(200);const d1=await first.json() as any;
  const cur=await loadProject(dir);
  expect((await fetch(base+"/project/template-reject",{method:"POST",body:JSON.stringify({baseRevision:cur.revision,proposalId:d1.templateProposal.id})})).status).toBe(200);
  expect(await getReport()).toEqual({recipe:null,rules:[],animations:[]});
  expect((await loadProject(dir)).template).toBeFalsy();
- // Nova proposta aceita: relatório congela receita+revisão, cobre regras
- // ativas (não a desabilitada), cenas navegáveis e animação como handoff.
  const cur2=await loadProject(dir);
  const second=await fetch(base+"/project/template-proposal",{method:"POST",body:JSON.stringify({baseRevision:cur2.revision,templateId:recipe.id,templateRevision:1,modelOptIn:true})});
  const d2=await second.json() as any;
@@ -1538,7 +1520,6 @@ it("relatório do template acompanha aceite/rejeição/desfazer (#68)",async()=>
  expect(report.rules[0]).toMatchObject({status:"applied",reason:"regra seguida",sceneIds:["s1"]});
  expect(report.rules[1]).toMatchObject({status:"unavailable",sceneIds:null});
  expect(report.animations).toEqual([{id:"n1",description:"lower third",destination:"Resolve",sceneId:"s1",startFrame:0,durationFrames:25}]);
- // Desfazer restaura projeto sem template e sem relatório.
  const cur3=await loadProject(dir);
  const undo=await fetch(base+"/project/undo",{method:"POST",body:JSON.stringify({baseRevision:cur3.revision,revision:cur3.revision-1})});
  expect(undo.status).toBe(200);
@@ -1585,7 +1566,6 @@ function segundosOtio(assembly: Assembly, trackName: string): number[][] {
     });
 }
 
-/** Take 10–30 s com corte [14, 20) e apoio de 1 s a 3 s, compilado a 30 fps. */
 function projetoCompiladoEm30(sourceFps: { num: number; den: number }): Project {
   const projeto = blankProject("p-fps");
   projeto.revision = 1;
@@ -1887,12 +1867,6 @@ it("segundo speech-proposal enquanto o primeiro espera o modelo recebe 409 e nã
 
 const runFile = promisify(execFile);
 
-/**
- * Áudio montado a 25 fps, canvas ainda não escolhido, take [10, 30) com
- * corte [14, 20). O apoio já está na cena (1 s a 3 s), mas sem vídeo:
- * validateAssembly carimba canvasSourceId na primeira fonte com hasVideo
- * e a política deixa de adotar o fps do vídeo importado.
- */
 function montagemAudioEm25(): Project {
   const projeto = blankProject("p-import");
   projeto.assembly.sources = [

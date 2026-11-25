@@ -69,7 +69,6 @@ it("conta retries da proposta e do reparo sem consumir os cinco minutos dos lote
       decision: context,
       send: async (_content, _signal, onAttempt) => {
         sends += 1;
-        // A tentativa inicial já está reservada; cada callback adicional é um retry.
         onAttempt?.();
         onAttempt?.();
         await new Promise(resolve => setTimeout(resolve, 301_000));

@@ -92,7 +92,6 @@ describe("createRealScenarioWork", () => {
       "open:cold-start:fresh:cold", "ingest:clip-a.mp4", "prepare:i:clip-a.mp4", "render:p:i:clip-a.mp4", "close",
       "open:cold-start:fresh:cold", "ingest:clip-b.mp4", "prepare:i:clip-b.mp4", "render:p:i:clip-b.mp4", "close",
     ]);
-    // Model loads are observations from the adapter, never inferred from the scenario label.
     expect(work.stats()).toEqual({ modelLoads: 0, cacheHits: 0 });
   });
 

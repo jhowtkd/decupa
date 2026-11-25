@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { startApp, type AppHandle } from "./server.ts";
 
-// fetch (undici) ignora Host. O atacante entra por node:http, que honra o header.
 function raw(port: number, path: string, host: string): Promise<{ status: number; headers: IncomingHttpHeaders; body: string }> {
   return new Promise((resolve, reject) => {
     const req = httpRequest({
@@ -88,8 +87,6 @@ it("a montagem e /templates mandam os headers anti-iframe", async () => {
 });
 
 it("a primeira abertura sem chave também recusa Host atacante e nega iframe", async () => {
-  // Dir vazio: sem credencial o app abre direto (R3.1 sem-chave, sem 428).
-  // env {} impede a chave da empresa de pular a abertura.
   const home = await mkdtemp(join(tmpdir(), "guard-home-"));
   stops.push(() => rm(home, { recursive: true, force: true }));
   const app = await montagem(home);

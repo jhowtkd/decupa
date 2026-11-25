@@ -10,14 +10,13 @@ function savedUploads(storage) {
 }
 
 function saveUploads(storage, value) {
-  try { storage.setItem(UPLOAD_STORAGE, JSON.stringify(value)); } catch { /* armazenamento indisponível */ }
+  try { storage.setItem(UPLOAD_STORAGE, JSON.stringify(value)); } catch {}
 }
 
 export function uploadFingerprint(file) {
   return [file.name, file.size, file.lastModified || 0].join("\u0000");
 }
 
-/** Erro de HTTP com o status preservado: quem mostra a mensagem escolhe o texto pelo código. */
 function httpError(status, message) {
   return Object.assign(new Error(message), { status });
 }
@@ -29,10 +28,7 @@ export class UploadPausedError extends Error {
   }
 }
 
-/** Upload sequencial: uma parte em voo, estado persistido e retomável. */
 export class ResumableMediaUpload {
-  // O `fetch` do navegador não pode ser guardado e chamado como método de outro
-  // objeto (`this.fetchImpl(...)`): no Chrome isso lança "Illegal invocation".
   constructor({ fetchImpl = (url, init) => fetch(url, init), storage = globalThis.localStorage, onProgress = () => {} } = {}) {
     this.fetchImpl = fetchImpl;
     this.storage = storage;
@@ -203,8 +199,6 @@ export class ResumableMediaUpload {
     };
     let result = initial;
     if (initial.estado !== "importing") {
-      // Uma importação que falhou já tem o objeto completo no R2. O retry
-      // repete só a importação, sem mandar novamente o arquivo do usuário.
       if (initial.estado !== "failed") {
         while (this.offset < file.size) {
           const end = Math.min(file.size, this.offset + this.partSize);
@@ -257,12 +251,9 @@ function savedDriveImports(storage) {
 }
 
 function saveDriveImports(storage, value) {
-  try { storage.setItem(DRIVE_STORAGE, JSON.stringify(value)); } catch { /* armazenamento indisponível */ }
+  try { storage.setItem(DRIVE_STORAGE, JSON.stringify(value)); } catch {}
 }
 
-/** Importação do Google Drive: o navegador só acompanha; quem baixa é a VPS.
- *  Pausar solta a espera — o download continua no servidor e a retomada
- *  reanexa pelo id salvo. Só remover/cancelar aborta a importação. */
 export class DriveMediaImport {
   constructor({ fetchImpl = (url, init) => fetch(url, init), storage = globalThis.localStorage, onProgress = () => {} } = {}) {
     this.fetchImpl = fetchImpl;
@@ -305,7 +296,6 @@ export class DriveMediaImport {
     this.state = "parado";
   }
 
-  /** Pasta vira lista de mídias no servidor; arquivo segue direto, sem consulta. */
   async expandirPasta(url) {
     const alvo = String(url ?? "").trim();
     if (!alvo) throw httpError(400, "cole o link do arquivo no Google Drive");

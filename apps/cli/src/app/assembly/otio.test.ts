@@ -37,8 +37,6 @@ it("emite caminho puro com espaço, acentos e # para o relink do Resolve", () =>
   a.sources[0]!.path = "/tmp/decupa-fixture/fala da aula #1 áudio.mp4";
   const doc = JSON.parse(buildOtio(validateAssembly(a)));
   const url = doc.tracks.children[0].children[0].media_reference.target_url as string;
-  // O Resolve não decodifica file:// percentual durante o relink: o caminho
-  // precisa chegar literal, sem esquema nem %20/%23.
   expect(url).toBe("/tmp/decupa-fixture/fala da aula #1 áudio.mp4");
   expect(url.startsWith("file://")).toBe(false);
   expect(url).not.toContain("%20");
@@ -117,7 +115,6 @@ it("available_range do media_reference usa a mesma rate do source_range do clipe
 
 it("timecode não-zero da fonte entra no available_range e o corte preserva o offset", () => {
   const a = fixtureAssembly();
-  // Fonte gravada com TC 01:00:00:00 a 25 fps = quadro 90000 = 3600 s.
   a.sources[0]!.timecode = { raw: "01:00:00:00", frames: 90000, dropFrame: false };
   a.tracks[0]!.clips[0]!.sourceStartSeconds = 1.5;
   a.tracks[0]!.clips[0]!.durationFrames = 25;
@@ -127,7 +124,6 @@ it("timecode não-zero da fonte entra no available_range e o corte preserva o of
     OTIO_SCHEMA: "RationalTime.1", value: 90000, rate: 25,
   });
   expect(ref.metadata.decupa.timecode).toBe("01:00:00:00");
-  // in-point = origem do TC + offset do corte, na mesma taxa da timeline.
   const clip = doc.tracks.children[0].children[0];
   expect(clip.source_range.start_time.value).toBe(90000 + Math.round(1.5 * 25));
   expect(clip.source_range.start_time.rate).toBe(25);
@@ -139,7 +135,6 @@ it("drop-frame 29.97 conta quadros reais — rótulo 01:00:00;00 vale 3600 s", (
   a.sources[0]!.timecode = { raw: "01:00:00;00", frames: 107892, dropFrame: true };
   const doc = JSON.parse(buildOtio(validateAssembly(a)));
   const ref = doc.tracks.children[0].children[0].media_reference;
-  // 107892 quadros a 30000/1001 = 3600 s → 90000 quadros a 25 na timeline.
   expect(ref.available_range.start_time.value).toBe(90000);
   expect(ref.available_range.start_time.rate).toBe(25);
   const clip = doc.tracks.children[0].children[0];

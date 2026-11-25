@@ -1,10 +1,3 @@
-/**
- * Formato original (#67): o projeto novo adota o formato de exibição da
- * primeira fonte de fala com vídeo — rotação e dimensões de exibição
- * contam. A escolha fica visível (canvasSourceId/canvasManual) e travada:
- * materiais mistos depois não redimensionam silenciosamente, e a mudança
- * só acontece por /project/settings, que gera revisão e invalida a prévia.
- */
 import { mkdtemp, copyFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -91,15 +84,12 @@ it("materiais mistos não redimensionam depois; troca de formato é manual e ger
   expect((await post(base, "/project/select", { baseRevision: empty.revision })).status).toBe(200);
   let p = await getProject(base);
   expect(p.assembly.sources).toHaveLength(2);
-  // Lote [vertical, apoio]: a de fala com vídeo é a vertical; clip veio
-  // junto mas não deslocou a escolha.
   const vertId = p.assembly.sources.find((s) => s.name === "fala-vertical.mov")!.id;
   expect(p.assembly.width).toBe(360);
   expect(p.assembly.height).toBe(640);
   expect(p.assembly.canvasSourceId).toBe(vertId);
   const formatoRev = p.revision;
 
-  // Mais mídia depois: nem apoio horizontal nem áudio mudam o formato.
   batch = false;
   expect((await post(base, "/project/select", { baseRevision: p.revision })).status).toBe(200);
   p = await getProject(base);
@@ -107,7 +97,6 @@ it("materiais mistos não redimensionam depois; troca de formato é manual e ger
   expect(p.assembly.width).toBe(360);
   expect(p.assembly.height).toBe(640);
 
-  // Formato manual: revisão nova, prévia e aprovação invalidadas (bump).
   const settings = await post(base, "/project/settings", {
     baseRevision: p.revision,
     width: 1280, height: 720, fps: { num: 30, den: 1 },
@@ -123,7 +112,6 @@ it("materiais mistos não redimensionam depois; troca de formato é manual e ger
   expect(p.previewRevision).toBeNull();
   expect(p.finalApprovedRevision).toBeNull();
 
-  // "Usar formato de" outra fonte: canvas vira o dela e a escolha é manual.
   const bySource = await post(base, "/project/settings", {
     baseRevision: p.revision,
     sourceId: vertId,
@@ -135,7 +123,6 @@ it("materiais mistos não redimensionam depois; troca de formato é manual e ger
   expect(p.assembly.canvasSourceId).toBe(vertId);
   expect(p.assembly.canvasManual).toBe(true);
 
-  // Nem a nova fonte de fala destrava uma escolha manual.
   batch = false;
   const before = p.revision;
   expect((await post(base, "/project/select", { baseRevision: before })).status).toBe(200);
@@ -143,7 +130,6 @@ it("materiais mistos não redimensionam depois; troca de formato é manual e ger
   expect(p.assembly.width).toBe(360);
   expect(p.assembly.canvasSourceId).toBe(vertId);
 
-  // Recusas: fonte sem vídeo, dimensão ímpar e revisão desatualizada.
   const audioId = p.assembly.sources.find((s) => !s.hasVideo)!.id;
   expect((await post(base, "/project/settings", {
     baseRevision: p.revision, sourceId: audioId,

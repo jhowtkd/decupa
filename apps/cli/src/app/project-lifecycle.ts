@@ -6,7 +6,6 @@ export type ProjectState = "ativo" | "entregue" | "arquivado" | "elegível";
 export type ProjectLifecycle = {
   state: ProjectState;
   enteredAt: Partial<Record<ProjectState, number>>;
-  /** Revisão coberta pela confirmação; ausente somente em dados antigos. */
   revision?: number;
 };
 type ProjectRevision = { revision?: number; finalApprovedRevision?: number | null };
@@ -48,7 +47,6 @@ export async function deriveLifecycle(dir: string, current?: ProjectLifecycle, o
     const revisions = await readdir(join(dir, "exports")).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return []; throw error; });
     let delivered: number | undefined;
     for (const rev of revisions.filter(r => /^\d+$/.test(r))) {
-      // Legado só herda entrega confirmada da revisão aprovada atual.
       if (revision !== undefined && (Number(rev) !== revision || project.finalApprovedRevision !== revision)) continue;
       const path = join(dir, "exports", rev, "verificacao.json");
       try {
@@ -57,7 +55,7 @@ export async function deriveLifecycle(dir: string, current?: ProjectLifecycle, o
         const timestamp = Date.parse(verification.confirmadaEm ?? "");
         const at = Number.isFinite(timestamp) ? timestamp : (await stat(path)).mtimeMs;
         delivered = Math.max(delivered ?? 0, at);
-      } catch { /* Uma confirmação ilegível não comprova uma entrega. */ }
+      } catch {}
     }
     if (delivered !== undefined) life = transitionLifecycle(life, "entregue", delivered, revision);
   }

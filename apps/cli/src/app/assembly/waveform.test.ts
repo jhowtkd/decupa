@@ -7,7 +7,6 @@ import { buildPeaks, peaksPath } from "./waveform.ts";
 
 const SHA = "a".repeat(64);
 
-/** 1 s a 8 kHz: primeira metade silêncio, segunda senoide 440 Hz ×10000. */
 function deterministicPcm(): Buffer {
   const count = 8000;
   const buf = Buffer.alloc(count * 2);
@@ -18,7 +17,6 @@ function deterministicPcm(): Buffer {
   return buf;
 }
 
-/** Executor fake: grava o PCM no destino pedido (último arg) como o ffmpeg faria. */
 function pcmExec(pcm: Buffer, code = 0): Executor {
   return {
     async run(call) {
@@ -52,11 +50,9 @@ it("buildPeaks agrega min/max por bucket do PCM determinístico", async () => {
   expect(file.buckets).toBe(10);
   expect(file.count).toBe(8000);
   expect(file.peaks).toHaveLength(10);
-  // Metade silenciosa: buckets exatos em zero.
   for (const bucket of file.peaks.slice(0, 5)) {
     expect(bucket).toEqual({ min: 0, max: 0 });
   }
-  // Metade senoidal: excursão cheia nos dois sentidos.
   for (const bucket of file.peaks.slice(5)) {
     expect(bucket.min).toBeLessThanOrEqual(-9900);
     expect(bucket.max).toBeGreaterThanOrEqual(9900);

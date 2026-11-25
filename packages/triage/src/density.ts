@@ -13,14 +13,6 @@ Nunca proponha tirar: a frase de abertura, a conclusão, ou uma unidade que resp
 
 Só "unit_ids" — nunca tempo. Unidade inteira, nunca pedaço.`;
 
-/**
- * Aplica candidatos por rank até fechar o orçamento.
- *
- * Ao contrário do passe 1, aqui não há verificação por máquina: "isto é
- * redundante com o argumento" não é checável contra o índice. O que existe é
- * o orçamento — sem alvo explícito, "corte o que é redundante" não tem
- * condição de parada. A checagem de verdade é a leitura do condense_script.md.
- */
 export function applyDensityBudget(
   candidates: DensityCandidate[],
   index: SpeechIndex,
@@ -34,7 +26,6 @@ export function applyDensityBudget(
   const applied: DensityCandidate[] = [];
   const skipped: { candidate: DensityCandidate; why: string }[] = [];
   let spent = 0;
-  // Map pago uma vez: o passe varre candidatos × unidades, find por id seria O(n²)
   const byId = unitsById(index);
 
   const survivors = index.units.filter((u) => !opts.alreadyDropped.has(u.id)).length;

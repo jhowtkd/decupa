@@ -43,7 +43,6 @@ it("Não usar o Jev cancela notas da Limpeza sem publicar a resposta tardia ou r
   const state = await (await fetch(job)).json() as any;
   expect(state.fillerNotesPending).toBe(false); expect(state.fillerNotes ?? []).toEqual([]);
   release(); await app.close();
-  // O encerramento aguarda a tarefa cancelada, mesmo se o fetch falso ignorar abort.
   expect(await readFile(join(f.dir, "fillers-notes.json"), "utf8").catch(() => null)).toBeNull();
   expect(f.calls).toHaveLength(plans); expect(fetchImpl).toHaveBeenCalledTimes(1);
 });
@@ -102,8 +101,6 @@ it("Limpeza resolve triagem, notas e banner pelo cwd/usuário, ignorando configu
   await vi.waitFor(async () => { const state = await (await fetch(job)).json() as any; expect(state.fillerNotes?.[0]).toMatchObject({ score: 0.8, model: "from-cwd" }); });
   expect((await post(`/jobs/${app.jobId}/triage`, {})).status).toBe(200);
   const state = await (await fetch(base + "/provider/keys")).json() as ReturnType<typeof keyProviderState>;
-  // GET /provider/keys agora devolve também keyTests (tela de configurações);
-  // keyProviderState() sozinho não os inclui, então a comparação é por subconjunto.
   expect(state).toMatchObject(triageStates[0]!); expect(textKeys).toEqual(["user-luna"]);
   expect(state.openai).toMatchObject({ source: "user", configured: true });
   expect(state.jev).toMatchObject({ enabled: true, source: "user" });

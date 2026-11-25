@@ -18,10 +18,9 @@ function visualSnapshot(opts: TransportOptions, env: Record<string, string | und
   return { visualClient: opts.describeClient ?? visualClient };
 }
 
-/** Só resolve configuração, sem rede. O erro de chave fica no transporte da tarefa. */
 export function resolveAppTransports(opts: TransportOptions) {
   const env = { ...(opts.env ?? process.env) };
-  const assemblyTextProvider = resolveAssemblyTextProvider(env, opts.stored); // Valor inválido falha na subida, mesmo antes de autorizar envio.
+  const assemblyTextProvider = resolveAssemblyTextProvider(env, opts.stored);
   let textKey = "unconfigured";
   let textSend: VisualClient["send"];
   try {
@@ -32,8 +31,6 @@ export function resolveAppTransports(opts: TransportOptions) {
   } catch (error) {
     let text: OpenAiCompatClient | undefined;
     textSend = async (content, signal, onAttempt) => {
-      // A primeira configuração pela tela ainda funciona sem reiniciar. Só
-      // a credencial recém-gravada é relida; o ambiente segue o da subida.
       if (!text) {
         const stored = await opts.loadStored?.();
         if (!stored) throw error;
@@ -56,8 +53,6 @@ export function resolveAppTransports(opts: TransportOptions) {
       return configured.send(content, signal, onAttempt);
     } };
   }
-  // A análise captura este objeto uma vez, antes de extrair frames ou ler cache.
-  // A próxima análise relê somente o arquivo; uma em curso conserva seu cliente.
   const load = async () => opts.loadStored ? await opts.loadStored() : opts.stored;
   const resolveVisual = async () => visualSnapshot({ ...opts, stored: await load() }, env);
   const resolveAnalysis = async (): Promise<{ visualClient: VisualClient; send: VisualClient["send"]; modelKey: string }> => {

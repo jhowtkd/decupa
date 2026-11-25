@@ -30,7 +30,6 @@ async function sourceFrom(path: string, overrides: Partial<Source> = {}): Promis
   };
 }
 
-/** Executa ffmpeg de verdade quando o teste precisa provar o comando. */
 const realExec = () => new SpawnExecutor();
 
 it("journals proxy builds and hits with hashed configuration and no source path or name", async () => {
@@ -71,7 +70,6 @@ it("summarizes the same real media's proxy builds across two projects", async ()
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-/** Finge o ffmpeg copiando mídia real para a saída pedida. */
 function copyingExec(extra?: (output: string) => Promise<void>): Executor & { calls: ExecCall[] } {
   const calls: ExecCall[] = [];
   return {
@@ -197,7 +195,6 @@ it("áudio sem vídeo usa player próprio: sem miniatura e sem thumb", async () 
   const exec = copyingExec();
   const result = await ensurePlayback(source, dir, exec);
   expect(result.thumbnailPath).toBeNull();
-  // Só o proxy foi pedido; nenhum comando de miniatura rodou.
   expect(exec.calls.filter((call) => call.args[call.args.length - 1]!.endsWith(".tmp.jpg"))).toHaveLength(0);
 });
 
@@ -257,10 +254,8 @@ it("verifySourceIdentity aprova, nomeia ausente e detecta troca", async () => {
   await expect(verifySourceIdentity(source)).resolves.toBeUndefined();
   await expect(verifySourceIdentity({ ...source, path: join(dir, "sumiu.mp4") }))
     .rejects.toThrow(/mídia ausente.*\ba\b/);
-  // Troca com tamanho diferente: sentinela barata pega.
   await copyFile(join(FIXTURES, "edited.wav"), path);
   await expect(verifySourceIdentity(source)).rejects.toThrow(/substituído.*\ba\b/);
-  // Troca com o mesmo tamanho: o hash pega.
   const sameSize = await sourceFrom(path);
   await writeFile(path, Buffer.alloc((await stat(path)).size, 7));
   await expect(verifySourceIdentity({ ...sameSize, size: undefined, mtimeMs: undefined }))
@@ -302,7 +297,6 @@ it("com detectHardware, o proxy usa o perfil comprovado do projeto sem refazer a
   expect(proxyCalls[0]!.args).toContain("h264_videotoolbox");
   expect(proxyCalls[0]!.args.indexOf("-hwaccel")).toBeLessThan(proxyCalls[0]!.args.indexOf("-i"));
   expect(proxyCalls[0]!.args).toContain("-threads");
-  // Nenhuma prova de hardware nova: o perfil veio do cache do projeto.
   expect(exec.calls.some((call) => call.args.some((arg) => arg.includes("hardware-proof")))).toBe(false);
 });
 

@@ -55,7 +55,7 @@ it("consulta os dois modelos oficiais, nunca /chat/completions, com Authorizatio
     expect(init.signal).toBeInstanceOf(AbortSignal);
   }
   expect(JSON.stringify(result)).not.toContain("fake-openai-key-1234567890");
-  expect(JSON.stringify(result)).not.toContain("\"id\""); // nunca ecoa o corpo bruto do provedor
+  expect(JSON.stringify(result)).not.toContain("\"id\"");
   expect(result).toEqual({ available: true, source: "input", message: "Chave funcionando", models: [
     { model: "gpt-6-luna", message: "Chave funcionando" }, { model: "gpt-6.1-sol", message: "Chave funcionando" },
   ] });
@@ -142,10 +142,10 @@ it("usa um único AbortSignal.timeout(10000) para as duas consultas, com redirec
   const fetchImpl = vi.fn<typeof fetch>(async () => { throw new Error("falha simulada"); });
   await testProviderKey({ section: "openai", key: "fake-openai-key-1234567890" }, {}, null, fetchImpl);
   expect(timeoutSpy).toHaveBeenCalledTimes(1); expect(timeoutSpy).toHaveBeenCalledWith(KEY_TEST_TIMEOUT_MS);
-  expect(fetchImpl).toHaveBeenCalledTimes(2); // uma consulta por modelo, nenhuma repetição mesmo com falha
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
   const calls = fetchImpl.mock.calls as unknown as [string, RequestInit][];
   const signals = calls.map(([, init]) => init.signal);
-  expect(signals[0]).toBeDefined(); expect(signals[0]).toBe(signals[1]); // mesmo sinal de timeout nas duas chamadas
+  expect(signals[0]).toBeDefined(); expect(signals[0]).toBe(signals[1]);
   for (const [, init] of calls) expect(init.redirect).toBe("error");
 });
 

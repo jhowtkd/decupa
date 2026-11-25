@@ -14,14 +14,12 @@ const fechar: Array<() => Promise<void>> = [];
 const pastas: string[] = [];
 afterEach(async () => {
   for (const close of fechar.splice(0)) await close();
-  // Só as pastas que este arquivo criou, e só depois de fechar os apps.
   for (const pasta of pastas.splice(0)) await rm(pasta, { recursive: true, force: true });
 });
 
 type Corpo = { project: Project; undoRevision: number | null; redoRevision: number | null };
 type Resposta = Corpo & { status: number };
 
-/** Sobe o app numa pasta; sem `dir`, cria uma com a fonte de teste. Reabrir a mesma pasta = reinício do servidor. */
 async function subir(dir?: string) {
   const pasta = dir ?? await mkdtemp(join(tmpdir(), "pr8-redo-"));
   if (!dir) pastas.push(pasta);
@@ -96,7 +94,6 @@ async function tirar(base: string, takeId: string, wordId: string, baseRevision:
   return res.project.revision;
 }
 
-/** Edita cada palavra em ordem e devolve a revisão final. */
 async function tirarTodas(base: string, takeId: string, n: number): Promise<number> {
   let revision = (await obter(base)).project.revision;
   for (let i = 0; i < n; i++) revision = await tirar(base, takeId, `w${i}`, revision);
@@ -327,7 +324,6 @@ it("versão anterior: project.json sem o campo redo abre e só o Refazer some", 
   expect((await desfazer(novo.base)).status).toBe(200);
 });
 
-/** Edita, desfaz e devolve o alvo do Refazer; o chamador estraga a foto dele. */
 async function prepararRefazer() {
   const { dir, base } = await subir();
   const takeId = await montar(dir, 2);

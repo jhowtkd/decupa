@@ -56,7 +56,6 @@ describe("JobStore", () => {
   });
 
   it("não deixa um job que falhou voltar a avançar", () => {
-    // Uma etapa que termina depois do erro não pode apagar o erro da tela.
     const store = new JobStore();
     const { id } = store.create({ videoPath: "/v.mp4", workDir: "/w" });
     store.fail(id, "morreu");
@@ -82,9 +81,6 @@ describe("JobStore", () => {
   });
 
   it("erro depois de cancelar não vira `error` na tela", () => {
-    // Matar o processo faz a etapa em andamento falhar. Se esse erro
-    // sobrescrevesse o cancelamento, a pessoa cancelaria, esperaria, e a tela
-    // acabaria dizendo "erro: ..." como se algo tivesse dado errado.
     const store = new JobStore();
     const { id } = store.create({ videoPath: "/v.mp4", workDir: "/w" });
     store.cancel(id);
@@ -98,8 +94,6 @@ describe("JobStore", () => {
   });
 
   it("mudar de estágio limpa o progresso do estágio anterior", () => {
-    // A última linha do WhisperX não descreve o que o índice está fazendo. Deixar
-    // ali é pior que não mostrar nada: parece informação atual.
     const store = new JobStore();
     const job = store.create({ videoPath: "/v.mp4", workDir: "/w" });
     store.setProgress(job.id, "97%|=====> | 58/60");

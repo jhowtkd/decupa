@@ -7,7 +7,6 @@ import { settingsTokens } from "./provider-visual.ts";
 import { startApp } from "./server.ts";
 
 const cssFixture = vi.hoisted(() => ({ removeMarker: false }));
-// Só a leitura do CSS é alterada: simula uma edição sem mexer no arquivo da bancada.
 vi.mock("node:fs/promises", async importOriginal => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
   return { ...fs, readFile: async (...args: Parameters<typeof fs.readFile>) => {

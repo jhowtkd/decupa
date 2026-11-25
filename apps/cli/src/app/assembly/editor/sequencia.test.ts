@@ -17,7 +17,6 @@ function word(id: string, text: string, start: number, end: number): Word {
   return { id, sourceId: "a", text, confidence: null, start, end };
 }
 
-// Builder idêntico ao de montage.test.ts.
 function project(): Project {
   const assembly = fixtureAssembly();
   const words = [
@@ -65,9 +64,6 @@ function project(): Project {
   };
 }
 
-// Duas cenas; apoio em s2 com offsetFrames 12, durationFrames 50, fps 25/1
-// (mesma geometria do teste de timelineBlocks em montage.test.ts:
-// s1 0–2s, s2 2–4s, apoio 2.48–4.48s, duração total 4.48s).
 function twoScenes(): Project {
   const p = project();
   p.scenes.push({
@@ -87,7 +83,7 @@ function twoScenes(): Project {
 }
 
 it("seekFromRatio mapeia ratio em segundos da montagem", () => {
-  const p = twoScenes(); // duração 4.48s
+  const p = twoScenes();
   expect(seekFromRatio(p, 0)).toBeCloseTo(0, 5);
   expect(seekFromRatio(p, 0.5)).toBeCloseTo(2.24, 5);
   expect(seekFromRatio(p, 1)).toBeCloseTo(4.48, 5);
@@ -131,8 +127,6 @@ it("rulerTicks gera passos nice de 0 até a duração", () => {
   expect(rulerTicks(0, 6)).toEqual([0]);
 });
 
-// ---- Passada de desenho da waveform (ticket #11) ----
-
 type Seg = {
   sourceId: string;
   srcStart: number;
@@ -147,7 +141,6 @@ type Peaks = {
   peaks: { min: number; max: number }[];
 };
 
-// Peaks determinísticos (sem Math.random): a mesma semente gera os mesmos buckets.
 function fakePeaks(seed: number, n = 64): Peaks {
   const peaks: { min: number; max: number }[] = [];
   for (let i = 0; i < n; i++) {
@@ -158,7 +151,6 @@ function fakePeaks(seed: number, n = 64): Peaks {
   return { sampleRate: 8000, count: n * 320, peaks };
 }
 
-// Dois segmentos contíguos (fontes a, b) + vão + terceiro segmento (fonte a).
 function waveSegments(): Seg[] {
   return [
     { sourceId: "a", srcStart: 0, srcEnd: 2, montageStart: 0, montageEnd: 2 },
@@ -174,7 +166,6 @@ function waveSources(): Map<string, Peaks | null> {
   ]);
 }
 
-// Referência ingênua com a semântica do loop antigo (find por pixel, sem cache).
 function naivePlan(
   inBlock: Seg[],
   bySource: Map<string, Peaks | null>,
@@ -228,7 +219,6 @@ it("bucketizeSegments equivale a busca por pixel em toda a largura", () => {
 
 it("bucketizeSegments devolve null no vao e fora dos segmentos", () => {
   const buckets: (Seg | null)[] = bucketizeSegments(waveSegments(), 0, 6, 600);
-  // Vão 3–4s corresponde às colunas 300–399; há nulos e há segmentos.
   expect(buckets.slice(300, 400).every((b) => b === null)).toBe(true);
   expect(buckets.some(Boolean)).toBe(true);
   expect(bucketizeSegments([], 0, 6, 100)).toEqual([]);
@@ -243,7 +233,6 @@ it("planSceneWave e pixel-identico a passada ingenua", () => {
     total += got.length;
     expect(got).toEqual(naivePlan(inBlock, waveSources(), 0, 6, width, height));
   }
-  // Não-vácuo: as larguras maiores cobrem segmentos (width 1 cai no vão 3-4s).
   expect(total).toBeGreaterThan(0);
 });
 
@@ -270,8 +259,6 @@ it("planSceneWave resolve cada fonte uma unica vez, fora do loop de pixels", () 
   }) as typeof counting.get;
   const ops = planSceneWave(waveSegments(), counting, 0, 6, 300, 28);
   expect(ops.length).toBeGreaterThan(0);
-  // 3 segmentos em 2 fontes, 300 colunas: o loop antigo chamaria get uma vez
-  // por coluna coberta (~300); com cache, uma vez por fonte distinta.
   expect(gets).toBe(2);
 });
 
@@ -309,7 +296,6 @@ it("singleFlight: um desfazer por vez, liberado no fim com sucesso ou erro", asy
   }, (busy: boolean) => seen.push(busy));
 
   const first = run();
-  // Clique e Cmd+Z antes da resposta: sai um POST só.
   expect(run()).toBeUndefined();
   expect(calls).toEqual([1]);
   expect(run.busy()).toBe(true);
@@ -324,7 +310,6 @@ it("singleFlight: um desfazer por vez, liberado no fim com sucesso ou erro", asy
   expect(run.busy()).toBe(false);
   expect(seen).toEqual([true, false, true, false]);
 
-  // Nada a desfazer: a chamada não trava a próxima.
   const idle = singleFlight(() => undefined);
   idle();
   expect(idle.busy()).toBe(false);

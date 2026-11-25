@@ -1,24 +1,14 @@
-// Formato da montagem no studio. Cada proporção mostra a resolução de saída
-// (o canvas que o render e a entrega usam), mantém o lado menor do quadro
-// atual e o fps: o POST project/settings leva o fps de agora. O render não
-// reenquadra (cada plano entra inteiro, com faixas escuras), e a legenda do
-// monitor não vai para o MP4; o diálogo diz as duas coisas antes de aplicar.
-// É o único diálogo de formato do studio: "Formato…" na faixa e, na Entrega,
-// quem chamar abrirFormato() (o #formatDialog antigo fica para a legacy).
 import { PROPORCOES, formatChip, fpsLabel } from "./format.js";
 import { LEGENDA_FORA_DO_MP4 } from "./rail.js";
 
-/** Medida par, como o servidor exige. */
 const par = (n) => Math.max(2, 2 * Math.round(n / 2));
 
-/** Resolução de saída de uma proporção (pura): o lado menor do quadro atual fica, e as medidas ficam pares. */
 export function resolucaoDe(proporcao, assembly) {
   const menor = Math.min(assembly.width, assembly.height);
   if (proporcao.w >= proporcao.h) return { width: par((menor * proporcao.w) / proporcao.h), height: par(menor) };
   return { width: par(menor), height: par((menor * proporcao.h) / proporcao.w) };
 }
 
-/** Opções de proporção do diálogo (pura), com a resolução de saída e a atual marcada. */
 export function opcoesDeFormato(assembly) {
   return PROPORCOES.map((proporcao) => {
     const { width, height } = resolucaoDe(proporcao, assembly);
@@ -26,12 +16,6 @@ export function opcoesDeFormato(assembly) {
   });
 }
 
-/**
- * Texto (a) do plano conforme a escolha (puro). As faixas escuras valem para
- * qualquer formato; "o fps continua" só vale para as proporções, que levam o
- * fps de agora. A fonte adota o fps dela (o aviso da fonte diz qual) e o
- * personalizado usa o do campo.
- */
 export function avisoDeReenquadrar(assembly, escolha = "") {
   const faixas = "Mudar a proporção não reenquadra: cada plano entra inteiro no quadro novo, com faixas escuras onde sobrar espaço.";
   if (escolha === "fonte") return faixas;
@@ -39,7 +23,6 @@ export function avisoDeReenquadrar(assembly, escolha = "") {
   return faixas + " O fps (" + fpsLabel(assembly.fps).replace(" fps", "") + ") continua o mesmo.";
 }
 
-/** "30000/1001" ou "29,97" → {num, den} inteiros, ou null (puro). */
 export function lerFps(texto) {
   const bruto = String(texto ?? "").trim().replace(",", ".");
   const partes = bruto.split("/");
@@ -53,11 +36,6 @@ export function lerFps(texto) {
   return Number.isInteger(valor) ? { num: valor, den: 1 } : { num: Math.round(valor * 1000), den: 1000 };
 }
 
-/**
- * Corpo do POST project/settings para a escolha (puro), ou o erro a mostrar.
- * Proporção: resolução da opção e o fps atual. Fonte: o servidor adota o
- * tamanho e o fps dela. Personalizado: os campos como estão.
- */
 export function pedidoDeFormato(escolha, project, campos = {}) {
   const assembly = project.assembly;
   const baseRevision = project.revision;
@@ -87,12 +65,10 @@ export function pedidoDeFormato(escolha, project, campos = {}) {
 
 let abrirAtual = null;
 
-/** Abre o diálogo de formato do studio (depois de mountFormato). */
 export function abrirFormato() {
   abrirAtual?.();
 }
 
-/** Monta o diálogo; qualquer botão [data-acao="formato"] o abre. */
 export function mountFormato({ state, api }) {
   const dialog = document.createElement("dialog");
   dialog.id = "formatoDialog";
@@ -131,7 +107,6 @@ export function mountFormato({ state, api }) {
     $("formatoErro").hidden = !mensagem;
   }
 
-  /** Campos que só valem para a escolha feita, e o aviso da fonte. */
   function pintarEscolha() {
     const p = state.get("project");
     if (!p) return;
@@ -149,11 +124,6 @@ export function mountFormato({ state, api }) {
     $("formatoAplicar").disabled = busy || !escolha || Boolean(atual);
   }
 
-  /**
-   * Opções a partir do projeto. Com o diálogo aberto o projeto pode mudar
-   * (409 reconciliado, outra aba): a escolha feita fica, e o personalizado
-   * guarda o que foi digitado. O erro mostrado não é apagado aqui.
-   */
   function preencher(p, manter = null) {
     const assembly = p.assembly;
     $("formatoAgora").textContent = formatChip(assembly);
@@ -220,12 +190,10 @@ export function mountFormato({ state, api }) {
   }
 
   dialog.addEventListener("change", (event) => {
-    // Mexer num campo escolhe a linha dele.
     if (event.target.id === "formatoFonte") escolhas().find((input) => input.value === "fonte").checked = true;
     if (["formatoLargura", "formatoAltura", "formatoFps"].includes(event.target.id)) {
       escolhas().find((input) => input.value === "personalizado").checked = true;
     }
-    // Mudar a escolha apaga o erro da tentativa anterior; o erro do POST fica até lá.
     mostrarErro("");
     pintarEscolha();
   });
@@ -239,7 +207,6 @@ export function mountFormato({ state, api }) {
   });
   $("formatoCancelar").addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => {
-    // A faixa redesenha com o formato novo: o botão de antes pode ter saído.
     const alvo = devolverFoco?.isConnected ? devolverFoco : document.querySelector('[data-acao="formato"]');
     if (alvo && !alvo.disabled) alvo.focus();
     devolverFoco = null;

@@ -1,15 +1,8 @@
-// Painel da Revisão (studio): cinco blocos separados no palco, abaixo do
-// monitor, do cartão de aprovação (que continua sendo o único lugar de aprovar)
-// e da linha da legenda do monitor. Só lê o
-// estado (o rastreio da reprodução mora em cobertura.js e publica "watched" e
-// "watchCoverage") e a revisão que o player está mostrando; nunca toca no
-// player nem chama a API. O CSS só o mostra na etapa Revisão.
 import { deliveryItems } from "./rail.js";
 import { watchedState } from "./watched.js";
 
 const v = (revision) => "v" + revision;
 
-/** "a, b e c" (pt-BR). */
 function lista(nomes) {
   return nomes.length < 2 ? nomes.join("") : nomes.slice(0, -1).join(", ") + " e " + nomes.at(-1);
 }
@@ -45,7 +38,6 @@ export function blocosDaRevisao({ project, watched = null, coverage = null, veri
     previa = { valor: v(exibida.revisao), detalhe: "Prévia anterior: não vale para a " + v(atual) + ". " + semPrevia, tom: "aviso" };
   }
 
-  // A cobertura é da prévia que está no player, e só desta sessão.
   const medida = exibida.original == null && exibida.revisao != null && coverage?.revision === exibida.revisao ? coverage : null;
   let cobertura;
   if (exibida.original != null) {
@@ -80,7 +72,6 @@ export function blocosDaRevisao({ project, watched = null, coverage = null, veri
     entrega = { valor: "A preparar", detalhe: v(atual) + " aprovada: prepare os arquivos na Entrega.", tom: "" };
   } else {
     const nomes = prontos.map((item, i) => i === 0 ? item.title : item.title.toLowerCase());
-    // Concorda com o que falta: "legendas indisponíveis" (plural) ou "vídeo indisponível".
     const plural = faltam.length > 1 || faltam.some((item) => item.id === "legendas");
     entrega = {
       valor: v(atual),
@@ -100,13 +91,6 @@ export function blocosDaRevisao({ project, watched = null, coverage = null, veri
   ];
 }
 
-/**
- * Monta o painel no palco, depois do #stage (vídeo e cartão de revisão) e da
- * linha da legenda do monitor, que assim fica junto do vídeo. `player.el()`
- * é o <video> único: daqui só se lê a revisão que ele mostra. Fora da etapa
- * Revisão o painel está escondido e não recalcula (a cobertura muda a cada
- * timeupdate); entrar na Revisão repinta com o estado de agora.
- */
 export function mountRevisao({ state, player }) {
   const stage = document.getElementById("stage");
   if (!stage) return;

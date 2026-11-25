@@ -44,8 +44,6 @@ it("transforma falha de rede ou de espaço numa mensagem acionável", async () =
   await expect(runModelsFetch({ execute })).rejects.toThrow(/rede|espaço/);
 });
 
-// O `uv` falso é um script com shebang achado pelo PATH; no Windows o spawn sem
-// shell só executa `.exe`, então o caso é coberto nas outras plataformas.
 it.skipIf(process.platform === "win32")("falha do download sai com código 1 e só a mensagem acionável no stderr", async () => {
   const dir = await mkdtemp(join(tmpdir(), "decupa-models-cli-"));
   try {

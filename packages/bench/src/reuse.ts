@@ -7,10 +7,8 @@ import { createInterface } from "node:readline";
 export type CacheMetric = {
   stage: "analysis" | "visual" | "proxy";
   sha256: string;
-  /** Null means the producer cannot establish a reusable configuration. */
   configKey: string | null;
   outcome: "built" | "hit" | "hit-or-shared" | "error" | "not-applicable";
-  /** Measured work time for builds; lookup/wait time for hits. Never interchange them. */
   durationMs: number;
 };
 
@@ -19,7 +17,7 @@ export function cacheConfigKey(config: unknown): string {
 }
 
 export function emitCacheMetric(sink: ((metric: CacheMetric) => void) | undefined, metric: CacheMetric): void {
-  try { sink?.(metric); } catch { /* Telemetry must not change the work's outcome. */ }
+  try { sink?.(metric); } catch {}
 }
 
 export type ReuseGroup = {
@@ -50,13 +48,6 @@ async function directory(path: string): Promise<boolean> {
   return (await lstat(path).catch(() => null))?.isDirectory() ?? false;
 }
 
-/**
- * Read-only snapshot of direct projects' operation journals. Never infers identity
- * from paths, operation metadata, coordinator events, or legacy cache events.
- * One opportunity per additional project. Savings count only its first observed
- * successful build (excluding the first successful project), never local retries
- * or hit/shared wait time. This is measured duplicate work, not predicted latency.
- */
 export async function summarizeReuseJournals(projectsRoot: string): Promise<ReuseSummary> {
   const summary: ReuseSummary = {
     projectsScanned: 0, journalsScanned: 0, ignoredCacheEvents: 0, malformedLines: 0, unreadableJournals: 0,

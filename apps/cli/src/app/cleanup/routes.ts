@@ -81,7 +81,6 @@ export interface CleanupRuntimeDeps {
   audioReady: () => boolean;
   loadStored: () => Promise<Credentials | null>;
   page: () => Promise<string>;
-  /** Só no studio (DECUPA_EDITOR_UI=studio): a CSS que o shell derivado pede; a legacy não serve /studio.css. */
   studioCss?: string;
   replan: (keepList?: string) => Promise<void>;
   triageReply: () => Promise<Record<string, unknown>>;
@@ -105,7 +104,6 @@ export function createCleanupRuntime(opts: CleanupRuntimeDeps): CleanupRuntime {
     loadStored, page, replan, triageReply, triageRequestKey, otioClipsForPlan,
   } = opts;
   let triageFlight: { key: string; reply: Promise<Record<string, unknown>> } | null = null;
-  /** Fila de uma vaga: cada chamada espera a anterior terminar. */
   function serialQueue(): <T>(fn: () => Promise<T>) => Promise<T> {
     let tail = Promise.resolve();
     return async <T>(fn: () => Promise<T>): Promise<T> => {
@@ -121,11 +119,6 @@ export function createCleanupRuntime(opts: CleanupRuntimeDeps): CleanupRuntime {
     };
   }
   const serializeMp4Export = serialQueue();
-  // O plano em disco é um só por Limpeza. Regerar e ler precisam ser atômicos
-  // em relação a outro /keep: um keep entre o replan do export e a leitura
-  // trocaria o corte que o export entrega. Os cacoetes ficam fora de propósito:
-  // a fila do planejamento funde keep e cacoetes sobrepostos, e um cacoete
-  // decidido no meio não muda o keep-list pedido pelo export.
   const withPlan = serialQueue();
 
   return {
@@ -134,9 +127,6 @@ export function createCleanupRuntime(opts: CleanupRuntimeDeps): CleanupRuntime {
       const active = opts.busy
         ? opts.busy()
         : Boolean(stage && !["ready", "error", "cancelled"].includes(stage));
-      // Num job cancelado ou com erro o store ignora novas mutações, então a
-      // marca de notas pendentes pode ficar presa em true; ali as notas já foram
-      // canceladas junto com o job e não seguram o Projeto na memória.
       const terminal = stage === "cancelled" || stage === "error";
       return active || triageFlight !== null || (!terminal && Boolean(store.get(job.id)?.fillerNotesPending));
     },
@@ -331,16 +321,10 @@ export function createCleanupRuntime(opts: CleanupRuntimeDeps): CleanupRuntime {
         }
         if (kind === "mp4") {
           const out = join(workDir, "corte.mp4");
-          // O plano é um snapshot do clique. O arquivo compartilhado pode mudar
-          // enquanto este export espera a fila global.
           const exportDir = await mkdtemp(join(workDir, ".decupa-export-"));
           try {
             await mkdir(join(exportDir, "out"), { recursive: true });
             await writeFile(join(exportDir, "out", "condense_plan.json"), `${JSON.stringify(plan)}\n`, "utf8");
-            // O render entra na fila global, mas não mexe no estágio do job: ele
-            // descreve a preparação da Mídia, e o export é uma requisição à parte
-            // que a tela já acompanha enquanto espera a resposta. Exports do
-            // mesmo Projeto são serializados porque compartilham corte.mp4.
             await serializeMp4Export(() => runRender({ ...pipelineJob, workDir: exportDir }, out, exec, opts.coordinator));
           } finally {
             await rm(exportDir, { recursive: true, force: true });

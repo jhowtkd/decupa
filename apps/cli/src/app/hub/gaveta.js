@@ -1,10 +1,5 @@
-// Regras da gaveta Novo Projeto. Este módulo não toca o DOM: a página do hub
-// desenha o que `criarGaveta` devolve e repassa os eventos. Assim a fila de
-// envios, a retomada e as mensagens de erro são testadas no Node.
-
 const NOME_MAXIMO = 200;
 
-/** O nome vem do usuário: vazio ou só espaços não cria Projeto. */
 export function validarNome(valor) {
   const nome = String(valor ?? "").trim();
   if (!nome) return { valido: false, mensagem: "Dê um nome ao Projeto." };
@@ -12,7 +7,6 @@ export function validarNome(valor) {
   return { valido: true, nome };
 }
 
-/** Limpeza recebe exatamente uma Mídia; Montagem, uma ou mais. */
 export function limitesDeMidias(fluxo) {
   return fluxo === "limpeza" ? { minimo: 1, maximo: 1 } : { minimo: 1, maximo: Infinity };
 }
@@ -28,29 +22,22 @@ export function validarQuantidadeDeMidias(fluxo, quantidade) {
   return null;
 }
 
-/** Recusa só o que nem precisa ir ao servidor: arquivo vazio, texto ou imagem.
- *  O resto quem decide é o servidor, que lê o arquivo de verdade (422). */
 export function validarArquivo(arquivo) {
   if (!arquivo?.size) return "Mídia inválida: o arquivo está vazio.";
   if (/^(image|text)\//.test(arquivo.type || "")) return "Mídia inválida: escolha um vídeo ou um áudio.";
   return null;
 }
 
-/** Corpo de `POST /project/new`: o Fluxo e os ids do acervo que o Projeto já leva. */
 export function corpoDaCriacao({ nome, fluxo, midias }) {
   return { nome, fluxo, midias: [...midias] };
 }
 
-/** O link do Drive só precisa vir preenchido: quem valida de verdade é o servidor. */
 export function validarDriveUrl(valor) {
   const url = String(valor ?? "").trim();
   if (!url) return { valido: false, mensagem: "Cole o link do arquivo no Google Drive." };
   return { valido: true, url };
 }
 
-/** Erro de envio → texto. Sem status, a requisição nem chegou: a conexão caiu e
- *  a retomada volta do offset salvo no navegador. No Drive, quem baixa é a VPS:
- *  as mensagens falam de importação e reaproveitam o texto do servidor. */
 export function mensagemDeErroDeEnvio(erro, origem = "envio") {
   const status = erro?.status;
   if (origem === "drive") {
@@ -70,7 +57,6 @@ export function mensagemDeErroDeEnvio(erro, origem = "envio") {
   return erro?.message || "Não foi possível enviar esta Mídia.";
 }
 
-/** Erro de `POST /project/new` → texto. O 400 já vem em português e diz o que faltou. */
 export function mensagemDeErroDeCriacao(erro) {
   const status = erro?.status;
   if (status === undefined) return "Sem conexão com o servidor. Tente criar o Projeto de novo.";
@@ -81,7 +67,6 @@ export function mensagemDeErroDeCriacao(erro) {
   return "Não foi possível criar o Projeto. Tente de novo.";
 }
 
-/** Texto de estado de uma Mídia na fila. */
 const ENVIO_PAUSADO = "O envio está pausado. Retome o envio ou remova as Mídias pendentes para criar o Projeto.";
 
 export function textoDoItem(item, pausado) {
@@ -97,7 +82,6 @@ export function textoDoItem(item, pausado) {
   return item.deduplicado ? "Pronto · Mídia reaproveitada" : "Pronto";
 }
 
-/** Frase do rodapé: o que a gaveta está fazendo agora. */
 export function textoDoResumo(visao) {
   if (visao.criando) return "Criando o Projeto…";
   if (visao.criacaoAgendada) return "O Projeto será criado quando os envios terminarem.";
@@ -109,7 +93,6 @@ export function textoDoResumo(visao) {
   return visao.podeRetomar ? `${contagem} · envio pausado` : contagem;
 }
 
-/** Duração do acervo em segundos → m:ss, ou h:mm:ss a partir de uma hora. */
 export function formatarDuracao(segundos) {
   const total = Math.max(0, Math.round(Number(segundos) || 0));
   const horas = Math.floor(total / 3600);
@@ -120,13 +103,6 @@ export function formatarDuracao(segundos) {
     : `${minutos}:${segundosDoMinuto}`;
 }
 
-/**
- * Estado da gaveta: nome, Fluxo e a fila de Mídias. Os envios andam um por vez,
- * na ordem em que foram escolhidos: a Mídia seguinte só começa quando a anterior
- * termina, para o progresso mostrar uma coisa de cada vez. `criarEnvio` recebe
- * `{ onProgress }` e devolve um cliente de upload retomável; `enviarCriacao`
- * faz o `POST /project/new` com as Mídias prontas.
- */
 /**
  * @param {object} config
  * @param {any} config.criarEnvio
@@ -200,7 +176,6 @@ export function criarGaveta({
     if (item.removido) return;
     item.percent = Math.round(Number(valor.percent) || 0);
     item.fase = valor.state;
-    // O nome do Drive só chega depois do POST: o item entra com o link.
     if (typeof valor.nome === "string" && valor.nome !== "") item.nome = valor.nome;
     notificar();
   }
@@ -225,8 +200,6 @@ export function criarGaveta({
     if (ativo === item) ativo = null;
     const repetida = itens.some((outro) => outro !== item && outro.mediaId === resultado.mediaId);
     if (repetida) {
-      // O acervo é por conteúdo: o mesmo arquivo com outro nome devolve o mesmo id.
-      // Manter as duas entradas faria o Fluxo Limpeza recusar uma Mídia só.
       itens = itens.filter((outro) => outro !== item);
       erro = { campo: "aviso", mensagem: "Esta Mídia já estava no Projeto; o envio repetido foi descartado." };
     } else {
@@ -251,7 +224,6 @@ export function criarGaveta({
     notificar();
   }
 
-  // Único ponto que inicia envios: respeita a pausa e a fila de um por vez.
   function proximo() {
     if (!pausado && !ativo) {
       const seguinte = itens.find((item) => item.estado === "aguardando" || item.estado === "pausado");
@@ -405,7 +377,6 @@ export function criarGaveta({
     if (!item) return;
     item.removido = true;
     if (ativo === item) ativo = null;
-    // Cancela no servidor o envio parcial; uma Mídia já pronta fica no acervo.
     if (item.envio && item.estado !== "pronto") void Promise.resolve(item.envio.cancel(item.alvo ?? item.arquivo)).catch(() => {});
     itens = itens.filter((outro) => outro !== item);
     erro = null;
@@ -424,7 +395,6 @@ export function criarGaveta({
 
   function pausar() {
     pausado = true;
-    // Pausar depois de pedir a criação desiste dela, pelo mesmo motivo de `criar`.
     if (criacaoAgendada) {
       criacaoAgendada = false;
       erro = { campo: "aviso", mensagem: ENVIO_PAUSADO };
@@ -455,20 +425,16 @@ export function criarGaveta({
       definirErro("aviso", "Um envio falhou. Tente de novo ou remova a Mídia para criar o Projeto.");
       return;
     }
-    // Pausado não termina sozinho: agendar prometeria um Projeto que nunca chega.
     if (pausado && itens.some((item) => item.estado === "aguardando" || item.estado === "pausado")) {
       definirErro("aviso", ENVIO_PAUSADO);
       return;
     }
     erro = null;
-    // Com envios ainda correndo, a criação espera as Mídias: o usuário não precisa voltar.
     criacaoAgendada = true;
     verificarCriacao();
     notificar();
   }
 
-  // Fechar a gaveta pausa os envios (a retomada volta do offset salvo) e
-  // desiste de uma criação agendada: o usuário não quer um Projeto que ele já fechou.
   function fechar() {
     criacaoAgendada = false;
     if (itens.some((item) => item.estado === "enviando" || item.estado === "aguardando")) pausar();

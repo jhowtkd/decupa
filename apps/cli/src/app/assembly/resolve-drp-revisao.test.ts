@@ -1,9 +1,3 @@
-// PR 6: o DRP é servido por revisão (project/resolve-drp/<rev>) e a prévia de
-// uma revisão antiga nunca libera aprovação nem exportação da revisão nova.
-// A regra pura de approveFinal/exportApproved já é coberta em revisions.test.ts
-// ("recusa proposta obsoleta e prévia atrasada") e export.test.ts ("recusa export
-// com aprovação final desatualizada"); aqui ficam as rotas, que é o que o
-// studio usa.
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,7 +26,6 @@ async function registra(dir: string, revision: number, extra: Partial<DeliveryRe
   await mkdir(raiz, { recursive: true });
   let drpPath: string | undefined;
   if (conteudo !== undefined) {
-    // A ponte grava o .drp na pasta da entrega da revisão; a rota só serve de lá.
     drpPath = join(raiz, `projeto-r${revision}.drp`);
     await writeFile(drpPath, conteudo);
   }
@@ -71,26 +64,24 @@ it("sem revisão na rota (legacy) continua servindo o DRP da revisão atual", as
 it("resolve-drp/<rev> responde 404 sem entrega, sem drpPath, com revisão inválida ou caminho extra", async () => {
   const { dir, base } = await boot({ revision: 6, previewRevision: 6, finalApprovedRevision: 6 });
   await registra(dir, 5, {}, "drp-da-5");
-  await registra(dir, 4); // entrega registrada, mas sem DRP
-  await registra(dir, 3, { revision: 9 }, "drp-de-outra"); // registro de outra revisão na pasta da 3
+  await registra(dir, 4);
+  await registra(dir, 3, { revision: 9 }, "drp-de-outra");
   const status = async (rota: string) => (await fetch(`${base}/project/${rota}`)).status;
-  expect(await status("resolve-drp/7")).toBe(404); // revisão sem entrega
-  expect(await status("resolve-drp/4")).toBe(404); // registro sem drpPath
-  expect(await status("resolve-drp/3")).toBe(404); // registro que não é da revisão pedida
+  expect(await status("resolve-drp/7")).toBe(404);
+  expect(await status("resolve-drp/4")).toBe(404);
+  expect(await status("resolve-drp/3")).toBe(404);
   expect(await status("resolve-drp/abc")).toBe(404);
   expect(await status("resolve-drp/-1")).toBe(404);
   expect(await status("resolve-drp/5x")).toBe(404);
   expect(await status("resolve-drp/5/extra")).toBe(404);
-  expect(await status("resolve-drp")).toBe(404); // a atual (6) não tem entrega
-  expect(await status("resolve-drp/5")).toBe(200); // controle: a rota válida segue de pé
+  expect(await status("resolve-drp")).toBe(404);
+  expect(await status("resolve-drp/5")).toBe(200);
 });
 
 const artefato = (revision: number) => ({ revision, assemblySha256: "a".repeat(64), relativePath: "p.mp4", sha256: "b".repeat(64) });
 
 const erro = async (res: Response) => ((await res.json()) as { error?: string }).error ?? "";
 
-// Ordem das guardas em approveFinal (revisions.ts): artefato da revisão atual,
-// previewRevision atual, e só então a revisão assistida.
 it("approve-final recusa prévia de revisão anterior com o motivo da prévia", async () => {
   const { base } = await boot({ revision: 2, previewRevision: 1, previewArtifact: artefato(1), finalApprovedRevision: null });
   for (const watchedRevision of [2, 1]) {
@@ -138,7 +129,6 @@ it("drpPath fora de deliveries/<rev>/ dá 404 nas duas rotas; dentro da pasta d�
       expect(await res.text(), `${nome} em ${rota}`).not.toMatch(/fora|da-6|segredo$/);
     }
   }
-  // Controle: o mesmo registro apontando para dentro da pasta é servido.
   await registra(dir, 5, {}, "drp-da-5");
   for (const rota of ["resolve-drp/5", "resolve-drp"]) {
     const res = await fetch(`${base}/project/${rota}`);

@@ -1,24 +1,14 @@
-// Aprovação da prévia (pura, só exibição): quanto da prévia atual foi tocado
-// de fato (a cobertura de playback.js) e o que o cartão de revisão diz. O gate
-// de verdade continua em watchedState (watched.js) e no servidor.
 import { clock } from "./format.js";
 import { idleStatus } from "./topbar.js";
 import { watchedState } from "./watched.js";
 
-/** Teto do anel enquanto o gate não libera: 100% só com status.watched. */
 const UNWATCHED_MAX = 0.99;
 
-/**
- * Anel e texto a partir dos segundos cobertos (não da posição mais distante:
- * um seek para a frente não conta). O trecho coberto pode não começar no zero,
- * então o texto diz quanto foi visto, não "até onde".
- */
 export function watchProgress(covered, duration, watched) {
   if (watched) return { ratio: 1, label: "vista até o fim" };
   if (!Number.isFinite(duration) || !(duration > 0)) return { ratio: 0, label: "" };
   const seen = Math.min(Math.max(Number.isFinite(covered) ? covered : 0, 0), duration);
   const ratio = Math.min(seen / duration, UNWATCHED_MAX);
-  // "1:13 de 1:13" leria como vista inteira: sem o gate, falta um trecho.
   if (clock(seen) === clock(duration)) return { ratio, label: "falta assistir um trecho" };
   return { ratio, label: clock(seen) + " de " + clock(duration) + " vistos" };
 }
@@ -30,8 +20,6 @@ export function reviewView(project, status, progress) {
   }
   const v = "v" + project.previewRevision;
   if (project.finalApprovedRevision != null && project.finalApprovedRevision === project.revision) {
-    // A aprovação persiste no servidor; a cobertura só comprova o que foi
-    // reproduzido nesta sessão. Aprovar por exceção não preenche o anel.
     const complete = status.fresh && status.watched;
     return {
       visible: true, title: "Prévia aprovada",
@@ -50,11 +38,6 @@ export function reviewView(project, status, progress) {
   };
 }
 
-/**
- * Botão de aprovar (puro). Com a versão atual já aprovada no servidor, diz
- * "Aprovada" sem cadeado (o assistido zera no reload, a aprovação não).
- * Senão segue o gate canApprove de watchedState, e trava no Original.
- */
 export function approveButtonView(project, status, original) {
   const approved = project != null && project.finalApprovedRevision != null
     && project.finalApprovedRevision === project.revision;
@@ -89,8 +72,6 @@ export function activityView({ project = null, operation = null, ui = {}, watche
   const cancelled = prep?.status === "cancelled";
   const interrupted = ["interrupted", "attention"].includes(prep?.status);
   const running = !queued && (prep?.status === "running" || !!OP_STAGES[operation?.stage] || previewInflight);
-  // A etapa guardada numa preparação concluída é histórica. A operação
-  // corrente (por exemplo, uma nova análise) é que nomeia a execução.
   const prepStage = prep?.status === "running" || interrupted || cancelled ? PREP_STAGES[prep?.stage] : null;
   const currentStage = operation?.stage === "preparing" ? prepStage || OP_STAGES.preparing
     : OP_STAGES[operation?.stage] || prepStage;
@@ -147,7 +128,6 @@ export function activityView({ project = null, operation = null, ui = {}, watche
   return { text, busy: busy && !retryConnection && !ui.error, tone, states, stage, media, error, recovery, retryConnection, copyText, notice: ui.notice || "" };
 }
 
-/** Modal estável: atualizações de progresso não substituem controles nem movem o foco. */
 export function mountActivity({ statusEl, retry }) {
   if (!statusEl) return { render() {} };
   const trigger = document.createElement("button");
@@ -158,7 +138,6 @@ export function mountActivity({ statusEl, retry }) {
   trigger.setAttribute("aria-haspopup", "dialog");
   trigger.setAttribute("aria-controls", "activityDialog");
   trigger.setAttribute("aria-expanded", "false");
-  // A Reserva mantém estes controles de leitura disponíveis, como seus próprios diálogos.
   trigger.setAttribute("data-edit-reservation-dialog", "");
   statusEl.parentElement.insertBefore(trigger, statusEl.nextSibling);
   const dialog = document.createElement("dialog");
@@ -212,7 +191,7 @@ export function mountActivity({ statusEl, retry }) {
     retrying = true;
     retryButton.disabled = true;
     try { await retry(); }
-    catch { /* A consulta atualiza o erro no estado e continua retentável. */ }
+    catch {}
     finally {
       retrying = false;
       retryButton.disabled = false;

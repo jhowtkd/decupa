@@ -201,18 +201,15 @@ describe("P2 visual window residency limit", () => {
 
     try {
       await firstThreeAStarted.promise;
-      // Let all three B workers enqueue behind A's active windows.
       await new Promise((resolve) => setTimeout(resolve, 10));
       releaseA[0]!.resolve();
       releaseA[1]!.resolve();
       releaseA[2]!.resolve();
       await firstThreeBStarted.promise;
-      // A3/A4/A5 now wait behind active B0/B1/B2.
       await new Promise((resolve) => setTimeout(resolve, 10));
 
       releaseB[0]!.resolve();
       await aNextStarted[0]!.promise;
-      // B0's worker queues B3 behind the already waiting A4/A5.
       await new Promise((resolve) => setTimeout(resolve, 10));
       releaseB[1]!.resolve();
       await aNextStarted[1]!.promise;

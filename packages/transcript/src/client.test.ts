@@ -254,7 +254,6 @@ describe("createResidentSpeechClient", () => {
       await expect(slow).rejects.toThrow(/tarefa cancelada: slow/);
       const fast = await client.transcribe({ taskId: "fast", wav: "fast.wav", language: "pt" });
       expect(fast.words[0]?.text).toBe("fast");
-      // Cancelar fecha o worker: a próxima tarefa roda num processo novo.
       expect(spawns).toBe(2);
     } finally {
       await client.close();
@@ -361,7 +360,6 @@ describe("createResidentSpeechClient", () => {
             received.push({ cmd, taskId });
             if (taskId === "align-first") {
               markFirstReceived();
-              // Primeira operação fica pendente até o cliente fechar.
               return true;
             }
             queueMicrotask(() => stdout.emit("data", JSON.stringify({
@@ -500,8 +498,6 @@ describe("createResidentSpeechClient", () => {
   });
 
   it("linha de progresso depois de uma barra \\r sem quebra ainda vira progresso", async () => {
-    // Controle do worker que agora quebra a linha antes do prefixo: o cliente
-    // descarta o pedaço vazio e reconhece a linha de progresso.
     const progresso: string[] = [];
     const client = createResidentSpeechClient({
       spawn: (_command, _args, options) => spawn(process.execPath, ["-e", `
@@ -564,8 +560,6 @@ describe("createResidentSpeechClient", () => {
   }, 5_000);
 
   it("progresso periódico impede o watchdog de matar o worker", async () => {
-    // Folga para o processo filho subir numa suíte carregada: o watchdog arma
-    // na escrita do pedido, antes da primeira linha de progresso.
     const client = createResidentSpeechClient({
       watchdogMs: 600,
       spawn: (_command, _args, options) => spawn(process.execPath, ["-e", `
@@ -651,8 +645,6 @@ describe("createResidentSpeechClient", () => {
   }, 5_000);
 });
 
-// O falso devolve o device recebido como texto da palavra: prova o que chegou
-// ao worker sem depender do Python.
 function fakeEcoDevice(): string {
   return `
     const readline = require("node:readline");

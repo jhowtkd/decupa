@@ -8,7 +8,6 @@ export type SddlAclEntry = {
   flags: string[];
   rights: string;
   sid?: string;
-  /** Apelido SDDL que só vira SID relativo ao domínio (ex.: `LA`). */
   alias?: string;
   inherited: boolean;
   fullControl: boolean;
@@ -55,11 +54,6 @@ export function parseWhoamiUserSid(output: string): string {
   return sid;
 }
 
-/**
- * O `icacls /save` grava UTF-16LE, mas o BOM não é garantido. Sem BOM, o
- * UTF-16LE aparece pelo byte nulo depois do primeiro caractere ASCII. A
- * validação estrita da SDDL logo depois mantém a falha fechada.
- */
 function decodeIcaclsSave(output: Uint8Array): string {
   const bytes = Buffer.from(output);
   const utf16 = bytes.byteLength >= 2 && bytes.byteLength % 2 === 0
@@ -69,8 +63,6 @@ function decodeIcaclsSave(output: Uint8Array): string {
   throw new Error(`saída icacls /save em codificação desconhecida (início: ${bytes.subarray(0, 8).toString("hex") || "vazio"})`);
 }
 
-// A SDDL abrevia SIDs conhecidos. Os fixos viram SID direto; os relativos ao
-// domínio dependem do prefixo da conta e são resolvidos em `resolveSddlSid`.
 const WELL_KNOWN_SDDL_SIDS: Record<string, string> = {
   AN: "S-1-5-7", AU: "S-1-5-11", BA: "S-1-5-32-544", BG: "S-1-5-32-546",
   BO: "S-1-5-32-551", BU: "S-1-5-32-545", CG: "S-1-3-1", CO: "S-1-3-0",
@@ -87,11 +79,6 @@ const DOMAIN_RELATIVE_SDDL_RIDS: Record<string, number> = {
   SA: 518, EA: 519, PA: 520, RS: 553, RO: 498, CN: 522, AP: 525,
 };
 
-/**
- * SID efetivo da ACE. Apelidos de domínio usam o prefixo do SID do usuário:
- * cobre a conta local (o Administrador embutido aparece como `LA`). Para outro
- * domínio o SID resolvido não bate e a verificação continua falhando fechada.
- */
 export function resolveSddlSid(entry: SddlAclEntry, userSid: string): string | undefined {
   if (entry.sid) return entry.sid;
   const rid = entry.alias ? DOMAIN_RELATIVE_SDDL_RIDS[entry.alias] : undefined;

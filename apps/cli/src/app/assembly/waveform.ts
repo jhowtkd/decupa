@@ -2,7 +2,6 @@ import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Executor } from "../pipeline.ts";
 
-/** Taxa do PCM intermediário: suficiente para a faixa, barato de agregar. */
 export const PEAKS_SAMPLE_RATE = 8000;
 
 export type PeaksBucket = { min: number; max: number };
@@ -12,7 +11,6 @@ export type PeaksFile = {
   sha256: string;
   sampleRate: number;
   buckets: number;
-  /** Amostras s16le agregadas. */
   count: number;
   peaks: PeaksBucket[];
 };
@@ -26,19 +24,10 @@ export type BuildPeaksOpts = {
   signal?: AbortSignal;
 };
 
-/**
- * Cache dos peaks ao lado do proxy, um arquivo por hash: trocar a fonte
- * invalida sozinho, sem versão extra.
- */
 export function peaksPath(dir: string, sha256: string): string {
   return join(dir, "media", sha256, `${sha256}.peaks.json`);
 }
 
-/**
- * Agrega o áudio do proxy em min/max por bucket e grava o JSON em outPath.
- * Best-effort: TODA falha (ffmpeg, leitura, escrita) vira `null` — nunca
- * derruba a etapa media nem bloqueia transcrição/proposta/prévia.
- */
 export async function buildPeaks(
   exec: Executor,
   opts: BuildPeaksOpts,
@@ -50,9 +39,6 @@ export async function buildPeaks(
     const buckets = opts.buckets ?? defaultBuckets;
     if (!Number.isSafeInteger(buckets) || buckets <= 0) return null;
     if (!opts.proxyPath || !opts.sha256 || !opts.outPath) return null;
-    // PCM cru num temporário (o Executor só devolve texto em stdout):
-    // o fake de teste grava bytes determinísticos no último arg.
-    // O diretório nasce aqui: nem o ffmpeg real cria pai ausente.
     await mkdir(dirname(opts.outPath), { recursive: true });
     const tmp = `${opts.outPath}.${process.pid}.tmp.pcm`;
     const result = await exec.run({

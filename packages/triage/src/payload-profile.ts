@@ -4,7 +4,6 @@ import { OPENAI_ASSEMBLY_TEXT_EFFORT } from "./provider.ts";
 export type PayloadProfile = "default" | "openai-reasoning-none" | "openai-reasoning-medium";
 export const DEFAULT_MAX_TOKENS = 16_000;
 
-/** Perfil sem segredos: orçamento e política também mudam a interpretação do cache. */
 export function payloadProfile(opts: { profile?: PayloadProfile; maxTokens?: number; jsonObject?: boolean; inputMode?: "frames" | "text"; model?: string }) {
   const visual = opts.profile === "openai-reasoning-none", medium = opts.profile === "openai-reasoning-medium";
   const openai = visual || medium;

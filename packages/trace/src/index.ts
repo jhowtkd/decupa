@@ -82,7 +82,6 @@ function silentEmit(sink: TraceSink | undefined, event: TraceEvent): void {
       void (result as Promise<void>).catch(() => undefined);
     }
   } catch {
-    // Falha do coletor nunca interrompe a edição.
   }
 }
 

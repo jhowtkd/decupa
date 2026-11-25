@@ -1,4 +1,3 @@
-/** DOM usa textContent: texto de transcrição e nota nunca vira HTML executável. */
 const node = (tag, text, className) => { const n = document.createElement(tag); if (text) n.textContent = text; if (className) n.className = className; return n; };
 const secondsLabel = value => value.toFixed(1).replace(".", ",") + " s";
 const clock = s => { const n = Math.floor(Math.max(0, s || 0)); return Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0"); };
@@ -9,7 +8,6 @@ export function fillerAudition(item, units) {
   if (!unit) return [];
   if (["abstain", "skipped"].includes(item.status)) return [[unit.start, unit.end]];
   const ranges = [];
-  // Cada lado tem orçamento próprio. Faixas separadas nunca reproduzem unidades descartadas.
   for (const direction of [-1, 1]) {
     let remaining = 1.5;
     const side = [];

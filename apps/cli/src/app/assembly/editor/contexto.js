@@ -1,8 +1,4 @@
 import { mountFillerContext, mountFillerReview } from "./cacoetes.js";
-// Região de contexto (Task 5): player da prévia, estado das correções de
-// texto e pedido em linguagem natural. Cada render assina o estado e porta
-// o bloco original do page.js monolítico, mantendo o comentário de
-// comportamento. As ações por palavra moram no menu flutuante do texto.
 import { watchedState } from "./watched.js";
 import { montageDuration, supportGroups, replaceSupportGroup, candidateEntries } from "./montage.js";
 import { deliveryChecklist, deliveryFormats, deliveryItems, exportView, formatLabel, formatOrigin, resolveView, verifyView } from "./rail.js";
@@ -13,10 +9,6 @@ import { mountCobertura } from "./cobertura.js";
 import { singleFlight } from "./sequencia.js";
 import { projectHeaders, projectPath } from "../project-path.js";
 
-/**
- * Palco central da prévia (#stage): player único, frescor, aprovação.
- * Todo o comportamento veio verbatim do mountContexto — só a raiz mudou.
- */
 export function mountStage({ state, api, player }) {
   const stage = document.getElementById("stage");
   if (!stage) return;
@@ -76,12 +68,9 @@ export function mountStage({ state, api, player }) {
     if (source) player.playOriginal(source.id);
   };
 
-  // O rastreio da reprodução (cobertura.js) é dono dos listeners do player e
-  // publica "watched" e "watchCoverage"; aqui só se lê o que ele publicou.
   const cobertura = mountCobertura({ state, video: previewPlayer });
   const RING = 2 * Math.PI * 19;
 
-  /** Cartão de revisão: anel do visto, texto do gate e aprovar travado (Task 9). */
   function paintReview(project) {
     if (!project) return;
     const status = watchedState(project, state.get("watched"));
@@ -148,13 +137,11 @@ export function mountStage({ state, api, player }) {
     paintReview(project);
     if (original) return;
     if (!project.scenes.length) { previewPlayer.hidden = true; empty.hidden = false; return; }
-    // Metadados da prévia em linha de chips mono (Task 4).
     document.getElementById("deliveryMeta").replaceChildren(
       chip(project.previewRevision == null ? "prévia pendente" : "prévia " + project.previewRevision),
       chip(Math.round(montageDuration(project)) + "s"),
       chip(formatLabel(project.assembly)),
     );
-    // Notas de transição ("atualizando…") também viram chips.
     const noteEl = document.getElementById("previewNote");
     const note = (visible, ...chips) => {
       if (!noteEl) return;
@@ -181,7 +168,6 @@ export function mountStage({ state, api, player }) {
         note(false);
       }
     } else if (previewPlayer.hasAttribute("src")) {
-      // Mantém o último vídeo válido como prévia anterior enquanto renderiza (V4).
       note(true,
         chip(lastPreviewRev != null ? "prévia " + lastPreviewRev : "prévia anterior"),
         chip("atualizando → " + project.revision));
@@ -191,7 +177,6 @@ export function mountStage({ state, api, player }) {
       note(true, chip("sem prévia"));
     }
     paintReview(project);
-    // Atualizar prévia renderiza no servidor: trava no clique até a resposta.
     const refresh = document.getElementById("refreshPreview");
     const refreshing = refreshPreview.busy();
     refresh.textContent = refreshing ? "Atualizando prévia…" : "Atualizar prévia";
@@ -207,14 +192,11 @@ export function mountStage({ state, api, player }) {
 
   const refreshPreview = refreshPreviewAction({
     state, api,
-    // O bootstrap (page.js) escuta este evento e reage com scheduleAutoPreview direto (sem filtro).
     onStale: () => document.dispatchEvent(new CustomEvent("decupa:schedule-preview")),
     onChange: () => renderPreview(state.get("project")),
   });
   document.getElementById("refreshPreview").onclick = () => refreshPreview();
   document.getElementById("approveFinal").onclick = () => {
-    // Só parte com a prévia atual; sem tê-la visto inteira, confirma antes.
-    // Envia a revisão da prévia conferida (o back-end rejeita divergência).
     const project = state.get("project");
     const status = watchedState(project, state.get("watched"));
     if (!status.canApprove) {
@@ -242,13 +224,10 @@ export function mountStage({ state, api, player }) {
   renderPreview(state.get("project"));
 }
 
-/** Última revisão com vídeo conhecido no player (prévia anterior). */
 let lastPreviewRev = null;
 
-/** Chip mono (.chip da Task 3): metadados curtos da prévia em linha. */
 const chip = (t) => { const s = document.createElement("span"); s.className = "chip"; s.textContent = t; return s; };
 
-/** Linha de arquivo com Baixar; `file` é também o nome com que ele chega ao disco. */
 function fileRow(file, label, href) {
   const li = document.createElement("li");
   li.className = "file";
@@ -265,7 +244,6 @@ function fileRow(file, label, href) {
   return li;
 }
 
-/** Desabilita sem reabilitar um botão que ainda tem spinner próprio. */
 function setDisabled(el, value) {
   if (!el) return;
   if (el.classList && el.classList.contains("is-loading")) {
@@ -275,10 +253,6 @@ function setDisabled(el, value) {
   el.disabled = !!value;
 }
 
-/**
- * Resumo do inspetor (puro): correções não alinhadas, existência de prévia
- * e aprovação DA REVISÃO ATUAL (edição invalida — spec §5).
- */
 export function inspectorSections(project) {
   if (!project) return { corrections: 0, hasPreview: false, approved: false };
   return {
@@ -288,7 +262,6 @@ export function inspectorSections(project) {
   };
 }
 
-/** Trabalho de fundo que bloqueia ajuste/atualização (puro, sem DOM). */
 function backgroundBusy(project, operation, player) {
   const OP_LABEL = {
     analyzing: "Analisando mídia",
@@ -323,7 +296,6 @@ export function refreshPreviewAction({ state, api, onStale, onChange }) {
   }, onChange);
 }
 
-/** Aviso quando "Pedir ajuste à IA" é enviado sem texto. */
 export const EMPTY_ADJUST_MESSAGE = "Escreva o ajuste que você quer antes de enviar.";
 
 /**
@@ -353,24 +325,17 @@ export function adjustAction({ state, api, readRequest, onChange }) {
   }, onChange);
 }
 
-/** Botão de ajuste (puro): em voo trava com o rótulo de andamento; fora dele, trabalho de fundo ou falta de cena travam. */
 export function adjustButtonView(inflight, background, hasScenes) {
   if (inflight) return { disabled: true, label: "Ajustando montagem…", busy: true };
   return { disabled: !!background || !hasScenes, label: "Aplicar ajuste com IA", busy: false };
 }
 
-/**
- * Diálogo de ritmo (puro). Abre sozinho só para proposta da revisão atual
- * que a pessoa ainda não fechou; proposta de revisão velha fica marcada e
- * não se aplica.
- */
 export function rhythmDialogView(project, proposal, dismissedId) {
   if (!project || !proposal) return { show: false, stale: false, autoOpen: false };
   const stale = proposal.baseRevision !== project.revision;
   return { show: true, stale, autoOpen: !stale && proposal.id !== dismissedId };
 }
 
-/** Pendências do monitor (puro): correções não alinhadas, lacunas e animações a fazer. */
 export function pendingItems(project) {
   if (!project) return [];
   const span = (c) => c.sourceId + " " + c.start.toFixed(1).replace(".", ",") + "–" + c.end.toFixed(1).replace(".", ",") + " s";
@@ -418,9 +383,6 @@ export function mountContexto({ state, api, player, ui = "legacy" }) {
     +'<div class="row"><button id="applySupport" type="submit">Aplicar apoio</button><button id="removeSupport" type="button">Remover apoio</button></div>';
   scenePanel.appendChild(supportForm);
   const field=id=>supportForm.querySelector("#"+id);
-  // O formulário só é repopulado quando a cena ou o apoio escolhido mudam (ou
-  // quando nada foi mexido ainda): o projeto que chega durante a edição não
-  // reverte os campos, e "Aplicar" envia o que a pessoa digitou.
   const supportEdit = { key: null, sceneId: null, touched: false, groups: null, candidates: null };
   for (const id of ["supportCandidate","supportStart","supportDuration"]) {
     field(id).addEventListener("input",()=>{supportEdit.touched=true;});
@@ -483,7 +445,6 @@ export function mountContexto({ state, api, player, ui = "legacy" }) {
       const entries=remove?[]:candidateEntries(c,Math.round(Number(field("supportStart").value)*fps),Math.round(Number(field("supportDuration").value)*fps));
       const support=replaceSupportGroup(p,scene,field("supportGroup").value,entries);
       const result=await api.call("project/edit",{method:"POST",body:JSON.stringify({baseRevision:p.revision,action:{type:"set-support",sceneId:scene.id,support}}),label:remove?"Removendo apoio…":"Aplicando apoio…"});
-      // Salvo: o formulário volta a espelhar o servidor.
       if(result.res.ok && selectedScene(state.get("project"))?.id===scene.id) {
         supportEdit.key=null;
         state.set("selectedSupport",entries[0]?entries[0].visualId+":"+entries[0].offsetFrames:null);
@@ -513,7 +474,6 @@ export function mountContexto({ state, api, player, ui = "legacy" }) {
   pending.innerHTML = '<div class="pending-head"><h2>Pendências</h2><p id="inspectorState" aria-live="polite"></p></div>'
     + '<ul id="corrections" class="plain pending-list"></ul>';
 
-  // Pedido de ajuste usa o mesmo provedor configurado para Preparar montagem.
   const briefingActions = document.createElement("section");
   briefingActions.className = "adjust";
   briefingActions.setAttribute("aria-label", "Pedir ajuste à IA");
@@ -550,8 +510,6 @@ export function mountContexto({ state, api, player, ui = "legacy" }) {
     + '<ul id="versionHistory" class="plain history"></ul>';
   delivery.hidden = true;
   document.getElementById("center").appendChild(delivery);
-  // Studio: vídeo, legendas e continuidade no editor, cada um com a revisão a
-  // que corresponde e a disponibilidade, no lugar da lista só do que existe.
   const itens = ui === "studio" ? document.createElement("ul") : null;
   if (itens) {
     itens.id = "entregaItens";
@@ -560,9 +518,6 @@ export function mountContexto({ state, api, player, ui = "legacy" }) {
     delivery.insertBefore(itens, document.getElementById("deliveryFiles"));
   }
 
-  // Controle de ritmo (#66): escolha do perfil é etapa anterior à
-  // prévia/aprovação — a proposta compara pausas e oferece amostra
-  // auditável do mesmo trecho antes e depois, sem chamada paga.
   const rhythm = document.createElement("details");
   rhythm.className = "sub rhythm";
   rhythm.innerHTML = '<summary><span class="ttl">Ritmo</span></summary>'
@@ -585,7 +540,6 @@ export function mountContexto({ state, api, player, ui = "legacy" }) {
     + '<button type="button" id="closeRhythm">Fechar</button></div>';
   document.body.appendChild(rhythmDialog);
 
-  // Fechar (botão ou Esc) dispensa esta proposta: o poll seguinte não reabre.
   let dismissedRhythm = null;
   function paintRhythm() {
     const p = state.get("project");
@@ -639,7 +593,6 @@ export function mountContexto({ state, api, player, ui = "legacy" }) {
     for (const which of ["antes", "depois"]) {
       const el = document.getElementById(which === "antes" ? "rhythmAntes" : "rhythmDepois");
       const src = proposal.sample ? projectPath(`project/rhythm-sample/${proposal.id}/${which}`) : "";
-      // Mesmo src de novo recarregaria a amostra no meio da escuta.
       if ((el.getAttribute("src") || "") !== src) el.src = src;
       el.style.visibility = proposal.sample ? "visible" : "hidden";
     }
@@ -674,8 +627,6 @@ export function mountContexto({ state, api, player, ui = "legacy" }) {
     });
   };
 
-  // Confirmação manual da conferência (#63): exige entrega da revisão
-  // atual; grava revisão+artefato+origem manual no verificacao.json.
   document.getElementById("confirmImport").onclick = () => {
     const p = state.get("project");
     if (!p) return;
@@ -685,9 +636,6 @@ export function mountContexto({ state, api, player, ui = "legacy" }) {
       label: "Confirmando conferência…",
     });
   };
-  // Formato: no studio, "Alterar formato" abre o único diálogo de formato dele
-  // (studio-formato.js abre com qualquer [data-acao="formato"]); o diálogo
-  // antigo é só da legacy.
   if (ui === "studio") document.getElementById("editFormat").setAttribute("data-acao", "formato");
   else mountLegacyFormat({ state, api });
   const exportUi = { status: "idle", error: null, revision: null };
@@ -712,8 +660,6 @@ export function mountContexto({ state, api, player, ui = "legacy" }) {
 
   function renderDelivery(project) {
     const approved = project.finalApprovedRevision === project.revision;
-    // Checklist derivado do estado real: atualiza a cada render de projeto.
-    // No studio, "Revisão pronta" é a versão atual aprovada, não qualquer uma.
     const checklist = document.getElementById("deliveryChecklist");
     const items = deliveryChecklist(project).map((item) => itens && item.id === "review" ? { ...item, done: approved } : item);
     checklist.replaceChildren(...items.map((item) => {
@@ -723,14 +669,11 @@ export function mountContexto({ state, api, player, ui = "legacy" }) {
       li.append(item.label);
       return li;
     }));
-    // Export de outra revisão não conta: edição nova volta ao ocioso.
     if (exportUi.status === "done" && exportUi.revision !== project.revision) {
       exportUi.status = "idle";
       exportUi.error = null;
       exportUi.revision = null;
     }
-    // Cadeado da entrega (Task 9): só libera depois de aprovar a prévia atual —
-    // o servidor também recusa export sem aprovação (exportApproved).
     const lock = document.getElementById("deliveryLock");
     lock.textContent = approved
       ? "A entrega vale para a v" + project.revision + ". Se você editar de novo, ela volta a ficar bloqueada até a nova prévia ser aprovada."
@@ -738,11 +681,8 @@ export function mountContexto({ state, api, player, ui = "legacy" }) {
     const badge = document.getElementById("deliveryBadge");
     badge.className = "pill" + (approved ? " pill-ok" : "");
     badge.innerHTML = (approved ? ICON.check : ICON.lock) + "v" + project.revision + (approved ? " aprovada" : " não aprovada");
-    // Studio: a proporção com a resolução de saída, como no chip da faixa.
     document.getElementById("formatLine").textContent = ui === "studio" ? formatChip(project.assembly) : formatLabel(project.assembly);
     document.getElementById("formatOrigin").textContent = formatOrigin(project.assembly);
-    // Estado da conferência: exportar nunca confirma; revisão nova
-    // não herda a confirmação (verificacao.json é por revisão).
     const verificacao = state.get("verificacao");
     const verify = verifyView(project, verificacao);
     const card = document.getElementById("verifyCard");
@@ -774,7 +714,6 @@ export function mountContexto({ state, api, player, ui = "legacy" }) {
     const parts = [!portablePrimary ? nativeView.statusText || view.statusText : view.statusText];
     if (portablePrimary && resolveDelivery) parts.push(nativeView.statusText);
     if (resolveDelivery) parts.push("O .drp depende dos arquivos de mídia originais.");
-    // Legendas indisponíveis: aviso discreto na linha de status; MP4/OTIO seguem intactos.
     if (verificacao?.legendas?.status === "indisponivel") parts.push("Legendas indisponíveis nesta revisão.");
     exportStatus.textContent = parts.filter(Boolean).join(" · ");
     exportStatus.className = "export-" + view.tone;
@@ -797,7 +736,6 @@ export function mountContexto({ state, api, player, ui = "legacy" }) {
     );
   }
 
-  /** Os três itens do studio: título, revisão, disponibilidade e os arquivos que existem. */
   function paintItens(project, verificacao) {
     itens.replaceChildren(...deliveryItems(project, verificacao, deliveryCapabilities, resolveDelivery).map((item) => {
       const li = document.createElement("li");
@@ -844,8 +782,6 @@ export function mountContexto({ state, api, player, ui = "legacy" }) {
     renderDelivery(project);
   }
 
-  // Ajustar dispara trabalho longo no servidor: evita o segundo clique
-  // parecer travado (o servidor cancelaria o anterior).
   function paintAdjust(project) {
     const button = document.getElementById("adjust");
     const view = adjustButtonView(requestAdjust.busy(),
@@ -897,7 +833,7 @@ export function mountContexto({ state, api, player, ui = "legacy" }) {
     let stopped=false;
     async function poll(){
       if(stopped)return;
-      try{const response=await fetch(projectPath("project/resolve-status"),{headers:projectHeaders()});const body=await response.json();if(!stopped&&body.delivery){resolveDelivery=body.delivery;renderDelivery(state.get("project"));}}catch{/* next poll retries */}
+      try{const response=await fetch(projectPath("project/resolve-status"),{headers:projectHeaders()});const body=await response.json();if(!stopped&&body.delivery){resolveDelivery=body.delivery;renderDelivery(state.get("project"));}}catch{}
       if(!stopped)setTimeout(poll,1000);
     }
     setTimeout(poll,500);
@@ -917,15 +853,10 @@ export function mountContexto({ state, api, player, ui = "legacy" }) {
   state.subscribe("project", render);
   state.subscribe("previewBusy", () => render(state.get("project")));
   state.subscribe("operation", () => render(state.get("project")));
-  // Confirmar a conferência devolve o mesmo projeto: só a verificação muda.
   state.subscribe("verificacao", () => { if (state.get("project")) renderDelivery(state.get("project")); });
   render(state.get("project"));
 }
 
-/**
- * Diálogo de formato da legacy: visível (linha + chip) e editável — muda a
- * revisão e invalida prévia/aprovação via /project/settings.
- */
 function mountLegacyFormat({ state, api }) {
   const formatDialog = document.createElement("dialog");
   formatDialog.id = "formatDialog";

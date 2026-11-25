@@ -14,7 +14,6 @@ async function ff(args: string[]): Promise<void> {
   await run("ffmpeg", ["-v", "error", "-y", ...args]);
 }
 
-/** Segmento normalizado como o motor faz no corte duro (libx264 + AAC 48 kHz estéreo). */
 async function segment(dir: string, name: string, seconds: number, hz: number): Promise<string> {
   const out = join(dir, name);
   await ff([
@@ -58,8 +57,6 @@ it("concatena copiando o vídeo dos segmentos e recodifica só o áudio", async 
   );
   expect(JSON.parse(result)).toBeNull();
 
-  // Vídeo por cópia: mesmos pacotes, na mesma ordem. Só o quadro-chave que abre
-  // cada segmento ganha os parâmetros do H.264 (SPS/PPS) em banda, poucos bytes.
   const source = [...await packets(a), ...await packets(b)];
   const output = await packets(out);
   expect(output).toHaveLength(source.length);
@@ -113,7 +110,6 @@ it("se a cópia falhar, cai na concatenação original do motor", async () => {
     "print(json.dumps({'installed': installed, 'result': result, 'calls': calls}))",
   ].join("\n");
   expect(JSON.parse(await python(code))).toEqual({ installed: true, result: null, calls: [18] });
-  // A/B: com DECUPA_CONCAT_REENCODE=1 o motor fica intocado.
   const untouched = await python(
     "import types\nfrom concat_copy import install\nprint(install(types.SimpleNamespace(_concat_hard=lambda *a, **k: None)))",
     { DECUPA_CONCAT_REENCODE: "1" },

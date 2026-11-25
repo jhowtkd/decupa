@@ -5,15 +5,11 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { estado, type EditReservation } from "./edit-reservation.ts";
 import { keepPath, sourceManifestPath } from "./session.ts";
 
-// O id é um nome de pasta, não um identificador de linguagem: espaços, acentos
-// e pontuação são válidos. O roteador já separa o primeiro componente; aqui
-// ficam somente as proteções que impedem sair da Raiz de Projetos.
 export const PROJECT_ID_PATTERN = /^(?!\.{1,2}$)(?!.*[\\/\0])[\s\S]+$/u;
 
 type ProjectRuntime = {
   handle(req: IncomingMessage, res: ServerResponse): Promise<boolean>;
   close(): Promise<void>;
-  /** Operação local ou trabalho pesado aguardando a fila global. */
   isBusy?: () => boolean;
   activity?: () => RuntimeActivity;
   onJevDisabled?: () => void | Promise<void>;
@@ -56,8 +52,6 @@ function projectRequest(url: string | undefined): { id: string; prefix: string; 
 }
 
 async function projectKind(root: string, id: string): Promise<"assembly" | "cleanup" | null> {
-  // `freeStaleName` usa exatamente este carimbo; `.stale-` no nome original
-  // da pasta não transforma o Projeto em lixo histórico.
   if (id.startsWith(".decupa-") && /\.stale-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z(?:-\d+)?$/.test(id)) return null;
   const dir = resolve(root, id);
   if (dirname(dir) !== root) return null;
@@ -73,7 +67,6 @@ export type ProjectRootEntry = {
   id: string;
   displayName: string;
   flow: "montagem" | "limpeza";
-  /** Última alteração de um artefato editorial, não da pasta do Projeto. */
   updatedAt: number;
   reservation: Pick<EditReservation, "nome" | "ultimoSinal"> | null;
   problem?: string;
@@ -104,7 +97,6 @@ async function editorialMtime(
   if (flow === "assembly") {
     if (manifestReadable) candidates.push(join(dir, "project.json"));
   } else {
-    // Sem keep-list, o `stat` abaixo falha e o candidato é ignorado.
     candidates.push(keepPath(dir));
     if (manifestReadable) candidates.push(sourceManifestPath(dir));
   }
@@ -128,8 +120,6 @@ async function projectRootEntry(root: string, id: string, now: () => number, opt
   if (manifest.value) {
     try {
       activity = await projectActivity(dir, id, flow, now, opts);
-      // O Hub não toma a reserva de uma aba do editor. A rota revalida
-      // também para a reserva/revisão que mudar depois deste snapshot.
       if (reservation) activity.actions = { resume: false, cancel: false, export: false };
     } catch { activityProblem = "Não foi possível ler a atividade do Projeto"; }
   }
@@ -157,7 +147,6 @@ async function projectRootEntry(root: string, id: string, now: () => number, opt
   };
 }
 
-/** Lista somente Projetos diretos da Raiz; arquivos auxiliares ficam fora. */
 export async function listProjectRootEntries(root: string, now: () => number = Date.now, opts: HubActivityOptions = {}): Promise<ProjectRootEntry[]> {
   const entries = await readdir(root, { withFileTypes: true });
   const projects = await Promise.all(entries
@@ -168,7 +157,6 @@ export async function listProjectRootEntries(root: string, now: () => number = D
     .sort((left, right) => right.updatedAt - left.updatedAt || left.id.localeCompare(right.id));
 }
 
-/** Registro dos runtimes de Projetos que vivem numa mesma Raiz. */
 export function createProjectRuntimeRegistry(opts: {
   projectsRoot: string;
   createRuntime: ProjectRuntimeFactory;
@@ -202,8 +190,6 @@ export function createProjectRuntimeRegistry(opts: {
       }
       const runtime = await pending;
       if (!runtime || activeRequests.get(id) || runtime.isBusy?.()) continue;
-      // A request may have arrived while close() awaited the runtime promise.
-      // Only remove the entry if it is still the one that expired.
       if (runtimes.get(id) !== pending || (lastUsed.get(id) ?? now()) > now() - idleMs) continue;
       runtimes.delete(id);
       lastUsed.delete(id);

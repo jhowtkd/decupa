@@ -193,14 +193,11 @@ it("preparar monta sozinho: prepare 202 até cenas e prévia atuais", async () =
       if (call.command === "ffmpeg") {
         const dest = call.args[call.args.length - 1]!;
         if (dest.includes("%03d")) {
-          // Extração de frames: um JPEG por segundo solicitado, no padrão de saída.
           const seconds = Number(call.args[call.args.indexOf("-t") + 1]!);
           for (let i = 0; i < seconds; i += 1) {
             await writeFile(dest.replace("%03d", String(i).padStart(3, "0")), `frame-${i}`);
           }
         } else if (isAbsolute(dest)) {
-          // `ffmpeg -hide_banner -encoders` (detecção de hardware) não grava
-          // arquivo: sem o filtro, "-encoders" virava arquivo no cwd do teste.
           await writeFile(dest, "clip");
         }
       }
@@ -368,11 +365,9 @@ it("edit→preview→export: /edit recompila o assembly que preview e export usa
   });
   expect(edited.status).toBe(200);
   const after = await edited.json() as { project: FlowProject };
-  // o assembly da resposta já reflete o corte (não espera o preview):
   const videoAfter = after.project.assembly.tracks
     .find((t) => t.kind === "Video")!.clips.reduce((n, c) => n + c.durationFrames, 0);
   expect(videoAfter).toBeLessThan(videoBefore);
-  // preview e export da revisão editada usam esse assembly:
   expect((await fetch(`${base}/project/preview`, { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ baseRevision: after.project.revision }) })).status).toBe(200);
   const previewed = await (await fetch(`${base}/project`)).json() as { project: FlowProject };
@@ -393,7 +388,6 @@ it("edição concorrente à preparação faz rebase: ready sem perder a correç�
   const speech = join(dir, "fala.mp4");
   await copyFile(join(FIXTURES, "clip.mp4"), speech);
   let speechId = "desconhecida";
-  // Executor lento no áudio (promise controlada); o resto é rápido.
   let audioGate: Promise<void> | null = null;
   let releaseAudio!: () => void;
   const executor: Executor = {
@@ -409,14 +403,11 @@ it("edição concorrente à preparação faz rebase: ready sem perder a correç�
       if (call.command === "ffmpeg") {
         const dest = call.args[call.args.length - 1]!;
         if (dest.includes("%03d")) {
-          // Extração de frames: um JPEG por segundo solicitado, no padrão de saída.
           const seconds = Number(call.args[call.args.indexOf("-t") + 1]!);
           for (let i = 0; i < seconds; i += 1) {
             await writeFile(dest.replace("%03d", String(i).padStart(3, "0")), `frame-${i}`);
           }
         } else if (isAbsolute(dest)) {
-          // `ffmpeg -hide_banner -encoders` (detecção de hardware) não grava
-          // arquivo: sem o filtro, "-encoders" virava arquivo no cwd do teste.
           await writeFile(dest, "clip");
         }
       }
@@ -485,8 +476,6 @@ it("edição concorrente à preparação faz rebase: ready sem perder a correç�
   const sourceId = opened.project.assembly.sources[0]!.id;
   speechId = `${sourceId}:u001`;
 
-  // startApp/ingest may already have cached ASR. Drop it so prepare hits the
-  // audio gate; otherwise M3 (audio overlapped with waveform) races to propose.
   await rm(join(dir, "analysis"), { recursive: true, force: true });
 
   audioGate = new Promise<void>((resolve) => {
@@ -503,7 +492,6 @@ it("edição concorrente à preparação faz rebase: ready sem perder a correç�
     }),
   });
   expect(preparing.status).toBe(202);
-  // A edição passa na frente com o áudio ainda preso no gate.
   await vi.waitFor(async () => {
     const body = await (await fetch(`${base}/project`)).json() as {
       project: { preparation: { status: string; stage?: string } | null };
@@ -519,7 +507,6 @@ it("edição concorrente à preparação faz rebase: ready sem perder a correç�
       action: { type: "correct", sourceId, start: 0, end: 1, text: "tema corrigido" },
     }),
   });
-  // correct alinha em background: 202 com a correção registrada.
   expect(edited.status).toBe(202);
   releaseAudio();
   audioGate = null;

@@ -18,7 +18,6 @@ export interface ReviewUnit {
   id: string;
   text: string;
   kept: boolean;
-  /** segundos de fonte; a página usa para ouvir o trecho sem virar timeline */
   start: number;
   end: number;
   words?: { text: string; start: number; end: number }[];
@@ -41,11 +40,8 @@ export interface ReviewJoin {
   afterUnitId: string;
   incomingUnitId: string;
   removedSeconds: number;
-  /** as últimas palavras antes do corte */
   outgoingTail: string;
-  /** as primeiras depois */
   incomingHead: string;
-  /** instantes de fonte da junção; o player toca ~0,7s de cada lado */
   sourceOut: number;
   sourceIn: number;
   flags: ReviewFlag[];
@@ -170,14 +166,6 @@ function visualInPointFlag(
   };
 }
 
-/**
- * O que a página consome: as unidades em ordem de fonte com o estado de cada
- * uma, mais as junções com o texto dos dois lados.
- *
- * As unidades dropadas vêm junto de propósito — é o que permite restaurar sem
- * ida ao servidor, e é o que faz o marcador colapsado poder mostrar o texto que
- * saiu. Sem isso, restaurar viraria caça ao tesouro entre marcadores idênticos.
- */
 export function buildReview(
   rawPlan: unknown,
   rawIndex: unknown,

@@ -1,6 +1,3 @@
-// Resumo do job e2e para o GITHUB_STEP_SUMMARY: testes que só passaram na
-// segunda tentativa (flaky, ficam registrados) e o p95 medido, que no CI é
-// relatório e não reprova. Uso: node --experimental-strip-types e2e/apoio/resumo-ci.ts
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { REPO } from "./servidor.ts";

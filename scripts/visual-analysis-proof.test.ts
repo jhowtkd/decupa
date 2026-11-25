@@ -17,7 +17,6 @@ it("seleciona amostras determinísticas sem fabricar timestamps", () => {
   expect(sampleFrames([], 3)).toEqual([]);
 });
 
-/** Projeto piloto mínimo: entrevista (speech) + apoio (support), 3s cada. */
 async function pilotProject(dir?: string): Promise<string> {
   const root = dir ?? await mkdtemp(join(tmpdir(), "visual-proof-"));
   await createProject(root, blankProject("proof"));
@@ -48,7 +47,6 @@ async function hashProjectJson(dir: string): Promise<string> {
   return createHash("sha256").update(await readFile(join(dir, "project.json"))).digest("hex");
 }
 
-/** Executor fake: um JPEG por segundo solicitado, sem FFmpeg real. */
 const frameExec: Executor = {
   async run(call) {
     const pattern = call.args.at(-1)!;
@@ -66,7 +64,6 @@ function fullCover(text: string, start = 0, end = 3, confidence = "observed"): s
   });
 }
 
-/** Cliente fake com respostas roteirizadas em ordem de chamada. */
 function fakeClient(responses: string[]) {
   const calls: unknown[][] = [];
   return {
@@ -109,7 +106,6 @@ it("sem --allow-paid só inventaria: zero chamadas, pedido concreto, project.jso
 it("two-pass contabiliza as duas chamadas e não escreve project.json", async () => {
   const dir = await pilotProject();
   const before = await hashProjectJson(dir);
-  // Passada 1: fala incerta (pede detalhe) + apoio observado; passada 2: detalhe da fala.
   const { calls, client } = fakeClient([
     fullCover("talvez entrevista", 0, 3, "uncertain"),
     fullCover("paisagem", 0, 3),
@@ -127,7 +123,6 @@ it("two-pass contabiliza as duas chamadas e não escreve project.json", async ()
   expect(report.sends).toBe(3);
   expect(report.passes).toEqual([2, 1]);
   expect(report.spans.some((span: { text: string }) => span.text === "entrevista detalhada")).toBe(true);
-  // Detalhe denso substitui o panorama, não mistura com ele.
   expect(report.spans.filter((s: { sourceId: string }) => s.sourceId === "fala")
     .map((s: { text: string }) => s.text)).toEqual(["entrevista detalhada", "entrevista detalhada", "entrevista detalhada"]);
   expect(await hashProjectJson(dir)).toBe(before);
@@ -143,19 +138,16 @@ it("sparse subamostra só speech e mantém support a 1 fps", async () => {
     { log: () => undefined, client, exec: frameExec },
   );
   expect(code).toBe(0);
-  // Fala: 3 frames → índices 0 e 2; apoio: 3 frames intactos.
   const countImages = (content: unknown[]): number =>
     content.filter((part) => (part as { type?: string }).type === "image_url").length;
   expect(calls.map(countImages)).toEqual([2, 3]);
   const promptOf = (content: unknown[]): string =>
     (content.find((part) => (part as { type?: string }).type === "text") as { text: string }).text;
-  // Amostrado declara 3s; denso mantém o prompt de 1 fps.
   expect(promptOf(calls[0]!)).toContain("a cada 3 segundos");
   expect(promptOf(calls[0]!)).not.toContain("1 fps");
   expect(promptOf(calls[1]!)).toContain("1 fps");
   const report = JSON.parse(await readFile(out, "utf8"));
   expect(report.framesSent).toBe(5);
-  // Segundos sem imagem não viram observed: [1,2) da fala é lacuna.
   expect(report.spans).toHaveLength(5);
   expect(report.spans.filter((s: { sourceId: string }) => s.sourceId === "fala")
     .map((s: { start: number; end: number }) => [s.start, s.end])).toEqual([[0, 1], [2, 3]]);
@@ -277,13 +269,11 @@ it("recusa --out sobre caminho existente, inclusive links para project.json", as
   const beforeText = await readFile(join(dir, "project.json"), "utf8");
   const { calls, client } = fakeClient([fullCover("x")]);
   const hooks = { log: () => undefined, client, exec: frameExec };
-  // Direto sobre project.json, num braço sem API: a trava é prévia a tudo.
   const direct = await main(
     ["--project", dir, "--out", join(dir, "project.json"), "--arm", "low-effort", "--allow-paid"],
     hooks,
   );
   expect(direct).toBe(1);
-  // Symlink e hardlink para project.json: aliases também recusados.
   await symlink(join(dir, "project.json"), join(dir, "alias.json"));
   const viaLink = await main(
     ["--project", dir, "--out", join(dir, "alias.json"), "--arm", "low-effort", "--allow-paid"],
@@ -296,7 +286,6 @@ it("recusa --out sobre caminho existente, inclusive links para project.json", as
     hooks,
   );
   expect(viaHard).toBe(1);
-  // Braço pago também recusa antes de qualquer chamada.
   const paid = await main(
     ["--project", dir, "--out", join(dir, "project.json"), "--arm", "compact", "--allow-paid"],
     hooks,

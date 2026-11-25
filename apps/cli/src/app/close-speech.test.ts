@@ -40,7 +40,6 @@ async function activeSpeech(dir: string) {
   return { env, runtime };
 }
 
-// O cliente agora é lazy: sem uma transcrição, não há worker para fechar.
 describe("close() não sobe o worker de fala sem transcrição", () => {
   it("montagem", async () => {
     const app = await startApp({ projectDir: await tmp(), port: 0, env: {} });
@@ -60,9 +59,6 @@ describe("close() não sobe o worker de fala sem transcrição", () => {
   });
 });
 
-// O handler de `exit` só roda código síncrono: se o closeSpeech vier depois de
-// um `await`, o worker residente nunca é fechado nesse caminho. A transcrição
-// abaixo ativa o cliente real do runtime compartilhado antes de fechar o app.
 describe("close() fecha o worker residente antes do primeiro await", () => {
   it("montagem legada", async () => {
     const dir = await tmp();
@@ -101,7 +97,6 @@ it("killChildren() fecha o worker de fala de forma síncrona", async () => {
   const { env, runtime } = await activeSpeech(dir);
   const app = await startApp({ projectDir: dir, port: 0, env, speechRuntime: runtime });
   app.killChildren();
-  // O handler de `exit` não pode aguardar a Promise de close().
   expect(closeSpy).toHaveBeenCalledTimes(1);
   await app.close();
 });

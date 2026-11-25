@@ -1,15 +1,12 @@
 export interface BoundaryError {
-  /** Quantas fronteiras da verdade acharam par dentro da tolerância. */
   n: number;
   p50Ms: number;
   p90Ms: number;
   maxMs: number;
   meanMs: number;
-  /** Fronteiras da verdade sem nenhuma predição perto. */
   unmatched: number;
 }
 
-/** Percentil por interpolação de índice mais próximo, sobre lista ordenada. */
 function percentile(sorted: number[], fraction: number): number {
   if (sorted.length === 0) return 0;
   const index = Math.min(
@@ -19,11 +16,6 @@ function percentile(sorted: number[], fraction: number): number {
   return sorted[index]!;
 }
 
-/**
- * Erro de fronteira: para cada tempo em `truth`, a distância até o tempo mais
- * próximo em `predicted`. Fronteiras sem par dentro de `toleranceMs` viram
- * `unmatched` em vez de inflar os percentis com um número arbitrário.
- */
 export function boundaryError(opts: {
   predicted: number[];
   truth: number[];
@@ -40,7 +32,6 @@ export function boundaryError(opts: {
     for (const candidate of predicted) {
       const distance = Math.abs(candidate - target);
       if (distance < best) best = distance;
-      // predicted está ordenado: passou do alvo, só piora daqui.
       if (candidate > target && distance > best) break;
     }
     if (best <= toleranceMs) errors.push(best);

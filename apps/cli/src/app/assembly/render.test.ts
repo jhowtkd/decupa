@@ -14,8 +14,6 @@ import { mediaWork } from "./media-work.ts";
 import { renderAssembly, previewIdentity, toEngineTimeline } from "./render.ts";
 import { validateAssembly } from "./validate.ts";
 
-// Mesmo critério do tests/engine-gold.test.ts: o motor não é clonado no CI,
-// então os renders reais só rodam onde work/video-agent-kit-plugin existe.
 const ENGINE = process.env.VE_PLUGIN_ROOT
   ?? join(resolve(dirname(fileURLToPath(import.meta.url)), "../../../../.."), "work", "video-agent-kit-plugin");
 const temMotor = await access(join(ENGINE, "mcp", "ve_tools", "render.py"))
@@ -68,7 +66,6 @@ it("não trata falha do Executor como sucesso", async () => {
 
 it("falha do render mostra o fim da saída, onde o FFmpeg diz o erro", async () => {
   const dir = await mkdtemp(join(tmpdir(), "assembly-render-"));
-  // Cabeçalho de versão/config longo na frente; o motivo real vem por último.
   const header = "ffmpeg version 9.0.1 configuration: --enable-gpl ".repeat(80);
   const exec = new FakeExecutor({
     code: 2,
@@ -163,22 +160,16 @@ it("concorrentes válido + inválido preservam referência válida (V1)", async 
       return { code: 0, stdout: "ok", stderr: "" };
     },
   };
-  // Atribuído antes de o inválido ser disparado; o executor inválido depende disso.
   let goodRun!: Promise<string>;
   let badRun: Promise<string> | undefined;
   const bad: Executor = {
     async run(call) {
-      // A fila de mídia cobre só o executor: o válido ainda valida e publica
-      // fora dela. O inválido escreve depois que o válido publicou; se vazasse
-      // para dest, seria o último escritor e o probe final o acusaria.
       await goodRun.catch(() => {});
       const work = call.env?.CLAUDE_PROJECT_DIR ?? call.cwd ?? "";
       await writeFile(join(work, "reference.mp4"), "lixo");
       return { code: 0, stdout: "ok", stderr: "" };
     },
   };
-  // O válido entra primeiro e segura a fila de mídia; o inválido passa do
-  // cache (nada publicado ainda) e espera atrás dele na fila.
   try {
     goodRun = renderAssembly(assembly, dir, good);
     await Promise.race([
@@ -187,8 +178,6 @@ it("concorrentes válido + inválido preservam referência válida (V1)", async 
     ]);
     const waitingBefore = mediaWork.waiting;
     badRun = renderAssembly(assembly, dir, bad);
-    // A espera corre contra o próprio render: se ele falhar antes da fila, o
-    // teste mostra o erro real na hora e a rejeição já tem quem a trate.
     await Promise.race([
       vi.waitFor(() => expect(mediaWork.waiting).toBeGreaterThan(waitingBefore), { timeout: 10_000 }),
       badRun.then(() => { throw new Error("render inválido terminou sem entrar na fila"); }),
@@ -197,12 +186,9 @@ it("concorrentes válido + inválido preservam referência válida (V1)", async 
     const [goodResult, badResult] = await Promise.allSettled([goodRun, badRun]);
     expect(goodResult.status).toBe("fulfilled");
     expect(badResult.status).toBe("rejected");
-    // Rejeitado pela validação do artefato, não por outro motivo (ex.: o lixo
-    // gravado fora do diretório de trabalho do render).
     expect(String((badResult as PromiseRejectedResult).reason)).toMatch(/prévia sem integridade/);
   } finally {
     release();
-    // Não deixa render pendente ocupando a fila global para o próximo teste.
     await Promise.allSettled([goodRun, badRun]);
   }
   const dest = join(dir, "rev-1", "reference.mp4");
@@ -380,15 +366,12 @@ it.skipIf(!temMotor)("render segmentado de 12s preserva bordas, voz contínua e 
     const { stdout } = await run("ffprobe", ["-v", "error", ...args, out]);
     return stdout.trim();
   };
-  // Canvas preservado apesar da entrada portrait.
   expect(await probeJson(["-select_streams", "v:0", "-show_entries", "stream=width,height,codec_name", "-of", "csv=p=0"]))
     .toBe("h264,320,240");
-  // Duração dentro de um frame e contagem exata: sem erro acumulado no concat.
   const vDur = Number(await probeJson(["-select_streams", "v:0", "-show_entries", "stream=duration", "-of", "csv=p=0"]));
   expect(Math.abs(vDur - 360 * frame)).toBeLessThan(frame);
   expect(await probeJson(["-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0"]))
     .toBe("360");
-  // Frames imediatamente antes/depois das bordas (média 1x1).
   const avgAt = async (frameNo: number) => {
     const path = join(dir, `seg-${frameNo}.rgb`);
     await run("ffmpeg", ["-v", "error", "-y", "-ss", String(frameNo * frame), "-i", out,
@@ -406,7 +389,6 @@ it.skipIf(!temMotor)("render segmentado de 12s preserva bordas, voz contínua e 
   const red286 = await avgAt(286);
   expect(red286[0]).toBeGreaterThan(150);
   expect(red286[2]).toBeLessThan(80);
-  // Portrait VFR com rotação: bandas no lugar, pillarbox escuro.
   const full91 = join(dir, "seg-91-full.rgb");
   await run("ffmpeg", ["-v", "error", "-y", "-ss", String(91 * frame), "-i", out,
     "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", full91]);
@@ -425,7 +407,6 @@ it.skipIf(!temMotor)("render segmentado de 12s preserva bordas, voz contínua e 
   expect(bar[0]).toBeLessThan(40);
   expect(bar[1]).toBeLessThan(40);
   expect(bar[2]).toBeLessThan(40);
-  // Fala contínua cruzando cortes e intervalos, sem tom do apoio nem do portrait.
   const pcm = join(dir, "voice.pcm");
   await run("ffmpeg", ["-v", "error", "-y", "-ss", "1.2", "-i", out, "-t", "3.0",
     "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", pcm]);

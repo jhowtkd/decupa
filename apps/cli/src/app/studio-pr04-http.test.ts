@@ -1,6 +1,3 @@
-// PR 4 pelo servidor real: a alternância legacy/studio do hub e das Receitas
-// (legacy byte a byte), os ids que os scripts consultam e o que o servidor
-// faz no POST project/rename que o diálogo do studio descreve.
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,7 +16,6 @@ async function sobe(root: string, variante: Variante, extra: Record<string, unkn
   return { app, base: `http://127.0.0.1:${app.port}` };
 }
 
-/** A identidade local vem do usuário do sistema: o teste não a fixa, só exige que algo tenha entrado. */
 function usuarioDe(servido: string): string {
   const nome = /<span class="user-name">([^<]+)<\/span>/.exec(servido)?.[1];
   expect(nome, "nome do usuário no hub servido").toBeTruthy();
@@ -27,7 +23,6 @@ function usuarioDe(servido: string): string {
   return nome!;
 }
 
-/** O que sendProjectRootPage faz com o hub num servidor sem acervo nem Drive. */
 function hubEsperado(html: string, usuario: string): string {
   return html
     .replace("__DECUPA_USER__", () => usuario)
@@ -49,7 +44,6 @@ it("legacy: o hub, as Receitas e as CSS do studio são os de hoje, byte a byte",
     expect((await fetch(`${base}/templates/`)).status).toBe(200);
     expect((await fetch(`${base}/hub/studio.css`)).status).toBe(404);
     expect((await fetch(`${base}/templates/studio.css`)).status).toBe(404);
-    // A CSS comum segue servida.
     expect((await fetch(`${base}/hub/page.css`)).status).toBe(200);
     expect((await fetch(`${base}/templates/page.css`)).status).toBe(200);
   } finally {
@@ -121,7 +115,6 @@ it("legacy: as Receitas de projeto único também são as de hoje", async () => 
   }
 });
 
-/** Ids que um script consulta: `$("id")` e getElementById("id"). */
 function idsConsultados(fonte: string): string[] {
   const ids = new Set<string>();
   for (const m of fonte.matchAll(/(?:\$|getElementById)\(\s*["']([A-Za-z][\w-]*)["']\s*\)/g)) ids.add(m[1]!);
@@ -138,7 +131,6 @@ it("estático: hub/studio.html e templates/studio.html têm os ids que os script
   const templatesStudio = await ler("templates/studio.html");
   expect(hubJs.filter((id) => !idsDoHtml(hubStudio).has(id)), "ids do hub/page.js ausentes no studio").toEqual([]);
   expect(templatesJs.filter((id) => !idsDoHtml(templatesStudio).has(id)), "ids do templates/page.js ausentes no studio").toEqual([]);
-  // Os ids da legacy também seguem no studio (mesmo script, mesmo contrato).
   const hubLegacy = idsDoHtml(await ler("hub/page.html"));
   expect([...hubLegacy].filter((id) => !idsDoHtml(hubStudio).has(id)), "ids do hub legacy ausentes no studio").toEqual([]);
   expect(hubStudio).toContain('href="/settings"');
@@ -149,7 +141,6 @@ it("estático: hub/studio.html e templates/studio.html têm os ids que os script
   expect(hubStudio).toContain('src="/hub/page.js"');
 });
 
-/** Raiz com um projeto cuja prévia e aprovação valem na revisão atual. */
 async function seedAprovado() {
   const root = await mkdtemp(join(tmpdir(), "studio-pr04-rename-"));
   const dir = join(root, "alpha");
@@ -187,11 +178,9 @@ it.each(VARIANTES)("%s: POST project/rename sobe a revisão em 1, zera prévia e
     expect(depois.project.finalApprovedRevision).toBeNull();
     expect(depois.undoRevision ?? null).toBeNull();
 
-    // Revisão velha: 409 e nada muda.
     const velha = await post("project/rename", { nome: "Outro", baseRevision: antes.project.revision });
     expect(velha.status).toBe(409);
     expect((await ler()).project.revision).toBe(depois.project.revision);
-    // Nome vazio: 400.
     expect((await post("project/rename", { nome: "  ", baseRevision: depois.project.revision })).status).toBe(400);
   } finally {
     await app.close();

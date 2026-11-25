@@ -1,13 +1,6 @@
 /** @param {string} id @returns {number} */
 const numberOf = (id) => Number(id.slice(1));
 
-/**
- * Ids mantidos → a string que o `--keep` do motor consome.
- *
- * Guarda o id de fim, nunca o número: reconstruir como `"u" + padStart(3)`
- * quebraria em silêncio acima de 999 unidades — uma aula de duas horas chega
- * lá — e produziria uma faixa que corta no lugar errado sem erro nenhum.
- */
 /** @param {string[]} ids @returns {string} */
 export function keepListFrom(ids) {
   /** @type {string[]} */
@@ -28,8 +21,6 @@ export function keepListFrom(ids) {
   return ranges.join(" ");
 }
 
-/** A string do `--keep` → os ids que ela cobre. A largura do zero-padding vem
- *  do próprio id recebido, não de um 3 fixo. */
 /** @param {string} list @returns {string[]} */
 export function expandKeepList(list) {
   /** @type {string[]} */

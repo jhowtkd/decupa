@@ -129,8 +129,6 @@ it("publica no GET quando o processo caiu depois de gravar o estado final", asyn
   expect(await (await fetch(`${base}/api/media`)).json()).toHaveLength(1);
 });
 
-// A falha de gravação é simulada com uma pasta somente leitura (`chmod`), que o
-// Windows não aplica a diretórios; nas outras plataformas o caso roda inteiro.
 it.skipIf(process.platform === "win32")("descarta o hash e o parcial quando a gravação do estado falha", async () => {
   const root = await mkdtemp(join(tmpdir(), "media-state-failure-"));
   const input = await readFile(join(FIXTURES, "clip.mp4"));
@@ -286,8 +284,6 @@ it("guarda a resposta final para uma retomada depois de resposta perdida", async
   expect(await state.json()).toMatchObject({ mediaId: sha256, estado: "ready" });
 });
 
-// A falha de gravação é simulada com uma pasta somente leitura (`chmod`), que o
-// Windows não aplica a diretórios; nas outras plataformas o caso roda inteiro.
 it.skipIf(process.platform === "win32")("mantém a recuperação quando o registro durável falha antes da publicação", async () => {
   const root = await mkdtemp(join(tmpdir(), "media-completion-failure-"));
   const input = await readFile(join(FIXTURES, "clip.mp4"));
@@ -440,17 +436,11 @@ it("registra erro da limpeza periódica sem rejeição não tratada", async () =
   });
   await rm(join(root, ".tmp"), { recursive: true, force: true });
   await vi.advanceTimersByTimeAsync(1);
-  // O timer dispara com o relógio falso, mas o erro vem de um `readdir` real:
-  // ele chega pelo disco, não pela fila de microtarefas. Espera de verdade.
   vi.useRealTimers();
   await vi.waitFor(() => expect(errors).toHaveLength(1));
   await runtime.close();
 });
 
-// Dois processos `decupa` com o mesmo DECUPA_MEDIA_ROOT: cada um tem o próprio
-// hash em memória. Se A reaproveitasse o seu depois de B gravar uma parte, o
-// tamanho em disco bateria com o estado e a Mídia seria publicada com um id
-// que não é o SHA-256 do arquivo.
 it("dois runtimes na mesma raiz alternando partes publicam o SHA-256 real", async () => {
   const root = await mkdtemp(join(tmpdir(), "media-two-runtimes-"));
   const clip = await readFile(join(FIXTURES, "clip.mp4"));

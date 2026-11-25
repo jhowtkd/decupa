@@ -15,10 +15,8 @@ export function brollCandidates(project:Project):BrollCandidate[] {
     spans.forEach((first,i)=>{
       let endFrame=Math.round(first.start*fps);
       const limit=Math.round((first.start+3)*fps), ids:string[]=[],texts:string[]=[];
-      // Índice em vez de slice: copiar o resto da lista a cada trecho era O(N²).
       for(let j=i;j<spans.length;j++) {
         const span=spans[j]!;
-        // A cobertura precisa ser contígua nos frames que o render realmente usa.
         if(Math.round(span.start*fps)!==endFrame || endFrame>=limit) break;
         ids.push(span.id);texts.push(span.text);
         endFrame=Math.min(limit,Math.round(span.end*fps));
@@ -29,7 +27,6 @@ export function brollCandidates(project:Project):BrollCandidate[] {
   return result;
 }
 
-/** Candidatos e catálogo visual calculados uma vez para várias chamadas de candidateSupport. */
 export type BrollIndex={byId:Map<string,BrollCandidate>;catalog:Map<string,VisualSpan>};
 
 export function brollIndex(project:Project,candidates=brollCandidates(project)):BrollIndex {
@@ -61,7 +58,6 @@ export async function selectBroll(project:Project,proposal:Proposal,context:Asse
   const next=structuredClone(proposal),fps=project.assembly.fps.num/project.assembly.fps.den;
   const report=next.decisionReport??{mode:context.mode,status:"not-run" as const,model:context.client?context.model:null,elapsedMs:0,cuts:[]};
   next.decisionReport=report;report.supports=[];
-  // Apoio anterior pertence à revisão humana, mesmo se o gerador o omitiu.
   for(const scene of next.scenes) {
     const previous=project.scenes.find(s=>s.id===scene.id);
     if(previous?.support.length) scene.support=structuredClone(previous.support);

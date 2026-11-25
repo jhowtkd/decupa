@@ -10,7 +10,6 @@ import type { Executor } from "../pipeline.ts";
 import { describeSource, normalizeCompactSpans, sanitizeProviderKey, VISUAL_PROMPT, VISUAL_PROMPT_SPARSE, type VisualMetric } from "./model.ts";
 import { fixtureAssembly } from "./fixture.ts";
 
-/** Identidade fake: clientes injetados precisam dela para usar cache persistente. */
 const TEST_IDENTITY = { model: "test-model", providerKey: "test-provider" };
 
 async function findJsonFiles(root: string): Promise<string[]> {
@@ -34,7 +33,6 @@ async function speechSource(dir: string, durationSeconds = 3) {
   };
 }
 
-/** Escreve um JPEG por segundo solicitado, no padrão de saída do FFmpeg. */
 const frameExecutor: Executor = {
   async run(call) {
     const pattern = call.args[call.args.length - 1]!;
@@ -182,23 +180,19 @@ it("segunda janela recebe frames distintos e soma a origem uma vez", async () =>
     client,
     exec: windowMarkerExec(seen),
   });
-  // 3 janelas, cada uma com seus frames — nunca o proxy inteiro.
   expect(seen.args).toHaveLength(3);
   expect(new Set(payloads).size).toBe(3);
   expect(spans).toHaveLength(3);
-  // Segunda janela: origem 20 somada uma vez (1 local + 19), sem dupla soma.
   const second = spans.filter((span) => span.start >= 20 && span.start < 40);
   expect(second.map((span) => [span.start, span.end])).toEqual([[20, 21]]);
   const midPrompt = prompts.find((p) => p.includes("[20, 40)"));
   expect(midPrompt).toContain("[20, 40)");
   expect(midPrompt).toContain("origem 0");
-  // Última janela parcial: recorte [39, 45), não [40, 45) sem contexto.
   const last = seen.args.find((args) => args[args.indexOf("-ss") + 1] === "39")!;
   expect(last[last.indexOf("-ss") + 1]).toBe("39");
   expect(last[last.indexOf("-t") + 1]).toBe("6");
 });
 
-/** Resposta com cobertura total da janela pedida, por texto distinto. */
 function fullWindowClient(counter: { calls: number }, failOn: { interval?: string }) {
   return {
     ...TEST_IDENTITY,
@@ -242,7 +236,6 @@ it("retomada reaproveita janelas prontas e não reenvia", async () => {
     client,
     exec: windowMarkerExec(seen),
   });
-  // Janela do meio falhou: só ela é reenviada.
   expect(counter.calls - before).toBe(1);
   expect(spans).toHaveLength(3);
 });
@@ -256,8 +249,6 @@ it("respostas complementares conservam ambos os trechos", async () => {
     ...TEST_IDENTITY,
     async send() {
       calls += 1;
-      // Mesma posição (item 0) nas duas respostas: o ID posicional repete,
-      // mas os intervalos são complementares e ambos precisam sobreviver.
       const span = mode === "first"
         ? { start: 0, end: 2, text: "anterior" }
         : { start: 2, end: 3, text: "faltante" };
@@ -272,14 +263,12 @@ it("respostas complementares conservam ambos os trechos", async () => {
   mode = "missing";
   const before = calls;
   const second = await describeSource(source, dir, new AbortController().signal, deps);
-  // A janela parcial não valeu como concluída: foi pedida de novo.
   expect(calls - before).toBe(1);
   expect(second.map((span) => [span.start, span.end, span.text])).toEqual([
     [0, 2, "anterior"],
     [2, 3, "faltante"],
   ]);
   expect(new Set(second.map((span) => span.id)).size).toBe(second.length);
-  // Terceira execução reutiliza o cache completo sem outra chamada.
   const cached = await describeSource(source, dir, new AbortController().signal, deps);
   expect(calls - before).toBe(1);
   expect(cached.map((span) => [span.start, span.end, span.text])).toEqual([
@@ -324,15 +313,11 @@ it("resposta parcial atrasada não sobrescreve cache completo publicado durante 
   };
   const deps = { coordinator, exec: frameExecutor };
 
-  // A finishes local extraction, then waits on network with the CPU slot free.
   const delayedA = describeSource(source, dir, new AbortController().signal, { ...deps, client: clientA });
   await firstRequestStarted;
-  // B uses the released CPU slot and publishes a complete cache entry.
   const completeB = await describeSource(source, dir, new AbortController().signal, { ...deps, client: clientB });
   expect(completeB.map((span) => [span.start, span.end, span.text])).toEqual([[0, 3, "complete B"]]);
 
-  // A resumes with a partial answer twice (original + one repair) and must
-  // preserve B's newer full coverage when it publishes its own cache result.
   releaseFirstRequest(partialResponse);
   await delayedA;
   const cached = await describeSource(source, dir, new AbortController().signal, { ...deps, client: clientB });
@@ -390,7 +375,6 @@ it("publicações concorrentes de respostas complementares preservam cobertura e
   await requestAStarted;
   const pendingB = describeSource(source, dir, new AbortController().signal, { ...deps, client: clientB });
   await requestBStarted;
-  // Both callers observed an empty cache before either network response can publish.
   releaseA(aPartial);
   releaseB(bPartial);
   await Promise.all([pendingA, pendingB]);
@@ -403,7 +387,6 @@ it("publicações concorrentes de respostas complementares preservam cobertura e
     expect(intervals[index - 1]?.[1]).toBe(intervals[index]?.[0]);
   }
   expect(new Set(cached.map((span) => span.id)).size).toBe(cached.length);
-  // A final call is a cache hit: each client made only its original + repair request.
   expect(callsA).toBe(2);
   expect(callsB).toBe(2);
 });
@@ -416,7 +399,6 @@ it("janela que volta sem algum segundo é pedida de novo, apontando os segundos 
     ...TEST_IDENTITY,
     async send(content: unknown[]) {
       requests.push(content);
-      // Primeira resposta pula o último segundo; a correção cobre tudo.
       const end = requests.length === 1 ? 2 : 3;
       return JSON.stringify({
         spans: [{ id: "local-0", start: 0, end, text: "mesa", confidence: "observed", tags: [] }],
@@ -651,13 +633,10 @@ it("recheca cache visual depois de esperar a cota e evita extração/modelo", as
       const waiters = JSON.parse(await readFile(join(coordinatorDir, "waiters.json"), "utf8")) as unknown[];
       enteredQueue = waiters.length > 0;
     } catch {
-      // Wait for the initial cache miss to enter the CPU queue.
     }
     if (!enteredQueue) await new Promise((resolve) => setTimeout(resolve, 10));
   }
   expect(enteredQueue).toBe(true);
-  // This independent caller fills the shared, validated cache after the queued
-  // caller's initial miss and before CPU becomes available.
   await describeSource(source, dir, new AbortController().signal, deps);
   release();
   await blocker;
@@ -700,7 +679,6 @@ it("describeSource propaga prioridade interativa para a fila de CPU", async () =
       priorities = queued.map((waiter) => waiter.priority);
       if (priorities.includes("interactive")) break;
     } catch {
-      // Wait for describeSource to perform its cache miss and queue extraction.
     }
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
@@ -816,7 +794,6 @@ it("normaliza spans compactos em células de até 1s sem inventar cobertura", ()
     .toEqual([[19, 20], [20, 21], [21, 22], [22, 22.4]]);
   expect(normalizeCompactSpans([{ ...span, confidence: "uncertain" }])
     .every((s) => s.confidence === "uncertain")).toBe(true);
-  // Lacuna na resposta permanece lacuna: nada preenche [1, 2).
   const gappy = normalizeCompactSpans([
     { ...span, start: 0, end: 1 },
     { ...span, start: 2, end: 3 },
@@ -839,7 +816,6 @@ it("perfil compact preserva ação breve entre trechos estáticos", async () => 
       return respond();
     },
   };
-  // Diretórios separados: até a Task 3 o perfil não compõe a chave de cache.
   const compactDir = await mkdtemp(join(tmpdir(), "assembly-model-compact-"));
   const compactSource = await speechSource(compactDir, 6);
   const spans = await describeSource(compactSource, compactDir, new AbortController().signal, {
@@ -856,7 +832,6 @@ it("perfil compact preserva ação breve entre trechos estáticos", async () => 
     [5, 6, "entrevista estática"],
   ]);
   expect(prompts.join("\n")).toContain("Agrupe intervalos consecutivos");
-  // Baseline intacto: sem perfil, intervalos multi-segundo não são fatiados.
   const baselineDir = await mkdtemp(join(tmpdir(), "assembly-model-baseline-"));
   const baselineSource = await speechSource(baselineDir, 6);
   const baseline = await describeSource(baselineSource, baselineDir, new AbortController().signal, {
@@ -890,8 +865,6 @@ it("janela final fracionária publica só o trecho solicitado", async () => {
     exec: frameExecutor,
     profile: "compact",
   });
-  // Janela {start:20, end:20.4, fetchStart:19}: origem somada uma vez, fim
-  // fracionário preservado, sem inventar [20,21].
   const tail = spans.filter((s) => s.start >= 20);
   expect(tail).toHaveLength(1);
   expect(tail[0]?.start).toBe(20);

@@ -37,22 +37,7 @@ export const FILLER_MIN_GAP_SECONDS: Readonly<Record<FillerFlow, number>> = {
 };
 
 export const FILLER_MECHANIC_VERSION: Readonly<Record<FillerFlow, string>> = {
-  // T2 incrementa esta versão sempre que mudar snap, clamp ou merge dos cortes.
   montagem: "montagem:2",
-  // O motor corta só os spans por palavra que o app envia (drop_filler_spans).
-  // Formato: limpeza:spans.r<revisão>@<pin, 7 hex>+<sha256, 12 hex>. O sufixo
-  // vem do commit pinado do motor (const PIN em scripts/setup.mjs) e do
-  // scripts/engine/local-engine.patch inteiro, com quebras de linha em LF:
-  // qualquer mudança no patch, citando filler_span ou não (limite mínimo de
-  // clipe, render), ou no pin muda o valor. fillers.mechanic.test.ts recalcula
-  // os dois: mudou, o teste falha até esta versão mudar junto, e ensaio ouvido
-  // com a versão anterior deixa de valer para o mecanismo novo.
-  // Fora do vínculo: o código deste pacote (snap, clamp e merge dos cortes), os
-  // spans que o app envia, patches que o setup não aplica (assembly-*.patch,
-  // pt-br-lexicon.patch), requirements.lock.txt e o ffmpeg/encoder do ambiente.
-  // Regra manual: mudança nessa lista que altere o que é cortado ou onde o corte
-  // cai sobe <revisão> no mesmo PR (r1 → r2), sem esperar o teste, e exige nova
-  // escuta humana antes de reaproveitar qualquer ensaio.
   limpeza: "limpeza:spans.r1@d9fe300+96e4e5055b5f",
 };
 
@@ -61,7 +46,6 @@ export function normalizeFillerText(text: string): string {
     .replace(/^[\p{P}\p{S}]+|[\p{P}\p{S}]+$/gu, "");
 }
 
-/** Zero em caches antigos também representa palavra sem score do alinhador. */
 export function isFillerAligned(confidence: number | null | undefined): boolean {
   return typeof confidence === "number" && Number.isFinite(confidence) && confidence > 0;
 }
@@ -77,8 +61,6 @@ function num(value: number, field: string): number {
 }
 
 function hasGap(later: number, earlier: number, minimum: number): boolean {
-  // 182,545 − 182,525 pode virar 0,01999999999998. A tolerância só cobre
-  // arredondamento IEEE, sem aceitar uma folga perceptivelmente menor.
   const roundoff = 2 * Number.EPSILON * Math.max(1, Math.abs(later), Math.abs(earlier));
   return later - earlier + roundoff >= minimum;
 }
@@ -87,8 +69,6 @@ function abstention(words: FillerToken[], category: FillerCategory, minGapSecond
   if (words.some(word => !word.aligned)) return "tempo estimado sem alinhamento";
   if (words.some(word => word.start < 0 || word.end <= word.start)) return "intervalo de palavra inválido";
   const first = words[0]!, last = words.at(-1)!;
-  // Só as fronteiras externas do grupo importam: todas as ocorrências
-  // anteriores da repetição saem juntas, e a última fica fora do grupo.
   if ((first.prevEnd !== null && !hasGap(first.start, first.prevEnd, minGapSeconds))
     || (last.nextStart !== null && !hasGap(last.nextStart, last.end, minGapSeconds))) return "fronteira sem corredor livre";
   if (words.some((word, i) => i > 0 && word.start < words[i - 1]!.end)) return "palavras sobrepostas";
@@ -126,7 +106,6 @@ export function classifyFillers(tokens: FillerToken[], auto: ReadonlySet<FillerC
   }
   for (const unit of units.values()) {
     const text = unit.map(word => normalizeFillerText(word.text)).join(" ");
-    // Um recorte parcial de unidade nunca basta para declará-la só cacoete.
     if (unit.length === unit[0]!.unitWordCount && (FILLERS_UNIT_ONLY_PT.has(text)
       || unit.every(word => FILLERS_UNIT_ONLY_PT.has(normalizeFillerText(word.text))))) {
       emit(unit, "unit_only_filler", "unidade inteira feita de cacoete");
@@ -136,8 +115,6 @@ export function classifyFillers(tokens: FillerToken[], auto: ReadonlySet<FillerC
     const first = tokens[i]!;
     if (consumed.has(first.wordId)) continue;
     const text = normalizeFillerText(first.text);
-    // Partícula pura não tem ocorrência a manter: cada hesitação continua
-    // sendo sua própria candidata, inclusive quando se repete na frase.
     if (FILLERS_HARD_PT.has(text)) {
       emit([first], "hesitation", "partícula pura de hesitação");
       continue;
@@ -151,8 +128,6 @@ export function classifyFillers(tokens: FillerToken[], auto: ReadonlySet<FillerC
     }
     if (end > i) {
       emit(tokens.slice(i, end), "repetition", "repetição consecutiva só com espaço; manter a última");
-      // A última fica preservada pela regra de repetição. Somente palavras
-      // que aparecem no candidato entram em consumed; hesitações vêm antes.
       i = end;
       continue;
     }

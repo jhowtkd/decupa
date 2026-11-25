@@ -35,10 +35,6 @@ function replaceBusy(error: unknown): boolean {
 }
 
 export type PublishOptions = {
-  /**
-   * fsync do temporário antes do rename, e da pasta depois: uma queda de
-   * energia logo após publicar não deixa o arquivo vazio ou truncado.
-   */
   durable?: boolean;
 };
 
@@ -53,7 +49,6 @@ async function writeSynced(path: string, payload: string): Promise<void> {
 }
 
 async function syncDir(path: string): Promise<void> {
-  // Windows não abre pasta para fsync: best-effort.
   try {
     const handle = await open(path, "r");
     try {
@@ -62,7 +57,6 @@ async function syncDir(path: string): Promise<void> {
       await handle.close();
     }
   } catch {
-    // Sem fsync de pasta, o rename já está no journal do sistema de arquivos.
   }
 }
 
@@ -81,8 +75,6 @@ export async function publishAtomic(path: string, payload: string, opts: Publish
       } catch (error) {
         last = error;
         if (!replaceBusy(error)) throw error;
-        // Windows cannot rename-over a destination that is open (antivirus
-        // or a concurrent reader). Overwrite in place, then retry rename.
         try {
           await write(path, payload);
           await unlink(tmp).catch(() => undefined);

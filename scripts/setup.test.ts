@@ -7,8 +7,6 @@ import { expect, it } from "vitest";
 
 async function fixture(prefix: string) {
   const root = await mkdtemp(join(tmpdir(), prefix));
-  // Em macOS o tmpdir vive sob /var -> /private/var; os caminhos retornados
-  // por findNpmCli seguem o realpath, então as expectativas usam realRoot.
   const realRoot = await realpath(root);
   const create = async (path: string, content = "") => {
     await mkdir(dirname(path), { recursive: true });
@@ -84,10 +82,8 @@ it("o bundle real traz drop_filler_spans e o aviso aparece só em motor antigo p
   const log = console.log;
   console.log = (...args: unknown[]) => { logs.push(args.join(" ")); };
   try {
-    // Motor já instalado e íntegro: nada a avisar.
     await expect(installEngineOrKeep(root)).resolves.toBe("installed");
     expect(logs.join("\n")).not.toMatch(/drop_filler_spans/);
-    // Motor de uma instalação anterior (sem o trecho): preservado, com aviso do recuo para hard.
     const original = await readFile(condense, "utf8");
     await writeFile(condense, original.replaceAll("drop_filler_spans", "drop_filler_removed"));
     await expect(installEngineOrKeep(root)).resolves.toBe("kept");
@@ -149,8 +145,6 @@ it("findNpmCli: usa também o diretório do execPath sem realpath", async () => 
   await mkdir(join(root, "bin"), { recursive: true });
   const nodeExe = join(root, "bin/node");
   await symlink(realNode, nodeExe);
-  // Candidato existe apenas sob o diretório do symlink (/opt/homebrew/bin),
-  // não sob o diretório realpath'ado (Cellar).
   const cli = join(root, "lib/node_modules/npm/bin/npm-cli.js");
   await create(cli);
   const { findNpmCli } = await import("./setup.mjs");

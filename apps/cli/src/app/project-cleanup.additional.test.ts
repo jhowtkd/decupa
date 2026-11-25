@@ -108,8 +108,6 @@ it.each(["new external reference", "new cleanup file", "new in-progress work"] a
     if (change === "new external reference") {
       projectB = join(f.projectsRoot, "other");
       await mkdir(projectB, { recursive: true });
-      // O Projeto B existe no escopo reconciliado, embora seu pacote histórico
-      // só passe a referenciar esta mídia depois que o plano de A foi criado.
       await createProject(projectB, blankProject("other-project"));
     }
     const plan = await planProjectCleanup(f.projectDir, f.opts);
@@ -194,14 +192,12 @@ it("recovers an interrupted multi-item cleanup idempotently and preserves its re
   await writeFile(join(journalDir, "two.jsonl"), "second journal");
   const plan = await planProjectCleanup(f.projectDir, f.opts);
 
-  // Force a failure after one item has moved so reconciliation must inspect progress on disk.
   renameFailure.calls = 0;
   renameFailure.rollbackCalls = 0;
   renameFailure.failAt = 2;
   renameFailure.rollbackFailAt = 1;
   await expect(confirm(plan.planId, f.projectDir, f.opts)).rejects.toThrow(/interrupted/i);
   expect(renameFailure.calls).toBe(2);
-  // A failed in-process rollback must leave a durable transaction for boot recovery.
   expect.soft(renameFailure.rollbackCalls).toBe(1);
   await expect(f.ledger.references(mediaKey(f.sha))).rejects.toBeInstanceOf(CleanedResourceError);
   await expect(withResourceWork(f.projectDir, "render", [{ sha256: f.sha }], async () => undefined))
@@ -249,9 +245,7 @@ it("continues boot reconciliation past an unrecoverable staging transaction", as
     return file;
   }
 
-  // Destination occupancy makes this transaction impossible to restore.
   const blockedTx = await writeStaging(f.projectDir, blockedId, f.sourcePath, blockedTrash, [mediaKey(f.sha)]);
-  // The second project is recoverable and must still be processed after the first failure.
   const recoveredDir = join(f.projectsRoot, "two");
   const recoveredPath = join(recoveredDir, "imports", "source.mp4");
   const recoveredTrash = join(recoveredDir, ".decupa", "cleanup-trash", recoveredId, "0");
@@ -278,7 +272,6 @@ it("treats durable release receipts as authoritative over a stale ledger snapsho
   await f.ledger.withCleanupLock(async release => release(f.projectDir, [key]));
   const releaseReceipt = join(f.root, ".decupa", "resource-releases", `${createHash("sha256").update(f.projectDir).digest("hex")}.json`);
   await expect(readFile(releaseReceipt, "utf8")).resolves.toContain(key);
-  // Simulate a crash after deleting the receipt and before rewriting references.json.
   await rm(releaseReceipt);
 
   await f.ledger.reconcile();

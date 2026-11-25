@@ -14,24 +14,14 @@ import {
   type TriageModel,
 } from "@decupa/triage";
 
-/** Teto de cada janela: ~10 min de vídeo com as unidades do trecho. */
 export const WINDOW_MAX_SECONDS = 600;
-/** Piso: abaixo disso o prompt repetido custa mais que o vídeo. */
 const WINDOW_MIN_SECONDS = 60;
-/** O encode de um trecho não sai exatamente proporcional ao todo. */
 const WINDOW_SIZE_MARGIN = 0.8;
-/** Folga em volta das unidades da janela: o vídeo começa um pouco antes da
- *  primeira fala e termina um pouco depois da última, e nada além disso. */
 export const WINDOW_PAD_SECONDS = 1;
-/** Quantas vezes uma janela que estourou o teto é repartida antes de recusar. */
 export const WINDOW_MAX_REPLANS = 3;
-/** Margem sobre a razão real (teto / tamanho recortado) ao repartir: o
- *  encode do trecho menor também não sai exatamente proporcional. */
 const REPLAN_MARGIN = 0.85;
-/** Teto de uma janela em bytes brutos (o teto de payload é em base64). */
 const RAW_CAP_BYTES = MAX_VIDEO_PAYLOAD_BYTES * 3 / 4;
 
-/** Trecho `[start, end)` do vídeo e as unidades que começam nele. */
 export interface TriageWindow {
   index: number;
   start: number;
@@ -47,7 +37,6 @@ export type CutWindow = (
   signal?: AbortSignal,
 ) => Promise<void>;
 
-/** Duração do vídeo pelo índice: a declarada, ou o fim da última unidade. */
 function sourceDuration(index: SpeechIndex): number {
   const lastEnd = Math.max(...index.units.map((u) => u.end));
   return index.sourceDurationSeconds > 0 ? Math.max(index.sourceDurationSeconds, lastEnd) : lastEnd;
@@ -55,13 +44,6 @@ function sourceDuration(index: SpeechIndex): number {
 
 type WindowSpan = Omit<TriageWindow, "index">;
 
-/**
- * Agrupa unidades contíguas em janelas de até `target` segundos de span. O
- * span conta o silêncio entre unidades do mesmo grupo (é vídeo enviado), então
- * uma pausa longa abre outra janela em vez de ser carregada. Uma unidade maior
- * que o alvo fica sozinha na janela dela. Cada janela vai da primeira à última
- * unidade, com `WINDOW_PAD_SECONDS` de folga, limitada a [0, duration].
- */
 function packUnits(units: SpeechIndex["units"], target: number, duration: number): WindowSpan[] {
   const ordered = [...units].sort((a, b) => a.start - b.start);
   const windows: WindowSpan[] = [];
@@ -92,16 +74,6 @@ function packUnits(units: SpeechIndex["units"], target: number, duration: number
   return windows;
 }
 
-/**
- * Janelas só quando o vídeo inteiro passa do teto de payload; vídeo curto
- * continua numa chamada só (`null`). As janelas cobrem as UNIDADES, não o
- * silêncio (ver `packUnits`): o trecho calado entre janelas não é enviado, e é
- * ele que estourava o teto de payload numa gravação deixada rodando.
- *
- * O alvo de duração sai do bitrate MÉDIO do arquivo. Um trecho com bitrate
- * acima da média ainda pode passar do teto depois de recortado: quem recorta
- * (`prepareTriageWindows`) mede e reparte esse trecho.
- */
 export function planTriageWindows(index: SpeechIndex, videoBytes: number): TriageWindow[] | null {
   if (base64Bytes(videoBytes) <= MAX_VIDEO_PAYLOAD_BYTES) return null;
   if (index.units.length === 0) return null;
@@ -112,10 +84,6 @@ export function planTriageWindows(index: SpeechIndex, videoBytes: number): Triag
   return packUnits(index.units, target, duration).map((w, i) => ({ index: i, ...w }));
 }
 
-/**
- * Bloco de unidades da janela com os tempos contados do início do trecho,
- * porque o vídeo anexado é só o trecho.
- */
 export function windowUnitsBlock(index: SpeechIndex, window: TriageWindow, total: number): string {
   const wanted = new Set(window.unitIds);
   const units = index.units
@@ -128,7 +96,6 @@ export function windowUnitsBlock(index: SpeechIndex, window: TriageWindow, total
   return `${header}\n\n${buildUnitsBlock({ ...index, units })}`;
 }
 
-/** Recorta e reencoda o trecho com os parâmetros do proxy de triagem. */
 export const defaultCutWindow: CutWindow = async (src, dst, startSeconds, durationSeconds, signal) => {
   if (signal?.aborted) throw new CancelledError();
   const code = await new Promise<number>((resolve) => {
@@ -143,7 +110,6 @@ export const defaultCutWindow: CutWindow = async (src, dst, startSeconds, durati
     child.on("close", (c) => resolve(c ?? 1));
     child.on("error", () => resolve(1));
   });
-  // O ffmpeg morto pelo cancelar também sai com código != 0: não é falha do recorte.
   if (signal?.aborted) throw new CancelledError();
   if (code !== 0) throw new Error(`não consegui recortar o trecho da triagem em ${dst} (ffmpeg código ${code})`);
 };
@@ -151,22 +117,9 @@ export const defaultCutWindow: CutWindow = async (src, dst, startSeconds, durati
 export interface PreparedWindow extends TriageWindow {
   videoPath: string;
   unitsBlock: string;
-  /** Entra na chave de cache: cada trecho tem a sua resposta. */
   key: string;
 }
 
-/**
- * Gera (ou reusa) o vídeo de cada janela em `outDir/triage_windows`. O nome
- * leva o sha do vídeo leve, então trecho de outro vídeo nunca é reusado; e a
- * escrita é parcial + rename, como os proxies.
- *
- * Todas as janelas são recortadas e medidas ANTES da primeira chamada paga.
- * Uma janela de várias unidades que passa do teto (bitrate acima da média) é
- * repartida com um alvo menor, pela razão real teto/tamanho, até
- * `WINDOW_MAX_REPLANS` vezes; só as que estouraram são recortadas de novo.
- * Recusa, sem ter pago nada, quando uma unidade única não cabe ou quando as
- * tentativas acabam, cada caso com a causa certa.
- */
 export async function prepareTriageWindows(opts: {
   index: SpeechIndex;
   videoPath: string;
@@ -195,7 +148,6 @@ export async function prepareTriageWindows(opts: {
         await rename(partial, videoPath);
       } catch (error) {
         await rm(partial, { force: true });
-        // Recorte morto pelo cancelar é cancelamento, seja qual for o erro que o recortador deu.
         if (opts.signal?.aborted && !isCancelledError(error)) throw new CancelledError();
         throw error;
       }
@@ -215,7 +167,6 @@ export async function prepareTriageWindows(opts: {
         next.push(c);
         continue;
       }
-      // O trecho encolhe na razão do que passou do teto, com margem.
       const target = (c.span.end - c.span.start) * (RAW_CAP_BYTES / c.bytes) * REPLAN_MARGIN;
       const units = c.span.unitIds.flatMap((id) => unitsById.get(id) ?? []);
       await rm(c.videoPath, { force: true });
@@ -225,7 +176,6 @@ export async function prepareTriageWindows(opts: {
   }
   cuts.sort((a, b) => a.span.start - b.span.start);
 
-  // Recusa ANTES da primeira chamada paga, com a causa certa.
   const megabytes = (c: Cut): string => (base64Bytes(c.bytes) / 1024 / 1024).toFixed(1);
   const teto = `${(MAX_VIDEO_PAYLOAD_BYTES / 1024 / 1024).toFixed(0)} MB`;
   const where = (c: Cut): string =>
@@ -258,12 +208,6 @@ export async function prepareTriageWindows(opts: {
   });
 }
 
-/**
- * O modelo visto pelos passes quando há janelas: estrutura e densidade viram
- * uma chamada por trecho, cada uma no cache com a chave do trecho (uma falha
- * no meio não cobra de novo os trechos que já responderam). Inspect não muda:
- * ele manda quadros, não o vídeo.
- */
 export function windowedTriageModel(
   model: TriageModel,
   windows: PreparedWindow[],
@@ -289,8 +233,6 @@ export function windowedTriageModel(
     async density(req) {
       const merged: DensityCandidate[] = [];
       for (const w of windows) {
-        // Orçamento proporcional à duração do trecho; o rank de cada trecho é
-        // intercalado com o dos outros, porque os números não se comparam.
         const budgetSeconds = req.budgetSeconds * (w.end - w.start) / total;
         const part = await cached(cache.keyOf("density", w.key, budgetSeconds), () =>
           model.density({ unitsBlock: w.unitsBlock, videoPath: w.videoPath, budgetSeconds }));

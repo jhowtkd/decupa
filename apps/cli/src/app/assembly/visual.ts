@@ -50,7 +50,6 @@ export function validateVisual(raw: unknown, source: Source): VisualSpan[] {
   return spans;
 }
 
-/** Consulta semiaberta: o segundo N cobre [N, N+1). */
 export function visualAt(spans: VisualSpan[], second: number): VisualSpan[] {
   if (!Number.isFinite(second) || second < 0) {
     throw new Error("segundo de consulta inválido");
@@ -79,11 +78,6 @@ export function mergeAdjacent(spans: VisualSpan[]): VisualSpan[] {
   return out;
 }
 
-/**
- * Cobertura real da análise visual: cada segundo solicitado vira uma célula;
- * segundo sem nenhuma evidência (nem `unavailable` explícito) é lacuna.
- * Zero descrições significa zero segundos examinados — nunca cobertura total.
- */
 export function visualCoverage(spans: VisualSpan[], duration: number): Analysis["visualCoverage"] {
   const requested: SourceRange[] = [];
   for (let start = 0; start < duration; start += 1) {

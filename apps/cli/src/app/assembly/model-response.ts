@@ -1,4 +1,3 @@
-/** Aceita cercas/prosa em volta de um único objeto, sem reparar seu conteúdo. */
 export function parseModelJson(text: string): unknown {
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
@@ -6,7 +5,6 @@ export function parseModelJson(text: string): unknown {
   return JSON.parse(text.slice(start, end + 1));
 }
 
-/** Uma correção de resposta inválida; falhas de transporte seguem para o chamador. */
 export async function requestValidated<T>(
   content: unknown[],
   send: (content: unknown[], signal?: AbortSignal) => Promise<string>,

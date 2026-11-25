@@ -8,8 +8,6 @@ function num(value: unknown, field: string): number {
   return value;
 }
 
-/** Só testes: o ritmo não guarda confidence. Simular alinhamento prova as
- * regras textuais, nunca a qualidade dos tempos nem a emenda no áudio. */
 export function ritmoFillerTokens(raw: unknown, opts: { simulateAlignment: boolean }): FillerToken[] {
   const units = (raw as { units?: FixtureUnit[] })?.units;
   if (!Array.isArray(units)) throw Error("fixture ritmo sem units");
@@ -22,8 +20,6 @@ export function ritmoFillerTokens(raw: unknown, opts: { simulateAlignment: boole
     for (const [wi, word] of unit.words.entries()) {
       const part = parts[wi]!;
       const position = part.index;
-      // u035 tem "fica..." no token e "fica." no texto da unidade.
-      // Normalizar só essa comparação preserva a pontuação real do separador.
       if (normalizeFillerText(part[0]) !== normalizeFillerText(word.text)) throw Error(`fixture ritmo: palavra ${word.text} ausente em ${unit.id}`);
       const punctuation = wi > 0 ? parts[wi - 1]![0].match(/[\p{P}\p{S}]+$/u)?.[0] ?? "" : "";
       tokens.push({

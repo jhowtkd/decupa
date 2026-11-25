@@ -3,7 +3,6 @@ import type { Executor } from "../pipeline.ts";
 import { analyzeSource, type AnalyzeOptions } from "./analysis.ts";
 import type { Analysis, Source } from "./types.ts";
 
-/** Same derivative identity for preparation, automatic ASR and template caches. */
 export function analysisMetricConfigKey(key: string): string {
   return cacheConfigKey({ version: "analysis-v2", key });
 }
@@ -33,7 +32,6 @@ export function createAnalysisMetrics(source: Source, metrics: Pick<OperationMet
   };
 }
 
-/** Observe the analysis call only; downstream save failures cannot duplicate its event. */
 export async function analyzeSourceWithMetrics(
   source: Source, dir: string, exec: Executor, options: AnalyzeOptions,
   metrics: Pick<OperationMetrics, "emit">,

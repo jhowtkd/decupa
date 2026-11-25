@@ -68,7 +68,6 @@ describe("buildReview", () => {
   });
 
   it("preserva os flags como objetos, com o hint", () => {
-    // Achatar para string jogaria fora o hint, que é a única parte acionável.
     const [join] = buildReview(plan, index).joins;
     expect(join!.flags[0]!.code).toBe("mid_thought_out");
     expect(join!.flags[0]!.hint).toBe("Estenda o clipe.");

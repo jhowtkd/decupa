@@ -10,7 +10,6 @@ describe("snapCut", () => {
     const pcm = await readPcm({ input: join(FIXTURES, "tone-gap.wav") });
     const envelope = energyEnvelope(pcm, { hopMs: 10 });
 
-    // 940 ms está no tom, 60 ms antes do silêncio que começa em 1000 ms
     const result = snapCut({ envelope, targetMs: 940, windowMs: 120 });
 
     expect(result.ms).toBeGreaterThanOrEqual(1000);

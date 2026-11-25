@@ -178,8 +178,6 @@ it("reconcilia a quarentena parcial no próximo boot e volta a servir referênci
   app = await start(f.projectsRoot);
   const nextBase = `http://127.0.0.1:${app.port}`;
   try {
-    // Planning calls ledger.references after server boot recovery. Retry only while
-    // the server's asynchronous boot reconciliation has not completed.
     let recovered: Response | undefined;
     for (let attempt = 0; attempt < 20; attempt++) {
       recovered = await fetch(`${nextBase}/api/cleanup/projects/one/plan`);

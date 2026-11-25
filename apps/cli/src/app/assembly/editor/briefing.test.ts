@@ -22,7 +22,6 @@ function draftOf(input: BriefInput, save: (values: BriefInput) => Promise<boolea
   };
 }
 
-// Cada save abre o portão seguinte; `release` solta um save já em voo, na ordem.
 function gatedSave() {
   const order: string[] = [];
   const pending: Array<(ok: boolean) => void> = [];
@@ -180,7 +179,6 @@ it("dois flush simultâneos salvam uma vez quando o primeiro limpa a marca", asy
   expect(draft.dirty()).toBe(false);
 });
 
-// DOM mínimo do que mountRail percorre: innerHTML cria os ids; seletores de classe, atributo, :checked e descendente.
 const VOID = new Set("area base br col embed hr img input link meta source track wbr".split(" "));
 type Listener = (event: { type: string, preventDefault(): void }) => void;
 
@@ -440,7 +438,6 @@ it("202 com preparação interrompida trava retomar e um segundo clique não pre
   expect(resume.hidden).toBe(false);
   expect(resume.disabled).toBe(false);
   resumeClick(press);
-  // O 202 resolve na mesma volta; esperar a chamada deixa o singleFlight soltar antes do 2º clique.
   await vi.waitFor(() => expect(prepares()).toBe(1));
   const after = { hidden: resume.hidden, disabled: resume.disabled, label: resume.textContent };
   resumeClick(press);

@@ -1,4 +1,3 @@
-// Rail (PR 7): no studio o painel de template diz "Receita"; a legacy segue com "template".
 import { afterEach, expect, it, vi } from "vitest";
 import { createState } from "./state.js";
 import { mountRail } from "./rail.js";
@@ -7,7 +6,6 @@ import { El, installDom, type FakeDocument } from "./fake-dom.test-helper.ts";
 
 const flush = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0)); };
 
-/** O DOM falso não cria nós de texto a partir do innerHTML: guarda o que cada elemento recebeu. */
 function capturaInnerHtml(document: FakeDocument): string[] {
   const recebidos: string[] = [];
   const setter = Object.getOwnPropertyDescriptor(El.prototype, "innerHTML")!.set!;

@@ -27,7 +27,6 @@ function largeProject(wordCount: number, takeCount: number, candidates = 0) {
 }
 
 it("relatório de 5.000 palavras e lote de 40 em 250 takes ficam na ordem de milissegundos", async () => {
-  // Orçamentos folgados detectam o custo quadrático, sem exigir um benchmark exato.
   const empty = largeProject(5000, 60), started = performance.now();
   const report = fillerReport(empty), reportMs = performance.now() - started;
   expect(report.occurrences).toEqual([]); expect(reportMs).toBeLessThan(150);
@@ -67,7 +66,6 @@ it("GET de 5.000 palavras reutiliza o relatório no poll seguinte", async () => 
   const saved = await loadProject(dir);
   const firstMs = await get(), first = cachedFillerReport(dir, saved), pollMs = await get();
   expect(cachedFillerReport(dir, saved)).toBe(first);
-  // O GET também valida/carrega o projeto e monta outros relatórios; orçamento maior que o classificador puro.
   expect(firstMs).toBeLessThan(1000); expect(pollMs).toBeLessThan(1000);
   console.info(`T2 GET 5000 palavras: primeira=${firstMs.toFixed(1)}ms, poll=${pollMs.toFixed(1)}ms`);
 });

@@ -139,8 +139,6 @@ it("exporta a mídia importada com nome original e timecode real", async () => {
   source.path = stored;
   source.name = "DJI_original.MP4";
   source.sha256 = await hashFile(stored);
-  // Como na importação (routes.ts): o timecode da mídia é lido uma vez e fica
-  // na fonte; a exportação usa esse valor, não relê o arquivo.
   const { parseSourceTimecode } = await import("./timecode.ts");
   source.timecode = parseSourceTimecode("01:00:00:00", source.fps);
   project.assembly.tracks[0]!.clips[0]!.sourceStartSeconds = 0.5;
@@ -152,8 +150,6 @@ it("exporta a mídia importada com nome original e timecode real", async () => {
   const { readFile, unlink } = await import("node:fs/promises");
   const doc = JSON.parse(await readFile(join(dest, "timeline.otio"), "utf8"));
   const clip = doc.tracks.children[0].children[0];
-  // A mídia religável mora ao lado do timeline.otio (não em media/<n>):
-  // é nesse diretório que o Resolve procura o basename ao importar.
   const alias = join(dest, source.name);
   expect(clip.media_reference.name).toBe(source.name);
   expect(clip.media_reference.target_url).toBe(alias);
@@ -257,12 +253,10 @@ it("falha na substituta preserva a entrega anterior (R4)", async () => {
   await writeFile(join(dest, "reference.mp4"), "conteúdo-inválido");
   failNextCopy = true;
   await expect(exportApproved(project, dir)).rejects.toThrow(/EACCES simulado/);
-  // A entrega anterior segue intacta e sem restos temporários.
   expect((await stat(join(dest, "timeline.otio"))).size).toBeGreaterThan(0);
   expect(JSON.parse(await readFile(join(dest, "manifest.json"), "utf8")).revision).toBe(11);
   expect(await readFile(join(dest, "reference.mp4"), "utf8")).toBe("conteúdo-inválido");
   expect((await readdir(join(dir, "exports"))).filter((f) => f.startsWith(".tmp-"))).toEqual([]);
-  // A tentativa seguinte recupera a entrega íntegra.
   await expect(exportApproved(project, dir)).resolves.toBe(dest);
   const delivered = await readFile(join(dest, "reference.mp4"));
   const watched = await readFile(join(dir, "rev-11", "reference.mp4"));
@@ -415,7 +409,6 @@ it("com falas, grava legendas.vtt/srt e declara os hashes no manifest", async ()
   const srt = await readFile(join(dest, "legendas.srt"), "utf8");
   expect(vtt).toMatch(/^WEBVTT\n\n00:00:00\.200 --> 00:00:01\.200\nola mundo\n/);
   expect(srt).toContain("1\n00:00:00,200 --> 00:00:01,200\nola mundo\n");
-  // Os arquivos exportados são o que a rota de legendas serve: subtitleRecord do projeto gravado.
   const { subtitles } = subtitleRecord(await loadProject(dir));
   expect(Buffer.from(vtt)).toEqual(Buffer.from(subtitles!.vtt));
   expect(Buffer.from(srt)).toEqual(Buffer.from(subtitles!.srt));
@@ -425,7 +418,6 @@ it("com falas, grava legendas.vtt/srt e declara os hashes no manifest", async ()
   expect(manifest.legendas.status).toBe("pronto");
   expect(manifest.legendas.vttSha).toBe(sha("sha256").update(vtt, "utf8").digest("hex"));
   expect(manifest.legendas.srtSha).toBe(sha("sha256").update(srt, "utf8").digest("hex"));
-  // Reexport idêntico reaproveita a entrega (legendas entram na comparação).
   expect(await exportApproved(project, dir)).toBe(dest);
   const verificacao = JSON.parse(await readFile(join(dest, "verificacao.json"), "utf8")) as {
     legendas: { status: string };

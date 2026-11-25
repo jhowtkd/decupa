@@ -31,7 +31,6 @@ export function fixedFillerSnaps(project: Project, start = 0.55, end = 0.85): Fi
   return { [fillerSnapKey(item)]: { signature: fillerSignature(project, take), range: { start, end } } };
 }
 
-/** PCM sintético: prova a mecânica, sem alegar qualidade da emenda por escuta. */
 export function fillerPcmExec(onCall?: () => void): Executor {
   return { run: async call => {
     onCall?.();

@@ -46,7 +46,6 @@ it("sem cliente não publica tentativa nem cache; uma sessão configurada pontua
   none.update(selected); await none.close();
   expect(publish).toHaveBeenCalledExactlyOnceWith([]); expect(pending).toHaveBeenLastCalledWith(false);
   await expect(readFile(join(workDir, "fillers-notes.json"))).rejects.toMatchObject({ code: "ENOENT" });
-  // Reproduz também um cache produzido pela versão anterior, com falha persistida.
   await writeFile(join(workDir, "fillers-notes.json"), JSON.stringify({ notes: [{ candidateId: "a0", key: fillerNoteKey(selected[0]!, "configured"),
     model: "configured", questionVersion: FILLER_JEV_QUESTION_VERSION, score: null, decisionFailure: "Jev sem cliente configurado" }] }));
   const decide = successful();

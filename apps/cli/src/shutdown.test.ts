@@ -26,9 +26,6 @@ async function filhoNaoSobreviveAoSinal(
   ignoraSinais: boolean,
   cancelaAntes = false,
 ): Promise<void> {
-  // ffmpeg/ffprobe/uv falsos: -version sai na hora (preflight), pcm_s16le também
-  // (extração via execFile, que o shutdown não alcança). O resto grava o pid
-  // e dorme — o proxy detached nasce no primeiro GET e o SIGHUP tem de matá-lo.
   const tmp = await mkdtemp(join(tmpdir(), "cli-sighup-"));
   const input = join(tmp, "clip.mp4");
   await copyFile(join(FIXTURES, "clip.mp4"), input);
@@ -63,8 +60,6 @@ ${ignoraSinais ? "while :; do sleep 1; done" : "exec sleep 60"}
   for (const key of Object.keys(env)) {
     if (key.toLowerCase() === "path" || /key|token|secret|password|credential/i.test(key)) delete env[key];
   }
-  // O binário falso vem primeiro. /bin fica no PATH só para `sleep` e
-  // `basename`: sem eles o script morre na hora e o pid gravado já está morto.
   env.PATH = [bin, "/bin", "/usr/bin", dirname(process.execPath)].join(delimiter);
   env.HOME = home;
   env.USERPROFILE = home;
@@ -81,7 +76,6 @@ ${ignoraSinais ? "while :; do sleep 1; done" : "exec sleep 60"}
   child.stderr!.on("data", (chunk) => { saida += String(chunk); });
   const saiu = new Promise<number | null>((resolve) => child.once("exit", (code) => resolve(code)));
   try {
-    // O ingest (e o ffmpeg detached do proxy) só nasce no primeiro GET.
     const subiu = Date.now() + 15_000;
     let pagina = 0;
     let html = "";
@@ -90,7 +84,7 @@ ${ignoraSinais ? "while :; do sleep 1; done" : "exec sleep 60"}
         const res = await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(1_000) });
         pagina = res.status;
         if (pagina === 200) { html = await res.text(); break; }
-      } catch { /* ainda subindo */ }
+      } catch {}
       await new Promise((r) => setTimeout(r, 200));
     }
     expect(pagina, saida).toBe(200);
@@ -103,12 +97,8 @@ ${ignoraSinais ? "while :; do sleep 1; done" : "exec sleep 60"}
       if (pids.length >= 1) break;
       await new Promise((r) => setTimeout(r, 200));
     }
-    // Pid já morto no arquivo não prova nada: o filho tem de estar vivo
-    // no instante do SIGHUP. No código anterior ele continua depois.
     expect(pids, `nenhum filho vivo; saída:\n${saida}`).not.toEqual([]);
     if (cancelaAntes) {
-      // /cancel chama killAll e esvazia a lista do executor; o shutdown que
-      // vem logo depois ainda tem de esperar o grupo que ignora TERM.
       const jobId = /get\("job"\)\s*\|\|\s*("(?:[^"\\]|\\.)*")/.exec(html)?.[1];
       expect(jobId, `sem __JOB__ no HTML:\n${html.slice(0, 300)}`).toBeDefined();
       const prefix = /meta name="decupa-project-prefix" content="([^"]*)"/.exec(html)?.[1] ?? "";
@@ -122,7 +112,6 @@ ${ignoraSinais ? "while :; do sleep 1; done" : "exec sleep 60"}
       await new Promise((r) => setTimeout(r, 200));
       vivos = pids.filter(vivo);
     }
-    // No código anterior o SIGHUP mata o CLI e o filho detached fica.
     expect(vivos, `filho sobreviveu ao ${sinal}: ${vivos.join(",")}\n${saida}`).toEqual([]);
     const code = await Promise.race([
       saiu,
@@ -131,13 +120,12 @@ ${ignoraSinais ? "while :; do sleep 1; done" : "exec sleep 60"}
     expect(code, saida).toBe(0);
   } finally {
     if (child.pid && vivo(child.pid)) {
-      try { process.kill(child.pid, "SIGKILL"); } catch { /* saiu */ }
+      try { process.kill(child.pid, "SIGKILL"); } catch {}
     }
     const texto = await readFile(pidFile, "utf8").catch(() => "");
     for (const pid of texto.split("\n").map((line) => Number(line.trim())).filter((n) => n > 0)) {
-      // Grupo inteiro: o filho detached é líder, e o `sleep` do laço é do grupo.
-      try { process.kill(-pid, "SIGKILL"); } catch { /* saiu */ }
-      try { process.kill(pid, "SIGKILL"); } catch { /* saiu */ }
+      try { process.kill(-pid, "SIGKILL"); } catch {}
+      try { process.kill(pid, "SIGKILL"); } catch {}
     }
     await rm(tmp, { recursive: true, force: true });
   }
@@ -146,8 +134,6 @@ ${ignoraSinais ? "while :; do sleep 1; done" : "exec sleep 60"}
 it.skipIf(process.platform === "win32")("SIGHUP no CLI não deixa filho vivo", () =>
   filhoNaoSobreviveAoSinal("SIGHUP", false), 40_000);
 
-// Filho com `trap '' TERM`: o shutdown não pode chamar process.exit logo
-// depois do SIGTERM ignorado; tem de esperar o grupo sumir (SIGKILL após ~2 s).
 it.skipIf(process.platform === "win32").each(["SIGHUP", "SIGTERM"] as const)(
   "%s no CLI não deixa vivo o filho que ignora SIGTERM",
   (sinal) => filhoNaoSobreviveAoSinal(sinal, true),

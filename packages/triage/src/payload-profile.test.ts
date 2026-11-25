@@ -1,18 +1,6 @@
 import { expect, it } from "vitest";
 import { payloadProfile, payloadProfileKey } from "./payload-profile.ts";
 
-// Baseline literal de d1e1c4d (antes do perfil medium/Sol existir), reproduzido
-// isolado em packages/triage/src/payload-profile.test.ts:
-//   const openai = opts.profile === "openai-reasoning-none";
-//   return { profile: opts.profile ?? "default", protocol: "chat-completions", inputMode: opts.inputMode ?? "frames",
-//     effort: openai ? "none" : ..., detail: openai ? "auto" : "provider-default",
-//     format: openai || opts.jsonObject !== false ? "json_object" : "text",
-//     budgetField: openai ? "max_completion_tokens" : "max_tokens", maxTokens: ...,
-//     budgetGrowth: openai ? "fixed" : "double-to-64000", store: openai ? false : "provider-default" };
-// A ordem das chaves do objeto decide o JSON.stringify e, portanto, o hash
-// (nome do diretório de cache): comparar com toEqual não pegaria uma
-// reordenação de campo. Por isso a string/hash abaixo é literal, travada no
-// baseline, não recalculada pela função atual.
 const DEFAULT_PROFILE_JSON = '{"profile":"default","protocol":"chat-completions","inputMode":"frames","effort":"model-default","detail":"provider-default","format":"json_object","budgetField":"max_tokens","maxTokens":16000,"budgetGrowth":"double-to-64000","store":"provider-default"}';
 const DEFAULT_PROFILE_HASH = "532a08238655e7c1e369dd5c4d8b151bab82247b54ae2b98e9b68722a6ef4293";
 const NONE_PROFILE_JSON = '{"profile":"openai-reasoning-none","protocol":"chat-completions","inputMode":"frames","effort":"none","detail":"auto","format":"json_object","budgetField":"max_completion_tokens","maxTokens":16000,"budgetGrowth":"fixed","store":false}';
@@ -36,7 +24,6 @@ it("openai-reasoning-medium tem perfil próprio: texto, esforço medium, orçame
     effort: "medium", detail: "provider-default", format: "json_object",
     budgetField: "max_completion_tokens", maxTokens: 16_000, budgetGrowth: "double-to-64000", store: false,
   });
-  // Mesmo mandando frames, o perfil medium não é de visão: detail não é "auto".
   expect(payloadProfile({ profile: "openai-reasoning-medium", inputMode: "frames" })).toMatchObject({ detail: "provider-default", inputMode: "frames" });
 });
 

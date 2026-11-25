@@ -39,7 +39,6 @@ async function boot(): Promise<{ dir: string; port: number; saved: Promise<MarkW
   return { dir, port, saved };
 }
 
-/** O marcador só larga a porta depois de um POST /truth válido. */
 async function finish(ctx: { dir: string; port: number; saved: Promise<MarkWebResult> }): Promise<void> {
   try {
     await fetch(`http://127.0.0.1:${ctx.port}/truth`, {
@@ -52,7 +51,7 @@ async function finish(ctx: { dir: string; port: number; saved: Promise<MarkWebRe
       signal: AbortSignal.timeout(5_000),
     });
     await Promise.race([ctx.saved, new Promise((resolve) => setTimeout(resolve, 3_000))]);
-  } catch { /* já encerrou */ }
+  } catch {}
   await rm(ctx.dir, { recursive: true, force: true });
 }
 
@@ -142,7 +141,6 @@ it("modo equipe exige os mesmos portões de Host, origem e sessão", async () =>
     });
     expect(badOrigin.status).toBe(403);
 
-    // Origem certa sem sessão: o POST sobrescreveria o truth-file da medição.
     const noSession = await fetch(`${base}/truth`, {
       method: "POST",
       headers: { host, origin: sameOrigin, "content-type": "application/json" },

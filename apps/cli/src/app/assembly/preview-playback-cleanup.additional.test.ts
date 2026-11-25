@@ -217,7 +217,6 @@ it("does not memoize cancellation as a conversion failure", async () => {
         if (!call.signal) throw new Error("missing encoding cancellation signal");
         encodingEntered(call.signal);
         await writeFile(output, "partial mp4");
-        // Hold the gap between writing and listening until cancellation arrives.
         await writeReleased;
         return new Promise(resolve => {
           const onAbort = () => {

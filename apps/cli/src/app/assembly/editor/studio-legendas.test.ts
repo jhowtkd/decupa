@@ -1,6 +1,3 @@
-// A legenda do studio: o <track> mora no #previewPlayer único e segue a
-// revisão do vídeo carregado (data-rev), com o motivo sob o monitor quando a
-// rota não tem legenda daquela versão.
 import { afterEach, expect, it, vi } from "vitest";
 import { LEGENDA_FORA_DO_MP4 } from "./rail.js";
 import {
@@ -57,7 +54,6 @@ it("puras: assinaturaLegenda, resultadoDaResposta e linhaDoMonitor", () => {
   expect(assinaturaLegenda({ revision: 3, corrections: [{ id: "c1", status: "pending" }, { id: "c2", status: "aligned" }] }))
     .toBe("3:c1=pending,c2=aligned|");
   expect(assinaturaLegenda({ revision: 3 })).toBe("3:|");
-  // A análise refeita (key) ou as palavras prontas (wordsStatus) mudam a legenda sem subir a revisão.
   const com = (key: string, wordsStatus: string) => assinaturaLegenda({ revision: 3, corrections: [], analyses: [{ sourceId: "a", key, wordsStatus }] });
   expect(com("k1", "ready")).toBe("3:|a:k1:ready");
   expect(com("k1", "ready")).not.toBe(com("k2", "ready"));
@@ -67,7 +63,6 @@ it("puras: assinaturaLegenda, resultadoDaResposta e linhaDoMonitor", () => {
     .toEqual({ estado: "pronto", origem: "historico", vttSha: "v", cues });
   expect(resultadoDaResposta(200, { legendas: { status: "indisponivel", motivo: "sem falas retidas na montagem" }, cues: [] }))
     .toEqual({ estado: "sem-fala", motivo: "sem falas retidas na montagem", cues: [] });
-  // Sem motivo vira o da entrega sem fala; outro motivo é o gerador que falhou.
   expect(resultadoDaResposta(200, { legendas: { status: "indisponivel" }, cues: [] }))
     .toEqual({ estado: "sem-fala", motivo: "sem falas retidas na montagem", cues: [] });
   expect(resultadoDaResposta(200, { legendas: { status: "indisponivel", motivo: "cue inválido" }, cues: [] }))
@@ -104,7 +99,6 @@ it("um <track> filho do mesmo player, sem tocar no src nem no data-rev", async (
   expect(video.children).toHaveLength(1);
   expect(monitor().hidden).toBe(false);
   expect(monitor().textContent).toBe("Legenda da v2 no monitor. " + LEGENDA_FORA_DO_MP4);
-  // A faixa recebe os cues da revisão atual.
   expect(state.get("legendasFaixa")).toMatchObject({ revision: 2, estado: "pronto", vttSha: "sha-a", cues });
 });
 
@@ -144,7 +138,6 @@ it("sem data-rev (Original) fica sem track e a linha some", async () => {
   expect(tracks()).toHaveLength(0);
   expect(monitor().hidden).toBe(true);
   expect(monitor().textContent).toBe("");
-  // Montar já sem data-rev também não põe track.
   const sem = monta(() => pronto("x"), 2, null);
   await esperar();
   expect(sem.tracks()).toHaveLength(0);
@@ -162,10 +155,8 @@ it("a mesma revisão com o mesmo vttSha não recria o track; sha novo recria", a
   await esperar();
   expect(tracks()).toHaveLength(1);
   expect(tracks()[0]).toBe(track);
-  // Mesma assinatura: um pedido só para a revisão atual.
   expect(fetchFn).toHaveBeenCalledTimes(1);
 
-  // Correção que termina de alinhar na mesma revisão: assinatura nova, outro vttSha, track novo.
   let sha = "sha-b";
   const segundo = monta(() => pronto(sha));
   await esperar();
@@ -187,7 +178,6 @@ it("resposta atrasada de um vídeo que já saiu é ignorada", async () => {
     : pronto("sha-" + rev)));
   await esperar();
   expect(tracks()[0]!.dataset.legenda).toBe("2");
-  // O vídeo da v1 carrega, mas a legenda dele demora; o player já volta à v2.
   video.setAttribute("data-rev", "1");
   video.dispatchEvent({ type: "loadstart", bubbles: false });
   await esperar();
@@ -244,7 +234,6 @@ it("análise refeita na mesma revisão (key ou wordsStatus) refaz o pedido e tro
   await esperar();
   expect(fetchFn).toHaveBeenCalledTimes(3);
   expect(tracks()[0]!.dataset.sha).toBe("sha-3");
-  // Mesma análise de novo: nenhum pedido a mais.
   state.set("project", project({ analyses: [{ sourceId: "a", key: "k1", wordsStatus: "ready" }] }));
   await esperar();
   expect(pedidos).toEqual([2, 2, 2]);

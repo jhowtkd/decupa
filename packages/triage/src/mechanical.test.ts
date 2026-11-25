@@ -28,8 +28,6 @@ describe("mechanicalClaims — ritmo", () => {
 
 describe("mechanicalClaims — ocupação só depois de aceitar", () => {
   it("libera unidade de pré-rolo rejeitado para ar morto", () => {
-    // u001/u002 são retomada (fica u002). O prefixo de cue vira u002–u003,
-    // não começa na primeira unidade, e o pré-rolo falha. u003 ainda é ar morto.
     const index = parseSpeechIndex({
       source_duration: 20,
       budget: { lossless_floor_seconds: 10 },

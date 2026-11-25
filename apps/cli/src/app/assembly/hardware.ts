@@ -30,9 +30,6 @@ const HW_ENCODERS: { profile: HardwareProfile; encoder: string; hwaccel?: string
   { profile: "vaapi", encoder: "h264_vaapi", hwaccel: "vaapi" },
 ];
 
-// Perfis que a detecção pode declarar ativos: somente os implementados pelo
-// motor neste caminho. vaapi segue mapeado em encoderFor, mas nunca é
-// anunciado porque o motor não faz o setup de device que ele exige.
 const DETECT_ORDER: HardwareProfile[] = ["videotoolbox", "nvenc"];
 
 const PROFILES = new Set<HardwareProfile>(["software", "videotoolbox", "nvenc", "vaapi"]);
@@ -43,7 +40,6 @@ export function encoderFor(profile: HardwareProfile): { encoder: string; hwaccel
   return { encoder: "libx264" };
 }
 
-/** Opções de entrada: -hwaccel é opção de entrada e vai antes de -i. */
 function inputArgs(profile: HardwareProfile): string[] {
   const { hwaccel } = encoderFor(profile);
   return [
@@ -52,7 +48,6 @@ function inputArgs(profile: HardwareProfile): string[] {
   ];
 }
 
-/** Opções de saída da prova: 640px preservando proporção, software limitado. */
 function outputArgs(profile: HardwareProfile): string[] {
   const { encoder } = encoderFor(profile);
   const video = encoder === "libx264"
@@ -157,13 +152,9 @@ async function encode(
       return false;
     }
     const info = await probe(output).catch(() => null);
-    // Prova de vídeo: exige stream de vídeo e duração, nunca áudio — clipe
-    // silencioso válido não pode reprovar o encoder.
     const ok = Boolean(info?.hasVideo && (info.durationMs ?? 0) > 0);
     if (!ok) await unlink(output).catch(() => {});
     return ok;
-    // Sinal também na espera da fila: cancelar a preparação não pode deixar a
-    // prova parada na mediaWork segurando quem veio depois.
   }, { key: output, signal });
 }
 
@@ -220,8 +211,6 @@ export async function detectHardwareProfile(
   const cachePath = join(outDir, "profile.json");
   try {
     const cached = JSON.parse(await readFile(cachePath, "utf8")) as { profile?: unknown; version?: unknown };
-    // Cache antigo (sem versão) não serve: a prova mudou de posição de
-    // -hwaccel, escala e critério de áudio.
     if (
       cached.version === PROFILE_CACHE_VERSION
       && typeof cached.profile === "string"
@@ -230,14 +219,11 @@ export async function detectHardwareProfile(
       return cached.profile as HardwareProfile;
     }
   } catch {
-    // First detection for this project directory.
   }
   let profile: HardwareProfile = "software";
   try {
     profile = (await proveHardwareEncode(input, outDir, exec, opts)).profile;
   } catch (err) {
-    // Falha de prova cai para software; cancelamento propaga — trabalho
-    // cancelado não pode seguir para o render nem poluir o cache.
     if (isCancelledError(err)) throw err;
     profile = "software";
   }

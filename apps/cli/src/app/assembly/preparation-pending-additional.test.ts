@@ -125,7 +125,6 @@ describe("barreira de alinhamento pendente antes da proposta", () => {
     await vi.waitFor(async () => {
       expect((await loadProject(dir)).preparation?.stage).toBe("proposal");
     }, { interval: 10, timeout: 5_000 });
-    // Folga além do teto de assentamento: o prazo do worker só começa quando o save de "proposal" termina.
     for (let elapsed = 0; elapsed <= 4 * CORRECTION_SETTLE_TIMEOUT_MS && !finished; elapsed += 250) {
       await vi.advanceTimersByTimeAsync(250);
       await loadProject(dir);

@@ -53,6 +53,8 @@ sep="$(field sep)"
 domain="$(field adscale_domain)"
 upstream="$(field adscale_upstream)"
 decupa_domain="$(field decupa_domain)"
+s3_private="$(field s3_private_host)"
+s3_public="$(field s3_public_host)"
 export COMPOSE_FILE="$files"
 export COMPOSE_PATH_SEPARATOR="$sep"
 echo "    COMPOSE_FILE=$files"
@@ -103,8 +105,9 @@ echo "    configuração válida"
 echo "4/4 rota de cada produto"
 awk -f docker/vps/check-routes.awk -v want=1800000000000 \
   -v d1="$decupa_domain" -v u1="decupa:7788" -v n1="Decupa" \
-  -v d2="$domain" -v u2="$upstream" -v n2="AdScale" < "$out" || {
-  echo "ERRO: a configuração efetiva não tem as duas rotas como esperado (nada foi recriado)." >&2
+  -v d2="$domain" -v u2="$upstream" -v n2="AdScale" \
+  -v d3="$s3_private" -v d4="$s3_public" -v s3="adscale-seaweed-s3:8333" < "$out" || {
+  echo "ERRO: a configuração efetiva não tem as rotas esperadas (nada foi recriado)." >&2
   exit 1
 }
 echo "OK"

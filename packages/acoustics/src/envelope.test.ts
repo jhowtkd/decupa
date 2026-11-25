@@ -8,7 +8,6 @@ describe("energyEnvelope", () => {
   it("produz um quadro a cada hopMs", async () => {
     const pcm = await readPcm({ input: join(FIXTURES, "tone-gap.wav") });
     const env = energyEnvelope(pcm, { hopMs: 10 });
-    // 2600 ms / 10 ms = 260 quadros
     expect(env.hopMs).toBe(10);
     expect(env.rms.length).toBe(260);
   });
@@ -16,7 +15,6 @@ describe("energyEnvelope", () => {
   it("marca energia ~zero dentro do silêncio conhecido", async () => {
     const pcm = await readPcm({ input: join(FIXTURES, "tone-gap.wav") });
     const env = energyEnvelope(pcm, { hopMs: 10 });
-    // silêncio em [1000, 1600) ms => quadros [100, 160)
     for (let i = 105; i < 155; i++) {
       expect(env.rms[i]).toBeLessThan(0.001);
     }

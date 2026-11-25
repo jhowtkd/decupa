@@ -7,7 +7,6 @@ export const TYPESAFE_ENDPOINT = "https://api.typesafe.ai/v1/systemone";
 export const TYPESAFE_DEFAULT_MODEL = "jev-latest";
 export const TYPESAFE_ENV_KEY = "TYPESAFE_API_KEY";
 
-/** Corte só acima de um empate; 0.51 nunca autoriza. */
 export const CUT_NOUL_MIN = 0.51;
 
 const DEFAULT_RETRY_BUDGET_MS = 30_000;
@@ -69,9 +68,7 @@ export type TypeSafeClientOptions = {
   random?: () => number;
   retryBudgetMs?: number;
   maxRetries?: number;
-  /** Prazo por fetch, incluindo a leitura do corpo. */
   requestTimeoutMs?: number;
-  /** A mesma instância deve acompanhar todos os pedidos da operação. */
   budget?: TypeSafeBudget;
 };
 
@@ -84,7 +81,6 @@ export class TypeSafeHttpError extends Error {
   }
 }
 
-/** Razão segura para os consumidores exibirem, sem detalhes do transporte. */
 export function decisionFailure(error: unknown): string {
   if (error instanceof TypeSafeTimeoutError) return "Jev sem resposta no prazo";
   if (error instanceof TypeSafeBudgetExceededError) return "orçamento do Jev esgotado";
@@ -170,7 +166,6 @@ export class TypeSafeClient {
     try {
       this.logLine?.(this.redact(line));
     } catch {
-      // Falha de log nunca vaza segredo nem interrompe a decisão.
     }
   }
 

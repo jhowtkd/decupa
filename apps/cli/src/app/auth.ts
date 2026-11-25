@@ -24,9 +24,7 @@ type SessionPayload = {
 type RequestWithIdentity = IncomingMessage & { decupaIdentity?: string };
 
 export interface AuthRuntime {
-  /** Rotas abertas e endpoints da sessão; devolve true quando respondeu. */
   handlePublic(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean>;
-  /** Middleware único antes das rotas do Projeto e da Mídia. */
   authorize(req: IncomingMessage, res: ServerResponse, url: URL): boolean;
   close(): Promise<void>;
   enabled: boolean;
@@ -37,7 +35,6 @@ export interface AuthRuntimeOptions {
   configDir?: string;
   network: ResolvedHostConfig;
   now?: () => number;
-  /** Shell do login; o servidor lê `DECUPA_EDITOR_UI` uma vez e repassa. */
   editorUi?: EditorUi;
 }
 
@@ -64,8 +61,6 @@ function effectiveHttps(req: IncomingMessage, network: ResolvedHostConfig): bool
   return Boolean((req.socket as { encrypted?: boolean }).encrypted);
 }
 
-/** Barra invertida ou caractere de controle: navegadores normalizam ambos de
- *  formas que podem tirar o `next` do site. */
 function unsafeNextChar(value: string): boolean {
   for (const char of value) {
     const code = char.charCodeAt(0);
@@ -145,7 +140,7 @@ function systemName(): string {
   try {
     const name = userInfo().username.trim();
     if (name) return name;
-  } catch { /* ambientes mínimos podem não expor userInfo */ }
+  } catch {}
   return process.env.USER?.trim() || process.env.USERNAME?.trim() || "usuário local";
 }
 
@@ -175,8 +170,6 @@ async function acquireSecretLock(path: string): Promise<() => Promise<void>> {
     const owner = Number(rawOwner);
     if (!rawOwner || !Number.isInteger(owner) || owner <= 0 || !processAlive(owner)) {
       if (!rawOwner) {
-        // A publicação do lock é atômica; ausência significa que o candidato
-        // concorrente perdeu a disputa e o próximo loop pode tentar de novo.
         continue;
       }
       await unlink(lockPath).catch(() => {});
@@ -198,14 +191,12 @@ async function persistedSecret(configDir: string): Promise<Buffer> {
       await chmod(path, 0o600).catch(() => {});
       return Buffer.from(current, "base64url");
     }
-  } catch { /* primeira subida */ }
+  } catch {}
 
   const release = await acquireSecretLock(path);
   try {
     const current = (await readFile(path, "utf8").catch(() => "")).trim();
     if (current) return Buffer.from(current, "base64url");
-    // Arquivo vazio é sobras de uma subida que caiu depois da criação. Só o
-    // dono do lock pode removê-lo e publicar a nova chave.
     await unlink(path).catch(() => {});
     const generated = randomBytes(32).toString("base64url");
     const temporary = `${path}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`;
@@ -251,8 +242,6 @@ function requestIp(req: IncomingMessage, network: ResolvedHostConfig): string {
   return req.socket.remoteAddress ?? "desconhecido";
 }
 
-/** Login sem dependência externa: o mesmo middleware serve Limpeza, Montagem,
- * Acervo de Mídias e o marcador web. */
 export async function createAuthRuntime(opts: AuthRuntimeOptions): Promise<AuthRuntime> {
   const password = opts.env.DECUPA_AUTH_PASSWORD;
   const enabled = typeof password === "string" && password.length > 0;
@@ -334,7 +323,6 @@ export async function createAuthRuntime(opts: AuthRuntimeOptions): Promise<AuthR
       res.end(await readFile(new URL("./login/page.css", import.meta.url), "utf8"));
       return true;
     }
-    // Só o studio tem esta CSS; a legacy segue com /login.css e mais nada.
     if (studio && url.pathname === "/login/studio.css" && req.method === "GET") {
       res.writeHead(200, { "content-type": "text/css; charset=utf-8" });
       res.end(await readFile(new URL("./login/studio.css", import.meta.url), "utf8"));
@@ -368,8 +356,6 @@ export async function createAuthRuntime(opts: AuthRuntimeOptions): Promise<AuthR
     let body: { senha?: unknown; nome?: unknown };
     try { body = await readLoginBody(req); }
     catch (error) { sendJson(res, { error: error instanceof Error ? error.message : "body inválido" }, 400); return true; }
-    // Outra requisição pode ter terminado enquanto esta lia o corpo. Releia
-    // o estado para que tentativas paralelas não reutilizem o mesmo contador.
     const checkedAt = now();
     pruneFailures(checkedAt);
     const currentState = failures.get(ip);
@@ -412,8 +398,6 @@ export async function createAuthRuntime(opts: AuthRuntimeOptions): Promise<AuthR
   };
 }
 
-/** Identidade já resolvida pelo middleware, para handlers que precisam criar
- * avisos editoriais sem conhecer a forma do cookie. */
 export function requestIdentity(req: IncomingMessage): string | undefined {
   return (req as RequestWithIdentity).decupaIdentity;
 }

@@ -1,5 +1,3 @@
-// Fila de Materiais com 20 e 50 arquivos: todos aparecem na hora, mesmo com os
-// envios segurados; ao soltar, todos ficam prontos e entram no Projeto.
 import { test, expect } from "./apoio/fixtures.ts";
 import { esperarProjeto, irParaEtapa, lerProjeto } from "./apoio/bancada.ts";
 
@@ -11,7 +9,6 @@ for (const n of [20, 50]) {
     expect(arquivos).toHaveLength(n);
     const srv = await servidor({ raiz: semeado.raiz, variante: "studio" });
 
-    // Segura todo envio (POST project/import) até a soltura.
     let soltar!: () => void;
     const liberado = new Promise<void>((ok) => { soltar = ok; });
     let pedidos = 0;
@@ -25,7 +22,6 @@ for (const n of [20, 50]) {
     await irParaEtapa(page, "materiais");
     await page.locator("#filePicker").setInputFiles(arquivos);
 
-    // A fila mostra os N na hora; nenhum envio terminou (o primeiro está preso).
     const itens = page.locator("#filaLista > li");
     await expect(itens).toHaveCount(n);
     await expect(page.locator("#filaMateriais")).toBeVisible();

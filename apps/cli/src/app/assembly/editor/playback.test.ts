@@ -17,11 +17,6 @@ function addRange(ranges: Range[], a: number, b: number): Range[] {
   return [...merged, [from, to] as Range].sort((x, y) => x[0] - y[0]);
 }
 
-/**
- * Player simulado: `play` anda e o played cresce junto, como no navegador;
- * `seek` avisa o salto; `jump` salta sem evento (o played não cresce);
- * `read` é uma leitura parada (pausa, stall).
- */
 function player(start: Coverage = newCoverage(0, { source: SOURCE })) {
   let cov = start;
   let played: Range[] = [];
@@ -89,10 +84,8 @@ describe("cobertura da prévia (#103): só o que o player tocou de fato", () => 
     const back = p.seek(20);
     expect(back.reset).toBe(true);
     expect(coveredSeconds(p.cov, DURATION)).toBe(0);
-    // O played ainda lembra de 0–40 s, mas a contagem recomeçou em 20 s.
     p.play(DURATION);
     expect(coverageComplete(p.cov, DURATION)).toBe(false);
-    // Voltar sem o aviso de seek também zera.
     const q = player();
     q.play(40);
     expect(q.jump(20).reset).toBe(true);
@@ -137,7 +130,6 @@ describe("cobertura da prévia (#103): só o que o player tocou de fato", () => 
     for (let i = 0; i < 40; i++) p.read();
     p.jump(11.5);
     expect(coveredSeconds(p.cov, DURATION)).toBeCloseTo(10, 5);
-    // Retomado dali, o trecho 10–11,5 s que não tocou fica faltando.
     p.play(DURATION);
     expect(coverageComplete(p.cov, DURATION)).toBe(false);
   });
@@ -145,10 +137,8 @@ describe("cobertura da prévia (#103): só o que o player tocou de fato", () => 
   it("a velocidade vale por trecho: 16× lido só no fim não retroage", () => {
     const start = player();
     start.play(10);
-    // Um avanço de 4 s com a velocidade de 1× em vigor passa do teto por leitura.
     const r = playbackReading(start.cov, 14, { played: [[0, 14]], rate: 16, source: SOURCE });
     expect(coveredSeconds(r.coverage, DURATION)).toBeCloseTo(10, 5);
-    // Depois dessa leitura, 16× passa a valer para os próximos trechos.
     const next = playbackReading(r.coverage, 18, { played: [[0, 18]], rate: 16, source: SOURCE });
     expect(coveredSeconds(next.coverage, DURATION)).toBeCloseTo(14, 5);
   });

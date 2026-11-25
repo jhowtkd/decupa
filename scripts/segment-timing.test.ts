@@ -13,7 +13,6 @@ const FRAME = 1 / 30;
 const CLIPS: [number, number][] = [[0.4, 2.9], [3.2, 4.75], [5.1, 6.6], [7.0, 9.35], [9.8, 11.5]];
 const EXPECTED = CLIPS.reduce((sum, [a, b]) => sum + (b - a), 0);
 
-/** Fonte com um flash branco e um bipe no início de cada segundo, em sincronia exata. */
 async function source(dir: string): Promise<string> {
   const out = join(dir, "sync.mp4");
   await run("ffmpeg", [
@@ -26,7 +25,6 @@ async function source(dir: string): Promise<string> {
   return out;
 }
 
-/** Corta com o comando no formato do `_cut_segment` do motor e junta pelo wrapper. */
 async function render(src: string, out: string, fixStart: boolean, repeats = 1): Promise<void> {
   const code = `
 import json, subprocess
@@ -59,7 +57,6 @@ async function duration(path: string): Promise<number> {
   return Number(stdout.trim());
 }
 
-/** Tempos dos flashes (luma alta) e dos bipes (primeira amostra alta) na saída. */
 async function events(path: string): Promise<{ flashes: number[]; beeps: number[] }> {
   const { stdout: frames } = await run("ffmpeg", [
     "-v", "error", "-i", path, "-vf", "scale=8:8,format=gray", "-f", "rawvideo", "-",
@@ -123,8 +120,6 @@ it("com o make_zero do motor a exportação cresce a cada corte e o áudio escor
   const src = await source(dir);
   const out = join(dir, "old.mp4");
   await render(src, out, false);
-  // Cada corte acrescenta a folga do atraso de B-frames/priming (~23 ms aqui):
-  // em 5 cortes já passa de 2 quadros.
   expect(await duration(out) - EXPECTED).toBeGreaterThan(2 * FRAME);
   const offsets = syncOffsets(await events(out));
   const maxOffsetMs = Math.max(...offsets.map(({ offsetMs }) => Math.abs(offsetMs)));

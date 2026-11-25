@@ -30,7 +30,6 @@ async function takePcm(project: Project, take: SpeechTake, deps: FillerSnapDeps)
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
-/** O snap procura energia só na folga de 50–80 ms de cada borda. */
 function snapRange(take: SpeechTake, item: FillerOccurrence, envelope: EnergyEnvelope, index: FillerIndex) {
   const { words, positions } = index.source(take.sourceId);
   const first = positions.get(item.candidate.wordIds[0]!)!, last = positions.get(item.candidate.wordIds.at(-1)!)!;
@@ -49,7 +48,6 @@ function snapRange(take: SpeechTake, item: FillerOccurrence, envelope: EnergyEnv
   return { start: boundary(startLo, Math.max(startLo, startHi)), end: boundary(Math.min(endLo, endHi), endHi) };
 }
 
-/** Nenhuma leitura de áudio fica dentro do escritor de project.json. */
 export async function planFillerSnaps(project: Project, targets: FillerTarget[], deps: FillerSnapDeps): Promise<FillerSnaps> {
   if (!targets.length) return {};
   const index = createFillerIndex(project), snaps: FillerSnaps = {}, envelopeByTake = new Map<string, Promise<EnergyEnvelope>>();
@@ -82,7 +80,6 @@ export async function planFillerSnaps(project: Project, targets: FillerTarget[],
       planned = cutFillerOccurrence(planned, item, snaps[key], "user", index);
     } catch (error) {
       deps.signal?.throwIfAborted();
-      // Falha de leitura não é evidência acústica: um novo GET permite tentar de novo.
       snaps[key] = { signature, selection, transient: true, abstain: true, reason: error instanceof Error && error.name === "TimeoutError" ? "leitura acústica excedeu 30 segundos; tente novamente" : "não foi possível conferir o áudio; tente novamente" };
     }
   }

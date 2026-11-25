@@ -25,8 +25,6 @@ export type FillerGold = {
   items: FillerGoldItem[];
 };
 
-/** A origem declarada tem de sobreviver à leitura do JSON: leitura técnica
- * nunca pode virar escuta humana por um cast TypeScript. */
 export function parseFillerGold(raw: unknown): FillerGold {
   const fail = (field: string): never => { throw Error(`gold de cacoetes: ${field} inválido`); };
   const obj = (value: unknown, field: string): Record<string, unknown> =>
@@ -98,12 +96,9 @@ export type FillerGoldEvaluation = {
 export type FillerGoldMetrics = {
   cell: FillerGoldCell; n: number; reachable: number; detected: number; abstentions: number;
   incorrect_removal: number; omission: number; correct_removal: number; correct_keep: number;
-  // Inalcançáveis continuam no denominador: cobertura não é precisão.
   coverage: number; reachability: number;
 };
 
-/** Mede a célula como habilitada, para avaliar uma eventual liberação. O
- * portão só chama esta simulação com rótulos de escuta humana do eval. */
 export function evaluateFillerGold(item: FillerGoldItem): FillerGoldEvaluation {
   const candidates = classifyFillers(item.tokens, new Set([item.cell.category]), FILLER_MIN_GAP_SECONDS[item.cell.flow]);
   const targets = new Set(item.targetWordIds);
@@ -147,7 +142,6 @@ export function isFillerCompatibilityCell(cell: FillerGoldCell): boolean {
 
 export type FillerGoldGate = { cell: FillerGoldCell; passed: boolean; reasons: string[]; heard: number };
 
-/** O JSON exige a escuta humana registrada; nunca pretende avaliar o áudio. */
 export function fillerGoldGate(
   items: readonly FillerGoldItem[], cell: FillerGoldCell,
   mechanicVersion: string = FILLER_MECHANIC_VERSION[cell.flow],

@@ -3,7 +3,6 @@ import { computePeaks } from "./peaks.ts";
 
 describe("computePeaks", () => {
   it("produz um par min/max por balde", () => {
-    // 1000 amostras, balde de 100 => 10 baldes
     const pcm = new Int16Array(1000);
     const peaks = computePeaks(pcm, { sampleRate: 1000, bucketsPerSecond: 10 });
     expect(peaks.bucketsPerSecond).toBe(10);
@@ -13,8 +12,8 @@ describe("computePeaks", () => {
 
   it("captura o pico real de cada balde", () => {
     const pcm = new Int16Array(200);
-    pcm[50] = 16_384; // metade da escala, no primeiro balde
-    pcm[150] = -8_192; // um quarto negativo, no segundo
+    pcm[50] = 16_384;
+    pcm[150] = -8_192;
     const peaks = computePeaks(pcm, { sampleRate: 200, bucketsPerSecond: 2 });
     expect(peaks.max[0]).toBeCloseTo(0.5, 3);
     expect(peaks.min[1]).toBeCloseTo(-0.25, 3);
@@ -34,7 +33,6 @@ describe("computePeaks", () => {
   });
 
   it("descarta o balde incompleto do fim", () => {
-    // 250 amostras com balde de 100 => 2 baldes, sobra 50 descartada
     const peaks = computePeaks(new Int16Array(250), { sampleRate: 1000, bucketsPerSecond: 10 });
     expect(peaks.max.length).toBe(2);
   });

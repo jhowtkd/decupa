@@ -1,5 +1,3 @@
-// O formato do studio: proporção com a resolução de saída, fps preservado,
-// os dois avisos (não reenquadra; a legenda não vai para o MP4) e o POST.
 import { afterEach, expect, it, vi } from "vitest";
 import { formatChip, formatRatio, fpsLabel, PROPORCOES } from "./format.js";
 import { LEGENDA_FORA_DO_MP4 } from "./rail.js";
@@ -52,7 +50,6 @@ it("resolucaoDe mantém o lado menor: 1920×1080 → 1080×1920, 1080×1080 e 10
   expect(resolucaoDe(prop("9:16"), a)).toEqual({ width: 1080, height: 1920 });
   expect(resolucaoDe(prop("1:1"), a)).toEqual({ width: 1080, height: 1080 });
   expect(resolucaoDe(prop("4:5"), a)).toEqual({ width: 1080, height: 1350 });
-  // Quadro vertical de partida: o menor continua sendo a largura.
   expect(resolucaoDe(prop("16:9"), assembly(1080, 1920))).toEqual({ width: 1920, height: 1080 });
   expect(resolucaoDe(prop("9:16"), assembly(1080, 1920))).toEqual({ width: 1080, height: 1920 });
 });
@@ -84,11 +81,9 @@ it("pedidoDeFormato por proporção leva a resolução certa e o fps atual", () 
   expect(pedidoDeFormato("9:16", p)).toEqual({ body: { baseRevision: 7, width: 1080, height: 1920, fps: { num: 30000, den: 1001 } } });
   expect(pedidoDeFormato("1:1", p)).toEqual({ body: { baseRevision: 7, width: 1080, height: 1080, fps: { num: 30000, den: 1001 } } });
   expect(pedidoDeFormato("4:5", p)).toEqual({ body: { baseRevision: 7, width: 1080, height: 1350, fps: { num: 30000, den: 1001 } } });
-  // O fps não é copiado por referência nem trocado pelo da fonte (25).
   const corpo = pedidoDeFormato("9:16", p).body!;
   expect(corpo.fps).not.toBe(p.assembly.fps);
   expect(pedidoDeFormato("9:16", projeto(assembly(1920, 1080, { num: 24, den: 1 }))).body!.fps).toEqual({ num: 24, den: 1 });
-  // O formato que já é o atual não vira pedido.
   expect(pedidoDeFormato("16:9", p)).toEqual({ erro: "Este já é o formato da montagem." });
 });
 
@@ -117,7 +112,6 @@ it("os avisos: (a) não reenquadra, com o fps; (b) a legenda não vai para o MP4
   expect(a).toContain("faixas escuras");
   expect(a).toContain("O fps (29,97) continua o mesmo.");
   expect(avisoDeReenquadrar(assembly(1920, 1080, { num: 25, den: 1 }))).toContain("O fps (25) continua o mesmo.");
-  // Preset ou nada escolhido: continua o mesmo; fonte: só as faixas; personalizado: o fps é o do campo.
   expect(avisoDeReenquadrar(assembly(), "9:16")).toContain("O fps (29,97) continua o mesmo.");
   const fonte = avisoDeReenquadrar(assembly(), "fonte");
   expect(fonte).toContain("faixas escuras");
@@ -158,12 +152,10 @@ it("mountFormato: qualquer [data-acao=formato] abre o diálogo com as opções, 
   const opcoes = dialog.querySelectorAll("#formatoProporcoes input").map((input) => input.value);
   expect(opcoes).toEqual(["16:9", "9:16", "1:1", "4:5"]);
   expect(dialog.querySelectorAll('input[name="formatoEscolha"]').find((input) => input.checked)?.value).toBe("16:9");
-  // O atual não se aplica de novo.
   expect(dialog.querySelector("#formatoAplicar")!.disabled).toBe(true);
   const notas = dialog.querySelectorAll(".formato-nota").map((el) => el.textContent);
   expect(notas).toContain(avisoDeReenquadrar(assembly()));
   expect(notas).toContain(LEGENDA_FORA_DO_MP4);
-  // Só fontes com vídeo entram na lista de fontes.
   expect(dialog.querySelectorAll("#formatoFonte option")).toHaveLength(1);
 });
 
@@ -187,8 +179,6 @@ it("aplicar 9:16 faz POST project/settings com resolução nova e o fps atual, e
   expect(dialog.open).toBe(false);
 });
 
-// DEFEITO (reportado ao implementador): o finally de aplicar() chama pintarEscolha(),
-// que limpa #formatoErro logo depois de mostrá-lo. Troque it.fails por it quando corrigir.
 it("aplicar com resposta de erro mantém o diálogo aberto e o motivo visível", async () => {
   const falha = monta({ ok: false, body: { error: "revisão desatualizada" } });
   falha.document.getElementById("abrir")!.click();
@@ -214,8 +204,6 @@ it("resposta de erro mantém o diálogo aberto; formato igual ao atual nem chama
   expect(atual.api.call).not.toHaveBeenCalled();
   expect(atual.dialog.querySelector("#formatoErro")!.textContent).toBe("Este já é o formato da montagem.");
 });
-
-// ---- Aviso por escolha e diálogo aberto ----
 
 const muda = (alvo: { dispatchEvent: (e: { type: string }) => void }) => alvo.dispatchEvent({ type: "change" });
 

@@ -12,7 +12,6 @@ const cli = fileURLToPath(new URL("../index.ts", import.meta.url));
 async function bootProject(parent: string, home: string) {
   const projectDir = join(parent, "projeto");
   await mkdir(projectDir);
-  // Um projeto já existente só ganha índice após a reconstrução completa.
   await writeFile(join(projectDir, "project.json"), JSON.stringify(blankProject("projeto")));
   const before = (await readdir(parent)).sort();
   const probe = createServer();
@@ -34,7 +33,7 @@ async function bootProject(parent: string, home: string) {
         const response = await fetch(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(500) });
         await response.text();
         if (response.status === 200) { healthy = true; break; }
-      } catch { /* ainda subindo */ }
+      } catch {}
       await new Promise(resolve => setTimeout(resolve, 50));
     }
     expect(healthy, "--project deve servir /healthz em até 8 s").toBe(true);
@@ -57,7 +56,6 @@ it("--project com 2.000 irmãos tem boot limitado ao projeto e não escreve no p
   try {
     const empty = join(root, "vazio"), crowded = join(root, "cheio"), home = join(root, "home");
     await Promise.all([empty, crowded, home].map(dir => mkdir(dir)));
-    // Batches limitam o I/O da preparação; o cronômetro cobre somente o boot.
     for (let offset = 0; offset < 2_000; offset += 50) {
       await Promise.all(Array.from({ length: 50 }, (_, i) => mkdir(join(crowded, `irmao-${offset + i}`))));
     }

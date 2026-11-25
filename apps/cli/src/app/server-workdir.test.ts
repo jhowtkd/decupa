@@ -8,7 +8,6 @@ import { startApp } from "./server.ts";
 const EXPORT_EDL = "export do usuário\n";
 const ACTIVE = new Set(["queued", "transcribing", "indexing", "visual", "planning"]);
 
-/** Motor mínimo: só o que o preflight abre, com o léxico que o teste pede. */
 async function writeFakeEngine(terminalPunct: string): Promise<string> {
   const engine = await mkdtemp(join(tmpdir(), "motor-"));
   const tools = join(engine, "mcp", "ve_tools");
@@ -120,8 +119,6 @@ describe("cache da limpeza", () => {
   });
 
   it("só o mtime diferente, com a mesma amostra, reaproveita a pasta e regrava o manifesto", async () => {
-    // Cópia, sincronização de nuvem e `touch` mexem na data sem mexer no vídeo:
-    // retranscrever e mandar o keep.txt para o lado seria custo sem motivo.
     const dir = await mkdtemp(join(tmpdir(), "decupa-touch-"));
     const input = join(dir, "aula.mp4");
     await writeFile(input, "AAAA");
@@ -225,7 +222,6 @@ describe("cache da limpeza", () => {
   });
 
   it("fonte inalterada reusa a transcrição e não cria pasta stale", async () => {
-    // Guarda: a fonte igual já era reusada antes da correção.
     const dir = await mkdtemp(join(tmpdir(), "decupa-same-"));
     const input = join(dir, "aula.mp4");
     await writeFile(input, "A");
@@ -237,7 +233,6 @@ describe("cache da limpeza", () => {
   });
 
   it("fonte inexistente não move nem apaga a pasta já populada", async () => {
-    // Guarda: input ausente já deixava o workDir override intocado.
     const dir = await mkdtemp(join(tmpdir(), "decupa-missing-"));
     const work = join(dir, "w");
     await mkdir(work);

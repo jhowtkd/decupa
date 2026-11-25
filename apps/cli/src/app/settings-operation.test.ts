@@ -14,9 +14,6 @@ const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); vi.restoreAllMocks(); });
 async function folder() {
   const dir = await mkdtemp(join(tmpdir(), "settings-operation-"));
-  // maxRetries/retryDelay: o coordenador de arquivos do templates/store.ts
-  // (.writers) pode ainda estar liberando um lock logo após a análise virar
-  // "ready" — o rm nativo já sabe reinsistir nesse tipo de corrida (ENOTEMPTY).
   cleanup.push(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })); return dir;
 }
 function fixedExecutor() {
@@ -50,7 +47,7 @@ it("cache do texto: trocar só a chave da OpenAI pela tela mantém a identidade;
   expect((await post({ section: "openai", openaiApiKey: "outra-chave-fake-1234567890" })).status).toBe(200);
   expect((await readCredentials(user))?.openaiApiKey).toBe("outra-chave-fake-1234567890");
   const afterKeyOnly = resolveAppTransports({ stored: await readCredentials(user), env: {} });
-  expect(afterKeyOnly.textKey).toBe(baseline.textKey); // a chave não entra na identidade de cache.
+  expect(afterKeyOnly.textKey).toBe(baseline.textKey);
 
   expect((await post({ section: "openai", openaiApiKey: "", assemblyTextProvider: "openai" })).status).toBe(200);
   const sol = resolveAppTransports({ stored: await readCredentials(user), env: {} });
@@ -107,21 +104,17 @@ it("ponta a ponta real (Montagem/Templates): trocar para o Sol pela tela recalcu
   expect(calls.map(c => [c.url, c.model])).toEqual([[OPENAI_BASE, OPENAI_TEXT_MODEL], [OPENAI_BASE, OPENAI_TEXT_MODEL]]);
   expect(calls.every(c => c.auth === "Bearer openai-guardada")).toBe(true);
 
-  // Reanalisar sem mudar nada: mesma identidade de cache, zero chamadas novas.
   const unchanged = await analyzeAndWait();
   expect(unchanged.analysis).toMatchObject({ status: "ready" }); expect(calls).toHaveLength(2);
 
-  // Trocar só a chave pela tela: a identidade não muda, o cache vale.
   expect((await post("/settings", { section: "openai", openaiApiKey: "chave-nova-1234567890" })).status).toBe(200);
   expect((await analyzeAndWait()).analysis).toMatchObject({ status: "ready" }); expect(calls).toHaveLength(2);
 
-  // Escolher o Sol: a imagem continua no Luna (cache), só as regras recalculam, no Sol e com a chave nova.
   expect((await post("/settings", { section: "openai", openaiApiKey: "", assemblyTextProvider: "openai" })).status).toBe(200);
   expect((await analyzeAndWait()).analysis).toMatchObject({ status: "ready" });
   expect(calls).toHaveLength(3);
   expect(calls[2]).toEqual({ url: OPENAI_BASE, model: OPENAI_ASSEMBLY_TEXT_MODEL, auth: "Bearer chave-nova-1234567890" });
 
-  // Voltar ao Luna: reaproveita o cache do início, sem chamada nova.
   expect((await post("/settings", { section: "openai", openaiApiKey: "", assemblyTextProvider: "text" })).status).toBe(200);
   expect((await analyzeAndWait()).analysis).toMatchObject({ status: "ready" });
   expect(calls).toHaveLength(3);
@@ -151,7 +144,7 @@ it("em voo (Templates/Montagem): a análise já disparada termina com a chave e 
   const created = await post("/templates/api", { name: "Em voo" }); expect(created.status).toBe(201);
   const { recipe } = await created.json() as { recipe: Recipe };
   expect((await post(`/templates/api/${recipe.id}/analyze`, { baseRevision: recipe.revision })).status).toBe(202);
-  await entered.promise; // o primeiro fetch (visão) já capturou a configuração e está bloqueado nela.
+  await entered.promise;
   expect((await post("/settings", { section: "openai", openaiApiKey: "chave-em-voo-1234567890", assemblyTextProvider: "openai" })).status).toBe(200);
   release.resolve();
   let finished: Recipe | undefined;
@@ -161,7 +154,6 @@ it("em voo (Templates/Montagem): a análise já disparada termina com a chave e 
     await new Promise(resolve => setTimeout(resolve, 10));
   }
   expect(finished?.analysis, JSON.stringify(finished?.analysis)).toMatchObject({ status: "ready" });
-  // Visão e regras, as duas chamadas da operação em voo, terminaram com o Luna e a chave original.
   expect(calls).toEqual([
     { url: OPENAI_BASE, model: OPENAI_TEXT_MODEL, auth: "Bearer openai-guardada" },
     { url: OPENAI_BASE, model: OPENAI_TEXT_MODEL, auth: "Bearer openai-guardada" },
@@ -176,7 +168,6 @@ it("em voo (Templates/Montagem): a análise já disparada termina com a chave e 
     await new Promise(resolve => setTimeout(resolve, 10));
   }
   expect(next?.analysis, JSON.stringify(next?.analysis)).toMatchObject({ status: "ready" });
-  // A próxima já usa o Sol com a chave nova (a visão vem do cache); a chave antiga nunca vai no modelo novo.
   expect(calls).toHaveLength(3);
   expect(calls[2]).toEqual({ url: OPENAI_BASE, model: OPENAI_ASSEMBLY_TEXT_MODEL, auth: "Bearer chave-em-voo-1234567890" });
 });
@@ -185,7 +176,7 @@ it("em voo (Limpeza): a triagem real já disparada termina com a chave antiga em
   const workDir = await folder(), cwdDir = await folder(), user = await folder();
   const video = join(workDir, "v.mp4");
   await copyFile(join(FIXTURES, "clip.mp4"), video);
-  await copyFile(join(FIXTURES, "clip.mp4"), join(workDir, "triage-proxy.mp4")); // makeTriageProxy não precisa rodar ffmpeg.
+  await copyFile(join(FIXTURES, "clip.mp4"), join(workDir, "triage-proxy.mp4"));
   const source = await stat(video);
   await writeFile(sourceManifestPath(workDir), JSON.stringify({ path: video, size: source.size, mtimeMs: source.mtimeMs }));
   await mkdir(join(workDir, "out"), { recursive: true });
@@ -199,7 +190,7 @@ it("em voo (Limpeza): a triagem real já disparada termina com a chave antiga em
   }));
   await mkdir(join(cwdDir, ".decupa"), { recursive: true });
   await writeFile(join(cwdDir, ".decupa", "decision.json"), JSON.stringify({ mode: "off" }));
-  vi.spyOn(process, "cwd").mockReturnValue(cwdDir); // fonte de projeto; sem credentials ali, não sobrepõe o usuário.
+  vi.spyOn(process, "cwd").mockReturnValue(cwdDir);
   await writeCredentials(user, stored);
 
   const entered = deferredOp(), release = deferredOp(); let blockOnce = true;
@@ -217,7 +208,7 @@ it("em voo (Limpeza): a triagem real já disparada termina com a chave antiga em
   const base = `http://127.0.0.1:${app.port}`;
 
   const first = fetch(base + `/jobs/${app.jobId}/triage`, { method: "POST" });
-  await Promise.race([entered.promise, first.then(async r => { throw Error("triagem terminou sem chamar: " + r.status + " " + await r.clone().text()); })]); // o primeiro fetch da triagem já capturou a chave e está bloqueado nela.
+  await Promise.race([entered.promise, first.then(async r => { throw Error("triagem terminou sem chamar: " + r.status + " " + await r.clone().text()); })]);
   expect((await fetch(base + "/settings", { method: "POST", headers: { "content-type": "application/json", origin: base },
     body: JSON.stringify({ section: "openai", openaiApiKey: "chave-em-voo-1234567890" }) })).status).toBe(200);
   release.resolve();
@@ -229,7 +220,6 @@ it("em voo (Limpeza): a triagem real já disparada termina com a chave antiga em
 
   const second = await fetch(base + `/jobs/${app.jobId}/triage`, { method: "POST" });
   expect(second.status).toBe(200);
-  expect(calls).toHaveLength(callsBeforeSecond); // a chave não entra na identidade de cache: sem chamada nova.
-  // Nenhum destino fora da OpenAI falsa, mesmo com a chave trocada.
+  expect(calls).toHaveLength(callsBeforeSecond);
   expect(calls.some(c => c.url !== OPENAI_BASE)).toBe(false);
 });

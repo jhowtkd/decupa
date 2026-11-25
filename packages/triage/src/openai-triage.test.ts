@@ -15,23 +15,17 @@ import {
 } from "./openai-triage.ts";
 import { OpenAiCompatClient, isRetryable, readChoice } from "./openai-compat.ts";
 
-/** Forma de resposta do Chat Completions da OpenAI. */
 const body = (message: Record<string, unknown>, finish = "stop") => ({
   choices: [{ finish_reason: finish, index: 0, message }],
 });
 
 describe("readChoice", () => {
   it("devolve o content, ignorando o reasoning", () => {
-    // Só `content` é resposta — `reasoning_content` é rascunho.
     const raw = body({ content: '{"claims":[]}', reasoning_content: "pensando alto..." });
     expect(readChoice(raw)).toBe('{"claims":[]}');
   });
 
   it("estoura quando o orçamento acabou dentro do raciocínio", () => {
-    // O caso real medido em 2026-09-04: HTTP 200, finish_reason "length",
-    // content vazio, 3000 chars de raciocínio. Sem esta guarda o adaptador
-    // devolveria zero alegações e a triagem manteria tudo — parecendo que o
-    // modelo analisou e não achou nada.
     const raw = body({ content: "", reasoning_content: "x".repeat(3000) }, "length");
     expect(() => readChoice(raw)).toThrow(/max_tokens/);
   });
@@ -41,7 +35,6 @@ describe("readChoice", () => {
   });
 
   it("estoura quando a resposta foi cortada no teto mesmo com content", () => {
-    // Content truncado parseava pela metade e ia para o cache como decisão.
     const raw = body({ content: '{"claims":', reasoning_content: "x" }, "length");
     expect(() => readChoice(raw)).toThrow(/Suba max_tokens/);
   });
@@ -71,8 +64,6 @@ describe("parseStructureClaims", () => {
   });
 
   it("tolera JSON embrulhado em cerca de markdown", () => {
-    // O raciocínio observado citava instrução de sistema pedindo bloco de
-    // código; sem schema para impor, a cerca pode aparecer.
     const fenced = "```json\n" + JSON.stringify({ claims: [claim] }) + "\n```";
     expect(parseStructureClaims(fenced)).toHaveLength(1);
   });
@@ -83,9 +74,6 @@ describe("parseStructureClaims", () => {
   });
 
   it("preserva reason desconhecida em vez de descartar", () => {
-    // `json_object` não é `json_schema`: nada obriga o enum. Deixar passar faz
-    // a alegação percorrer a verificação normal e aparecer como rejeitada no
-    // relatório; filtrar aqui a apagaria silenciosamente.
     const inventada = { unit_ids: ["u001"], reason: "porque_sim", note: "" };
     const out = parseStructureClaims(JSON.stringify({ claims: [inventada] }));
     expect(out).toHaveLength(1);
@@ -93,7 +81,6 @@ describe("parseStructureClaims", () => {
   });
 
   it("estoura quando não há a chave claims, em vez de devolver lista vazia", () => {
-    // Lista vazia vai para o cache como "o modelo não achou nada".
     expect(() => parseStructureClaims('{"outra":[]}')).toThrow(/claims/);
   });
 

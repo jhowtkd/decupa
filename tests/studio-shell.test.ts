@@ -1,6 +1,3 @@
-// Caracterização estática do shell studio: tem toda região que o bootstrap e
-// os módulos consultam, a meta e os dois CSS. A legacy (page.html) não pode
-// ganhar nada disso.
 import { readdir, readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 
@@ -8,20 +5,10 @@ const APP = new URL("../apps/cli/src/app/", import.meta.url);
 const ASSEMBLY = new URL("assembly/", APP);
 const read = (name: string) => readFile(new URL(name, ASSEMBLY), "utf8");
 
-/** Ids que só a gaveta do monitor da legacy usa (mountLegacyMonitor). */
 const SO_LEGACY = ["monitor", "monitorToggle", "closeMonitor"];
-/**
- * Ids que um módulo comum só consulta com `ui === "studio"` (rail.js: o
- * briefing de Materiais). A legacy não os tem; o studio.html sim.
- */
 const SO_STUDIO = ["materiaisBriefing"];
-/** Ids que o servidor injeta no HTML servido (withVisualNotice), fora do shell. */
 const DO_SERVIDOR = ["visual-provider-notice"];
 
-/**
- * Fontes do cliente da Montagem: bootstrap, Reserva e editor/*.js servidos.
- * Os editor/studio-*.js só carregam no studio.
- */
 async function cliente(variante: "legacy" | "studio"): Promise<string> {
   const editor = (await readdir(new URL("editor/", ASSEMBLY)))
     .filter((name) => name.endsWith(".js") && !name.includes(".test."))
@@ -34,7 +21,6 @@ async function cliente(variante: "legacy" | "studio"): Promise<string> {
   return (await Promise.all(files.map((file) => readFile(file, "utf8")))).join("\n");
 }
 
-/** Ids que o cliente procura no documento e não cria ele mesmo. */
 async function idsDoShell(variante: "legacy" | "studio"): Promise<string[]> {
   const js = await cliente(variante);
   const queried = new Set([...js.matchAll(/getElementById\("([^"]+)"\)/g)].map((m) => m[1]!));
@@ -89,7 +75,6 @@ it("studio.css não importa page.css (o HTML já liga os dois em paralelo)", asy
   expect(await read("studio.css")).not.toMatch(/@import/);
 });
 
-/** Regras de seletor { declarações } (blocos mais internos, também dentro de @media), sem comentários. */
 function regras(css: string): Array<{ seletor: string; corpo: string }> {
   const limpo = css.replace(/\/\*[\s\S]*?\*\//g, "");
   return [...limpo.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
@@ -111,13 +96,11 @@ it("studio.css: o aviso de chaves pendentes reserva a altura no padding do body,
   const regra = regras(css).find((item) => item.seletor.includes("body:has(> #visual-provider-notice:not([hidden]))"));
   expect(regra).toBeDefined();
   expect(regra!.corpo).toMatch(/padding-bottom\s*:[^;]*var\(--visual-notice-height/);
-  // Fora de @media: a regra não está dentro de nenhum bloco condicional.
   const limpo = css.replace(/\/\*[\s\S]*?\*\//g, "");
   const antes = limpo.slice(0, limpo.indexOf("body:has(> #visual-provider-notice"));
   expect((antes.match(/\{/g) ?? []).length).toBe((antes.match(/\}/g) ?? []).length);
 });
 
-/** Corpo do primeiro `@media (max-width: 700px) { ... }`, achado por contagem de chaves. */
 function blocoAte700(css: string): string {
   const limpo = css.replace(/\/\*[\s\S]*?\*\//g, "");
   const inicio = limpo.search(/@media\s*\(\s*max-width\s*:\s*700px\s*\)\s*\{/);

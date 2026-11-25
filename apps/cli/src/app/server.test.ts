@@ -19,12 +19,8 @@ async function boot() {
   return { app, base: `http://127.0.0.1:${app.port}` };
 }
 
-/** Sobe com índice e plano já no disco, para exercitar o caminho de sucesso
- *  sem rodar WhisperX nem o motor. */
 async function bootComPlano<E extends Executor = FakeExecutor>(
   exec: E = new FakeExecutor() as unknown as E,
-  // A triagem agora é biblioteca: sem injeção ela exigiria provider e chave
-  // de verdade, então quem testa a borda injeta o resultado dela.
   triageFn?: (opts: {
     indexPath: string;
     videoPath: string;
@@ -32,16 +28,11 @@ async function bootComPlano<E extends Executor = FakeExecutor>(
     provider?: string;
     signal?: AbortSignal;
   }) => Promise<{ keepList: string }>,
-  /** Mídia copiada para `v.mp4`; sem ela, um arquivo que não é vídeo. */
   source?: string,
 ) {
   const dir = await mkdtemp(join(tmpdir(), "decupa-app-"));
-  // A fonte e o manifesto existem antes da subida, como numa sessão real:
-  // triagem e export conferem a fonte contra o manifesto.
   if (source) await copyFile(source, join(dir, "v.mp4"));
   else await writeFile(join(dir, "v.mp4"), "não é vídeo", "utf8");
-  // A fonte mora dentro da pasta aqui, então o manifesto é gravado direto:
-  // claimWorkDir veria a pasta com conteúdo e a moveria para o lado.
   const { size, mtimeMs } = await stat(join(dir, "v.mp4"));
   await writeFile(sourceManifestPath(dir), JSON.stringify({ path: join(dir, "v.mp4"), size, mtimeMs }), "utf8");
   await mkdir(join(dir, "out"), { recursive: true });
@@ -68,13 +59,9 @@ describe("startApp", () => {
     expect(res.headers.get("content-type")).toMatch(/text\/html/);
     const html = await res.text();
     expect(html).toContain("<!doctype html>");
-    // O token some; no lugar entra o id como literal JSON, que o script lê
-    // em `... || window.__JOB__` — sem isso a página polla `/jobs/undefined`.
     expect(html).toContain(JSON.stringify(app.jobId));
     expect(html).not.toContain("window.__JOB__");
     expect(html).toContain("decupa · limpar fala");
-    // O botão de legendas precisa existir na página: o server aceita
-    // kind:"srt" no export, mas sem markup a rota é inalcançável pela UI.
     expect(html).toContain('data-export="srt"');
     expect(html).toContain("Legendas");
   });
@@ -99,7 +86,6 @@ describe("startApp", () => {
   });
 
   it("escuta só em 127.0.0.1", async () => {
-    // O app processa material de cliente; não se expõe à rede.
     const { app } = await boot();
     expect(app.address).toBe("127.0.0.1");
   });
@@ -151,8 +137,6 @@ describe("startApp", () => {
   });
 
   it("keep devolve o review novo — o caminho que a tela usa a cada clique", async () => {
-    // Sem este teste, as rotas provadas são só as de erro; o happy path que a
-    // página exercita o tempo todo ficaria sem cobertura nenhuma.
     const { base, app } = await bootComPlano();
     const res = await fetch(`${base}/jobs/${app.jobId}/keep`, {
       method: "POST",
@@ -166,12 +150,6 @@ describe("startApp", () => {
   });
 
   it("dois keeps seguidos não rodam dois planos ao mesmo tempo", async () => {
-    // condense_plan grava sempre no mesmo arquivo; dois processos em paralelo
-    // fazem o último a gravar vencer, e o review pode voltar do keep-list
-    // antigo — o aviso mentiroso que o debounce existia para evitar.
-    // 25 ms por chamada: um plano de verdade custa ~174 ms, e um fake
-    // instantâneo termina antes do segundo pedido chegar — nenhuma
-    // concorrência seria observável, e o teste passaria por acidente.
     const { base, app, exec } = await bootComPlano(new FakeExecutor({}, 25));
     const post = (keepList: string) => fetch(`${base}/jobs/${app.jobId}/keep`, {
       method: "POST",
@@ -180,15 +158,8 @@ describe("startApp", () => {
     });
     const [first, second] = await Promise.all([post("u001-u002"), post("u002-u003")]);
 
-    // A invariante é serialização, não coalescing: dois planos podem rodar,
-    // desde que nunca ao mesmo tempo. Exigir "exatamente um" obrigaria a
-    // produção a dormir antes de cada plano só para o segundo pedido chegar
-    // a tempo — latência real paga por uma otimização que o debounce de
-    // 250 ms da página já entrega.
     expect(exec.maxConcurrent).toBe(1);
 
-    // E o último pedido é o que fica: um plano obsoleto não pode ser o
-    // vencedor, senão o aviso de junção descreveria um corte que já mudou.
     const planos = exec.calls.filter((c) => c.args.includes("plan"));
     expect(planos.at(-1)!.args).toContain("u002-u003");
     expect((await first!.json() as { review?: unknown }).review).toBeDefined();
@@ -196,8 +167,6 @@ describe("startApp", () => {
   });
 
   it("keep que falha no motor deixa o job em error, não em planning", async () => {
-    // GET /jobs/:id é o que a página polla. Sem store.fail, o POST devolve
-    // 500 com a saída do motor mas o estágio fica em planning para sempre.
     const { base, app } = await bootComPlano(new FakeExecutor({
       code: 1,
       stderr: "condense.py: unidade u099 não existe",
@@ -216,7 +185,6 @@ describe("startApp", () => {
   });
 
   it("keep que falha depois de um review restaura ready e preserva o review", async () => {
-    // error é irreversível: fail depois do primeiro corte apagaria o poll.
     const exec = new FakeExecutor();
     let plans = 0;
     const original = exec.run.bind(exec);
@@ -300,10 +268,6 @@ describe("startApp", () => {
   });
 
   it("triage devolve telemetria editorial somando drop × índice", async () => {
-    // O fixture de bootComPlano não tem tempos; a telemetria soma end − start,
-    // então o índice aqui usa o contrato real (start/end por unidade, ver
-    // packages/triage/src/speech-index.ts). u004 vem com tempo em string —
-    // unidade lixo que tem de ficar fora da conta, senão o summary vira NaN.
     const { base, app, dir } = await bootComPlano(new FakeExecutor(), async () => ({
       keepList: "u002",
     }));
@@ -340,8 +304,6 @@ describe("startApp", () => {
     expect(body.stats!.unitsTotal).toBe(3);
     expect(body.stats!.unitsRemoved).toBe(2);
     expect(body.stats!.byReason[0]).toMatchObject({ reason: "retake", units: 2, seconds: 15 });
-    // O summary é o que a página pinta em #triage-stats — provar o texto
-    // inteiro é o que garante que mmss e a ordenação chegaram juntos.
     expect(body.stats!.summary)
       .toBe("corta 0m15s de 0m30s · 2/3 unidades · mais: retake (0m15s)");
   });
@@ -382,7 +344,6 @@ describe("startApp", () => {
     await copyFile(join(FIXTURES, "clip.mp4"), input);
     const exec: Executor = {
       async run(call) {
-        // Só o proxy de áudio "funciona"; o resto do ingest pode falhar à vontade.
         const out = call.args.at(-1) ?? "";
         if (call.command === "ffmpeg" && out.endsWith(".tmp.m4a")) {
           await writeFile(out, "m4a-falso");
@@ -406,7 +367,6 @@ describe("startApp", () => {
     expect(res.status).toBe(206);
     expect(res.headers.get("content-type")).toBe("audio/mp4");
     expect(await res.text()).toBe("m4a-");
-    // O original continua disponível no mesmo lugar.
     expect((await fetch(`${base}/media`, { headers: { Range: "bytes=0-3" } })).status).toBe(206);
   });
 
@@ -494,10 +454,6 @@ describe("startApp", () => {
       clips: [{ unit_ids: ["u002"], start: 10, end: 12 }, { unit_ids: ["u003"], start: 13, end: 14 }],
       joins: [],
     }), "utf8");
-    // Formato REAL do motor (ver condense/prepare.ts): segments[].words[] com
-    // text/start/end em segundos — não o tokens[] em ms do tipo interno
-    // Transcript. Entradas sem texto ou com tempo não-numérico têm de ser
-    // filtradas aqui, no caminho vivo, e não virar cue quebrada.
     await writeFile(join(dir, "transcript.json"), JSON.stringify({
       segments: [
         {
@@ -527,16 +483,11 @@ describe("startApp", () => {
     expect(res.status).toBe(200);
     const body = await res.json() as { downloadUrl: string };
     const srt = await readFile(join(dir, "corte.srt"), "utf8");
-    // Clipe 1 (10–12s da fonte) ocupa 0–2s da saída: as palavras dele começam
-    // em zero, não em 10 segundos.
     expect(srt).toContain("00:00:00,000 --> 00:00:00,600");
     expect(srt).toContain("o corte é");
-    // O vão de 12–13s foi cortado: "a prosa" cai em 2s da saída, não em 13s.
     expect(srt).toContain("00:00:02,000 --> 00:00:02,600");
     expect(srt).toContain("a prosa");
-    // As palavras sem texto ou com tempo não-numérico não vazaram para a cue.
     expect(srt).not.toContain("lixo");
-    // O mapa de download serve exatamente o arquivo que o export gravou.
     const dl = await fetch(`${base}${body.downloadUrl}`);
     expect(dl.status).toBe(200);
     expect(await dl.text()).toBe(srt);
@@ -609,7 +560,6 @@ describe("startApp", () => {
   });
 });
 
-/** ffprobe antigo lê texto `25/1`; o novo lê JSON com as duas taxas. */
 function stdoutDoProbe(call: ExecCall, extra?: string): string {
   if (extra && call.args.some((arg) => arg.includes("timecode"))) return extra;
   const json = call.args.includes("json") || call.args.some((arg) => arg.includes("avg_frame_rate"));
@@ -652,8 +602,6 @@ describe("triagem serializada", () => {
       const primeiro = fetch(`${base}/jobs/${app.jobId}/triage`, { method: "POST" });
       await expect.poll(() => chamadas).toBe(1);
       const segundo = fetch(`${base}/jobs/${app.jobId}/triage`, { method: "POST" });
-      // Soltar o portão no mesmo turno do fetch deixa a primeira triagem
-      // terminar antes de o servidor ler a segunda, e nasce outro voo.
       await expect.poll(() => triagensChegaram).toBe(2);
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(chamadas).toBe(1);
@@ -689,7 +637,6 @@ describe("triagem serializada", () => {
       await writeFile(join(dir, "out", "speech_index.json"), JSON.stringify({
         units: [{ id: "u009", index: 0, text: "outro índice, outro tamanho" }],
       }), "utf8");
-      // Sem o 409, o código antigo entra na mesma triagem e o fetch não volta.
       const pedido = fetch(`${base}/jobs/${app.jobId}/triage`, { method: "POST" });
       const segundo = await Promise.race([
         pedido,
@@ -823,7 +770,6 @@ describe("keep-list na borda HTTP", () => {
 });
 
 describe("fonte com só o mtime diferente", () => {
-  /** Sobe sem `workDir`: o `claimWorkDir` da subida grava o manifesto com amostra. */
   async function bootSemWorkDir(triagens: { n: number }) {
     const dir = await mkdtemp(join(tmpdir(), "decupa-mtime-"));
     const input = join(dir, "v.mp4");
@@ -857,7 +803,6 @@ describe("fonte com só o mtime diferente", () => {
   }
 
   it("triagem e export srt seguem funcionando depois de um utimes", async () => {
-    // Hoje: 409 "mudou depois que o app abriu" por causa só da data.
     const triagens = { n: 0 };
     const { input, pedir } = await bootSemWorkDir(triagens);
     const novo = new Date((await stat(input)).mtimeMs + 60_000);
@@ -868,7 +813,6 @@ describe("fonte com só o mtime diferente", () => {
   });
 
   it("conteúdo diferente do mesmo tamanho, com outra data, continua dando 409", async () => {
-    // Controle: a amostra distingue vídeo trocado de vídeo apenas tocado.
     const triagens = { n: 0 };
     const { input, pedir } = await bootSemWorkDir(triagens);
     await writeFile(input, Buffer.alloc(2 * 1024 * 1024, 9));

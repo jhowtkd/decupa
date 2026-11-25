@@ -12,11 +12,6 @@ export type RevisionSubtitles =
 
 const sha = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
 
-/**
- * Legenda que a entrega da revisão gravou (`exports/<n>/legendas.*`), se os
- * arquivos ainda conferem com o manifest: é exatamente o texto entregue, e
- * a entrega só sai com a prévia daquela revisão.
- */
 async function delivered(dir: string, revision: number): Promise<SubtitleResult | null> {
   const dest = join(dir, "exports", String(revision));
   try {
@@ -30,14 +25,6 @@ async function delivered(dir: string, revision: number): Promise<SubtitleResult 
   }
 }
 
-/**
- * Legenda de uma revisão para a prévia. A atual é a do próprio projeto, a
- * mesma que a exportação grava. Uma anterior vem, nesta ordem, da entrega
- * daquela revisão ou da foto `history/rev-<n>.json` recomposta, e a foto só
- * vale para a revisão da prévia guardada com a montagem exatamente igual à
- * que gerou o vídeo (`previewArtifact.assemblySha256`). Fora disso não há
- * legenda, e a da revisão atual nunca vai para cima de um vídeo antigo.
- */
 export async function revisionSubtitles(dir: string, current: Project, revision: number): Promise<RevisionSubtitles> {
   if (revision === current.revision) return { ok: true, origem: "atual", ...subtitleRecord(current) };
   if (revision > current.revision) {

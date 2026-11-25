@@ -47,7 +47,6 @@ describe("TypeSafe deadlines", () => {
     let fetchSignal: AbortSignal | undefined;
     const fetchImpl = ((_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       fetchSignal = init?.signal ?? undefined;
-      // Deliberately ignores the signal, as some fetch implementations/adapters can.
       return new Promise<Response>(() => {});
     }) as typeof fetch;
 
@@ -255,13 +254,13 @@ describe("TypeSafe deadlines", () => {
     let attempts = 0;
 
     await expect(budget.runCalls(async (_signal, onAttempt) => {
-      onAttempt(); // primeira tentativa incluída na reserva inicial
-      attempts += 1;
       onAttempt();
       attempts += 1;
       onAttempt();
       attempts += 1;
-      onAttempt(); // excede o teto ao tentar a quarta tentativa
+      onAttempt();
+      attempts += 1;
+      onAttempt();
       return "não alcançado";
     })).rejects.toMatchObject({ name: "TypeSafeBudgetExceededError", reason: "calls" });
 

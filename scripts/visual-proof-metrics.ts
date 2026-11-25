@@ -40,7 +40,6 @@ export async function proofGitState(): Promise<{ commit: string | null; dirty: b
     return { commit: head.stdout.trim(), dirty: status.stdout.trim().length > 0 };
   } catch { return { commit: null, dirty: null }; }
 }
-/** Reparo JSON é outro send, com seu próprio retry HTTP: até quatro requests por janela. */
 export function estimateCalls(arm: string, windows: number): string {
   return `${windows}–${4 * windows} chamadas HTTP (inclui ${arm === "two-pass" ? "2 passadas" : "reparo JSON"} e até 1 retry por envio; adaptações do provedor geral podem acrescentar chamadas)`;
 }
@@ -56,7 +55,6 @@ export async function corpusProvenance(sources: { id: string; path: string; sha2
   }));
 }
 
-/** Soma de janelas paralelas serve para diagnóstico; o wall principal continua no runner. */
 export async function measureWindow<T>(counters: Counters, sourceId: string, window: { start: number; end: number }, work: () => Promise<T>): Promise<T> {
   const started = performance.now(), eventStart = counters.windowMetrics.length;
   let outcome: VisualMetric["outcome"] = "ok";

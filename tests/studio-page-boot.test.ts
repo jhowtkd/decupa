@@ -1,5 +1,3 @@
-// A divisão legacy/studio no bootstrap (page.js), conferida no texto: page.js inteiro
-// não roda no DOM falso (top-level await), e o studio não pode vazar para a legacy.
 import { access, readFile } from "node:fs/promises";
 import { beforeAll, expect, it } from "vitest";
 
@@ -23,7 +21,6 @@ it("editorUi vem só da meta decupa-editor-ui com content studio; o resto é leg
   expect(declaracao!.replace(/\s+/g, " ")).toBe(
     "document.querySelector('meta[name=\"decupa-editor-ui\"]')?.getAttribute(\"content\") === \"studio\" ? \"studio\" : \"legacy\"",
   );
-  // Lido uma vez: nenhuma outra leitura de variante no arquivo.
   expect(js.match(/getAttribute\("content"\) === "studio"/g)).toHaveLength(1);
   expect(js.match(/const editorUi\b/g)).toHaveLength(1);
 });
@@ -33,7 +30,6 @@ it("os módulos do studio (bancada inclusive) só são importados quando editorU
   expect(usos).toHaveLength(1);
   expect(usos[0]!.trim()).toBe('bancada: "editor/studio-bancada.js",');
   expect(js).not.toMatch(/^import .*studio-/m);
-  // Dentro do Promise.all do boot: nenhuma ida e volta em série depois dos módulos.
   const boot = /await Promise\.all\(\[([\s\S]*?)\]\);/.exec(js)?.[1];
   expect(boot).toContain('editorUi === "studio" ? importarStudio() : null,');
 });
@@ -46,7 +42,6 @@ it("a legacy chama mountLegacyMonitor() e abre em Materiais; o studio usa a banc
   expect(studio).not.toContain("mountLegacyMonitor");
   expect(legacy).toContain("mountLegacyMonitor();");
   expect(legacy).toContain('setStage("materiais");');
-  // A definição existe uma vez e a única chamada é a da legacy.
   expect(js.match(/function mountLegacyMonitor\(/g)).toHaveLength(1);
   expect(js.match(/mountLegacyMonitor\(\)/g)).toHaveLength(2);
   expect(js).toContain('const bancada = editorUi === "studio" ? studio.bancada.mountBancada(');
@@ -80,7 +75,6 @@ it("page.html segue sem nada da bancada do studio", () => {
   for (const id of ["monitor", "monitorToggle", "closeMonitor", "stages"]) expect(legacyHtml).toContain(`id="${id}"`);
 });
 
-/** O objeto STUDIO_MODULOS do page.js: nome → caminho. */
 function studioModulos(): Record<string, string> {
   const corpo = /const STUDIO_MODULOS = \{([\s\S]*?)\};/.exec(js)?.[1];
   expect(corpo, "STUDIO_MODULOS no page.js").toBeDefined();
@@ -105,14 +99,12 @@ it("cada uso studio.<nome>.<função>( do page.js tem o nome em STUDIO_MODULOS e
     const fonte = await readFile(new URL(modulos[nome]!, ASSEMBLY), "utf8");
     expect(fonte, `${modulos[nome]} exporta ${funcao}`).toMatch(new RegExp(`export (?:async )?function ${funcao}\\(`));
   }
-  // Todo módulo do mapa tem pelo menos um uso: um nome sem uso seria import morto.
   expect(new Set(usos.map((uso) => uso.nome))).toEqual(new Set(Object.keys(modulos)));
 });
 
 it("nenhum outro import de studio-* no page.js além do mapa STUDIO_MODULOS", () => {
   const mencoes = linhas().filter((linha) => linha.includes("studio-") && !linha.trim().startsWith("//") && !linha.trim().startsWith("*"));
   const modulos = Object.values(studioModulos());
-  // Só as linhas do próprio mapa citam um arquivo studio-*.
   expect(mencoes.map((linha) => linha.trim().replace(/^\w+:\s*"|",$/g, "")).sort()).toEqual([...modulos].sort());
   expect(js).not.toMatch(/import\s*\(\s*projectPath\(\s*["'][^"']*studio-/);
   expect(js).not.toMatch(/^import .*studio-/m);
@@ -131,7 +123,6 @@ it("legendas e formato só montam no studio: cada chamada vive numa linha guarda
     expect(usos, chamada).toHaveLength(1);
     expect(usos[0]!.trim().startsWith('if (editorUi === "studio") '), chamada).toBe(true);
   }
-  // A legacy não ganha o #legendaMonitor nem o diálogo de formato do studio.
   expect(legacyHtml).not.toContain("legendaMonitor");
   expect(legacyHtml).not.toContain("formatoDialog");
 });

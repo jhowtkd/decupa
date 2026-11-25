@@ -189,7 +189,6 @@ it("cena sem takes compila pelo legado com os mesmos frames", () => {
   const frames = (tracks: { clips: { sourceId: string; startFrame: number; durationFrames: number; sourceStartSeconds: number }[] }[]) =>
     tracks.map((track) => track.clips.map((clip) =>
       [clip.sourceId, clip.startFrame, clip.durationFrames, clip.sourceStartSeconds]));
-  // Mesma mídia nos mesmos frames; só os IDs internos mudam (take+fragmento).
   expect(frames(legacy.tracks)).toEqual(frames(viaTakes.tracks));
 });
 
@@ -320,13 +319,11 @@ it("proposta não remove trecho protegido", () => {
   const p = takeScene();
   p.analyses[0]!.speech.push({ id: "a:u002", sourceId: "a", start: 0.5, end: 1.2, text: "meio" });
   p.scenes[0]!.takes[0]!.protected = [{ start: 1.0, end: 1.5 }];
-  // Take novo cobrindo só parte do protegido ([1.2, 1.5) se perde): conflito.
   expect(() => validateProposal(propose("p2", 1, [{
     id: "s1", objective: "abrir", rationale: "tema",
     selections: [{ speechId: "a:u002" }],
     support: [], gaps: [],
   }], ["s1"]), p)).toThrow(/protegido/);
-  // takeId reaproveita integralmente: preserva.
   const ok = validateProposal(propose("p3", 1, [{
     id: "s1", objective: "abrir", rationale: "tema",
     selections: [{ takeId: "s1:a:u001" }], support: [], gaps: [],
@@ -345,7 +342,6 @@ it("categorias: fala não vira apoio e apoio não vira fala", () => {
     support: [{ visualId: "a:vx", offsetFrames: 0, durationFrames: 25 }],
     gaps: [],
   }], ["s1"]), p)).toThrow(/categoria speech/);
-  // Fonte b (support) fornecendo fala: rejeita.
   p.analyses.push({
     sourceId: "b", key: "k2",
     speech: [{ id: "b:u001", sourceId: "b", start: 0, end: 1, text: "fundo" }],
@@ -370,7 +366,6 @@ it("apoio além da cena é limitado com nota na explicação", () => {
     support: [{ visualId: "b:v0", offsetFrames: 40, durationFrames: 25 }],
     gaps: [],
   }], ["s1"]), p);
-  // Cena tem 50 frames (2s a 25fps); apoio a partir de 40 pede 25, cabem 10.
   expect(proposal.scenes[0]!.rationale).toContain("limitado a 10f");
   const compiled = compileScenes(p, proposal.scenes);
   const v2 = compiled.tracks.find((t) => t.name === "V2")!.clips;
@@ -427,7 +422,6 @@ it("proposeScenes envia fala com texto efetivo corrigido", async () => {
 
 it("fragmento de ~1 frame na grade não é descartado na compilação", () => {
   const p = project();
-  // 25 fps: 0.02s=0.5f → round 1; 0.04s=1.0f → round 1; last<=first descarta.
   p.scenes = [{
     id: "s1",
     objective: "abrir",

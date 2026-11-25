@@ -7,7 +7,6 @@ import type { AssemblyTextSelection } from "./provider.ts";
 export type AnalysisClientOptions = {
   model?: string;
   apiKey?: string;
-  /** Só para testes: o destino real é sempre a OpenAI, nunca vem de arquivo ou ambiente. */
   baseUrl?: string;
   maxTokens?: number;
   fetchImpl?: typeof fetch;
@@ -25,10 +24,6 @@ function missingKeyError(stored: Credentials | null | undefined): Error {
     "Sem a chave a análise não roda — monte o keep-list na mão e passe direto pro `condense.py plan`.");
 }
 
-/**
- * Cliente de análise (texto e imagem): sempre OpenAI, sempre o modelo padrão.
- * A chave é só a da OpenAI — a apiKey de um arquivo antigo nunca é usada.
- */
 export function analysisClientOptions(opts: AnalysisClientOptions = {}): OpenAiCompatOptions {
   const env = opts.env ?? process.env;
   const apiKey = opts.apiKey ?? openAiKey(env, opts.stored);
@@ -44,7 +39,6 @@ export function createAnalysisClient(opts: AnalysisClientOptions = {}): OpenAiCo
   return new OpenAiCompatClient(analysisClientOptions(opts));
 }
 
-/** Só o texto da Montagem usa Sol, e só por escolha explícita; o padrão é o modelo geral. */
 export function assemblyTextClientOptions(opts: AnalysisClientOptions & { selection?: AssemblyTextSelection } = {}): OpenAiCompatOptions {
   const env = opts.env ?? process.env;
   const selection = opts.selection ?? resolveAssemblyTextProvider(env, opts.stored);
@@ -58,7 +52,6 @@ export function assemblyTextClientOptions(opts: AnalysisClientOptions & { select
 
 export type VisualClientOptions = AnalysisClientOptions;
 
-/** Imagem e texto usam o mesmo modelo e a mesma chave. */
 export function visualClientOptions(opts: VisualClientOptions = {}): OpenAiCompatOptions {
   return analysisClientOptions(opts);
 }

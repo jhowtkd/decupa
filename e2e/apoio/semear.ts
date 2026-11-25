@@ -1,15 +1,3 @@
-// Semeia Raízes de Projetos sintéticas para os testes de navegador. Roda fora
-// do runner, do mesmo jeito que o CLI (strip-types), e imprime um JSON em stdout.
-//
-//   node --experimental-strip-types e2e/apoio/semear.ts <base> jornada
-//   node --experimental-strip-types e2e/apoio/semear.ts <base> extensa
-//   node --experimental-strip-types e2e/apoio/semear.ts <base> fila <n>
-//   node --experimental-strip-types e2e/apoio/semear.ts <base> limpeza
-//   node --experimental-strip-types e2e/apoio/semear.ts <base> 4k
-//
-// <base> é a pasta temporária do teste: a Raiz fica em <base>/raiz e a mídia
-// sintética (FFmpeg lavfi) em <base>/midia. A transcrição é semeada porque a
-// preparação real precisa dos modelos de fala, que não existem no CI.
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { copyFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
@@ -29,7 +17,6 @@ export type Semeado = {
   raiz: string;
   projetos: { id: string; dir: string; nome: string }[];
   arquivos?: string[];
-  /** Só em `limpeza`: o que o plano de Limpar arquivos não pode tocar. */
   preservados?: string[];
   alvo?: { frase: string; cena: string; total: number };
 };
@@ -50,7 +37,6 @@ async function fonte(id: string, path: string, name: string, role: Source["role"
 
 type Fala = { sourceId: string; inicio: number; fim: number; texto: string };
 
-/** Análise pronta com uma fala por trecho e palavras espaçadas por igual dentro dele. */
 function analise(sourceId: string, falas: Fala[]): Analysis {
   return {
     sourceId, key: sourceId, status: "ready", wordsStatus: "ready", visual: [],
@@ -69,7 +55,6 @@ function analise(sourceId: string, falas: Fala[]): Analysis {
   } as Analysis;
 }
 
-/** Projeto com as cenas propostas e a montagem compilada, como depois da preparação. */
 async function gravar(raiz: string, id: string, nome: string, sources: Source[], analyses: Analysis[],
   cenas: { id: string; speechIds: string[]; objective: string }[],
   formato?: { width: number; height: number }): Promise<{ id: string; dir: string; nome: string }> {
@@ -77,7 +62,6 @@ async function gravar(raiz: string, id: string, nome: string, sources: Source[],
   await mkdir(dir);
   const p: Project = blankProject(randomUUID(), nome);
   const video = sources.find((s) => s.hasVideo);
-  // Sem formato escolhido, o quadro segue a Mídia de vídeo; com formato, ele é manual.
   p.assembly = formato
     ? { ...p.assembly, name: nome, ...formato, canvasManual: true, sources }
     : { ...p.assembly, name: nome, width: video?.width ?? 1280, height: video?.height ?? 720,
@@ -99,7 +83,6 @@ const FALAS = [
 ];
 const DEPOIMENTO = "Eu moro aqui há vinte anos e nunca vi tanta gente nas ruas.";
 
-/** Cinco cenas de duas Mídias (vídeo com fala e um depoimento só em áudio). */
 async function jornada(base: string): Promise<Semeado> {
   const raiz = join(base, "raiz");
   const midia = join(base, "midia");
@@ -134,15 +117,9 @@ async function jornada(base: string): Promise<Semeado> {
 const VOCABULARIO = ["então", "a", "gente", "começou", "gravação", "não", "é", "isso", "montagem", "ação",
   "você", "também", "porque", "assim", "cidade", "equipe", "praça", "ruas", "ano", "trabalho"];
 export const EXTENSA = { midias: 20, palavrasPorMidia: 2000, falasPorMidia: 10, passo: 0.4 };
-// Ensaio de escala: DECUPA_E2E_EXTENSA="<mídias>x<palavras por mídia>x<falas por mídia>".
 const escala = /^(\d+)x(\d+)x(\d+)$/.exec(process.env.DECUPA_E2E_EXTENSA ?? "");
 if (escala) Object.assign(EXTENSA, { midias: Number(escala[1]), palavrasPorMidia: Number(escala[2]), falasPorMidia: Number(escala[3]) });
 
-/**
- * Transcrição extensa: 20 Mídias só de áudio × 2 000 palavras (40 000 no
- * total) em 200 cenas. A frase-alvo aparece uma vez, na última cena, bem
- * longe da janela virtualizada do texto.
- */
 async function extensa(base: string): Promise<Semeado> {
   const raiz = join(base, "raiz");
   const midia = join(base, "midia");
@@ -160,7 +137,6 @@ async function extensa(base: string): Promise<Semeado> {
   for (let m = 0; m < midias; m++) {
     const id = `m${String(m + 1).padStart(2, "0")}`;
     const path = join(midia, `${id}.m4a`);
-    // Cópia em laço da semente: rápido e com bytes próprios (o comentário muda o sha256).
     await ff(["-stream_loop", "-1", "-i", semente, "-t", String(duracao), "-c", "copy", "-metadata", `comment=${id}`, path]);
     sources.push(await fonte(id, path, `${id}.m4a`, "speech"));
     const falas: Fala[] = [];
@@ -177,13 +153,11 @@ async function extensa(base: string): Promise<Semeado> {
   return { raiz, projetos: [projeto], alvo: { frase, cena: cenas.at(-1)!.id, total: 1 } };
 }
 
-/** Projeto vazio e `n` Mídias curtas, distintas, para a fila de envio. */
 async function fila(base: string, n: number): Promise<Semeado> {
   const raiz = join(base, "raiz");
   const pasta = join(base, "fila");
   await mkdir(raiz, { recursive: true });
   await mkdir(pasta, { recursive: true });
-  // Ensaio de ingestão: DECUPA_E2E_FILA="<largura>x<altura>x<segundos>" (padrão 320x180x1).
   const [largura, altura, segundos] = (/^(\d+)x(\d+)x(\d+)$/.exec(process.env.DECUPA_E2E_FILA ?? "")?.slice(1) ?? ["320", "180", "1"]);
   const semente = join(pasta, ".semente.mp4");
   await ff(["-f", "lavfi", "-i", `testsrc2=size=${largura}x${altura}:rate=25:duration=${segundos}`,
@@ -201,11 +175,6 @@ async function fila(base: string, n: number): Promise<Semeado> {
   return { raiz, projetos: [{ id: "fila-e2e", dir, nome: "Fila E2E" }], arquivos };
 }
 
-/**
- * Projeto cuja entrega venceu o prazo (elegível a Limpar arquivos): fonte em
- * `imports/`, proxy e análise derivados, mais um rollback que não pode sair.
- * `arquivos` lista o que o plano deve remover; `preservados`, o que fica.
- */
 async function limpeza(base: string): Promise<Semeado> {
   const raiz = join(base, "raiz");
   const midia = join(base, "midia");
@@ -215,7 +184,6 @@ async function limpeza(base: string): Promise<Semeado> {
   await ff(["-f", "lavfi", "-i", "aevalsrc=exprs='0.4*sin(2*PI*220*t)':s=48000:d=6", "-c:a", "aac", temp]);
   const dir = join(raiz, "entrega-antiga-e2e");
   const original = join(dir, "imports", "entrevista.m4a");
-  // Os metadados vêm do arquivo de mídia; a fonte aponta para a cópia em imports/, feita depois da gravação.
   const fonteOriginal = { ...(await fonte("a", temp, "entrevista.m4a", "speech")), path: original };
   const analises = [analise("a", [{ sourceId: "a", inicio: 0.3, fim: 5.5, texto: "Esta entrega já passou do prazo de retenção." }])];
   const projeto = await gravar(raiz, "entrega-antiga-e2e", "Entrega antiga", [fonteOriginal], analises,
@@ -230,7 +198,6 @@ async function limpeza(base: string): Promise<Semeado> {
     await mkdir(join(path, ".."), { recursive: true });
     await writeFile(path, conteudo);
   }
-  // Entrega confirmada há muito tempo na revisão aprovada: o ciclo de vida deriva "elegível".
   const arquivo = join(dir, "project.json");
   const dados = JSON.parse(await readFile(arquivo, "utf8")) as Record<string, unknown> & { revision: number };
   dados.finalApprovedRevision = dados.revision;
@@ -239,11 +206,6 @@ async function limpeza(base: string): Promise<Semeado> {
   return { raiz, projetos: [projeto], arquivos: [original, proxy, analise1], preservados: [rollback] };
 }
 
-/**
- * Mídia 4K representativa (3840×2160, 25 fps, 20 s, com áudio): um Projeto
- * com duas cenas no formato 16:9 · 1920×1080 (a fonte 4K não decide a saída)
- * e um Projeto vazio para medir a ingestão do mesmo arquivo pelo navegador.
- */
 async function quatroK(base: string): Promise<Semeado> {
   const raiz = join(base, "raiz");
   const midia = join(base, "midia");

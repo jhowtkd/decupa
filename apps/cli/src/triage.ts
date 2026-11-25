@@ -58,35 +58,23 @@ export interface TriageOptions {
   videoPath: string;
   outDir: string;
   targetSeconds?: number;
-  /** Injetável para teste; em produção é a OpenAI. */
   model?: TriageModel;
   modelName?: string;
-  /** Pasta com `.decupa/credentials`, se houver. */
   projectDir?: string;
   credentialsDir?: string;
-  /** Snapshot da operação do app, capturado antes de gerar o proxy. */
   stored?: Credentials | null;
-  /** Teto de tokens por chamada; default 16000. */
   maxTokens?: number;
-  /** Injetável: testes não dependem de ffmpeg. */
   extractFrames?: (unit: { id: string; start: number; end: number }) => Promise<string[]>;
   visual?: VisualUnitFlags[];
-  /** Orçamento compartilhado com janelas visuais (FFmpeg + rede). */
   visualPools?: VisualPools;
-  /** Cancelamento da triagem: mata o ffmpeg do inspect e libera a vaga. */
   signal?: AbortSignal;
-  /** Injetável: testes não dependem do ffmpeg real. */
   spawn?: ExtractFramesDeps["spawn"];
-  /** `off` (padrão) reproduz o passe structure legado. */
   routeMode?: RouteMode;
   decide?: (catalog: EditCatalog) => FastDecision | null | Promise<FastDecision | null>;
-  /** Cliente TypeSafe; hybrid/observe usam o catálogo fechado sem texto privado. */
   typeSafeClient?: TypeSafeDecideClient;
   env?: Record<string, string | undefined>;
   fetchImpl?: typeof fetch;
-  /** Injetável: recorte de cada janela da triagem longa sem ffmpeg real. */
   cutWindow?: CutWindow;
-  /** Injetável: fotogramas do vídeo da triagem (padrão: ffmpeg, 1 a cada 5 s, até 60). */
   triageFrames?: TriageFrameExtractor;
 }
 
@@ -131,16 +119,11 @@ async function loadVisual(opts: TriageOptions): Promise<VisualUnitFlags[] | unde
     try {
       return parseVisualIndex(JSON.parse(await readFile(path, "utf8")));
     } catch {
-      // Ausente ou inválido: segue sem visual.
     }
   }
   return undefined;
 }
 
-/**
- * Inspect lê JPEGs: `visual-proxy.mp4` (4 fps) se existir no work dir,
- * senão o vídeo da triagem (triage-proxy / original).
- */
 export async function resolveInspectVideoPath(videoPath: string, outDir: string): Promise<string> {
   const candidates = [
     join(dirname(videoPath), "visual-proxy.mp4"),
@@ -154,7 +137,6 @@ export async function resolveInspectVideoPath(videoPath: string, outDir: string)
       await access(p);
       return p;
     } catch {
-      // próximo candidato
     }
   }
   return videoPath;
@@ -170,7 +152,6 @@ export type ExtractFramesDeps = {
   signal?: AbortSignal;
 };
 
-/** 3–4 JPEGs da unidade, via ffmpeg. Falha → lista vazia (inspect não roda). */
 export async function extractUnitFrames(
   videoPath: string,
   unit: { id: string; start: number; end: number },
@@ -201,10 +182,6 @@ export async function extractUnitFrames(
   return out;
 }
 
-/** Base64 acima disso já devolveu erro genérico em provedor de vídeo (medido: 14,9 MB
- *  falhou com "1234 internal network failure", 2,2 MB passou). O app sempre
- *  manda o proxy leve; o perigo é o `decupa triage` standalone com o
- *  vídeo original. */
 const MAX_DIRECT_VIDEO_MB = 8;
 
 export async function ensureLightVideo(
@@ -218,9 +195,6 @@ export async function ensureLightVideo(
 ): Promise<string> {
   const fileSize = deps.fileSize ?? (async (p: string) => (await stat(p)).size);
   if ((await fileSize(videoPath)) / 1024 / 1024 <= MAX_DIRECT_VIDEO_MB) return videoPath;
-  // O app entrega o proxy com este nome exato, já leve: re-transcodificá-lo
-  // seria gastar minuto sem encolher nada. O tamanho dele não é ignorado:
-  // acima do teto de payload, `runTriage` tria em janelas.
   if (basename(videoPath) === "triage-proxy.mp4") return videoPath;
 
   const proxy = join(outDir, "triage-proxy.mp4");
@@ -228,20 +202,14 @@ export async function ensureLightVideo(
   const sourceSha = deps.sourceSha ?? sha256;
 
   if (await access(proxy).then(() => true, () => false)) {
-    // Reuso só com prova de procedência: o sidecar precisa conter o sha do
-    // vídeo atual. Sem sidecar, ilegível ou de outro vídeo, regenera — um
-    // proxy de A não pode triar B em silêncio.
     try {
       if ((await readFile(sidecar, "utf8")).trim() === (await sourceSha(videoPath))) return proxy;
     } catch {
-      // sidecar ausente ou ilegível → re-transcodifica
     }
   }
 
   const transcode = deps.transcode ?? defaultTranscode;
   await mkdir(outDir, { recursive: true });
-  // Escrita atômica: um ffmpeg morto no meio não pode deixar proxy parcial
-  // que seria reusado para sempre.
   const partial = join(outDir, "triage-proxy.partial.mp4");
   try {
     await transcode(videoPath, partial);
@@ -255,8 +223,6 @@ export async function ensureLightVideo(
 }
 
 export async function defaultTranscode(src: string, dst: string): Promise<void> {
-  // Os mesmos parâmetros de pipeline.makeTriageProxy: o vídeo entra pro
-  // modelo dar contexto visual, não detalhe.
   const code = await new Promise<number>((resolve) => {
     const child = spawn("ffmpeg", [
       "-i", src,
@@ -271,12 +237,6 @@ export async function defaultTranscode(src: string, dst: string): Promise<void> 
   if (code !== 0) throw new Error(`não consegui gerar o proxy leve em ${dst} (ffmpeg código ${code})`);
 }
 
-/**
- * Modelo e endpoint que a triagem vai usar, resolvidos como em `runTriage`:
- * sempre a OpenAI, sempre o modelo padrão. É a parte da chave de cache que
- * não vem dos arquivos; o perfil de payload entra para que mudar a política
- * de chamada invalide o que foi decidido antes.
- */
 export async function triageIdentity(opts: Pick<TriageOptions, "projectDir" | "credentialsDir" | "modelName" | "env" | "stored" | "maxTokens">) {
   const stored = opts.stored !== undefined ? opts.stored : await readAnalysisCredentials(opts.projectDir ?? process.cwd(), opts.credentialsDir ?? homedir());
   const modelName = opts.modelName ?? OPENAI_TEXT_MODEL;
@@ -305,8 +265,6 @@ export async function runTriage(opts: TriageOptions): Promise<TriageResult> {
   const keyOf = (pass: "structure" | "density", budgetSeconds?: number, window?: string) =>
     cacheKey({ ...shas, promptVersion: PROMPT_VERSION, model: modelName, providerId, pass, budgetSeconds, window });
 
-  // Vídeo acima do teto de payload vira uma chamada por trecho de ~10 min;
-  // o curto continua numa chamada só, pelo mesmo modelo.
   const windows = await prepareTriageWindows({
     index, videoPath, videoSha: shas.videoSha, outDir: opts.outDir, cutWindow: opts.cutWindow, signal: opts.signal,
   });
@@ -351,11 +309,9 @@ export async function runTriage(opts: TriageOptions): Promise<TriageResult> {
   let verdicts: Verdict[];
 
   if (routeMode === "off") {
-    // Passe 0 — mecânico (retakes, pré/pós-rolo, ar morto). Sem LLM.
     const mechanicalVerdicts = verifyClaims(mechanicalClaims(index, visualMap), index);
     dropped = acceptedDropIds(mechanicalVerdicts);
 
-    // Passe 1 — estrutura (legado: cache + uma chamada)
     const structureKey = keyOf("structure");
     let claims = await readCache<StructureClaim[]>(cacheDir, structureKey);
     if (claims === null) {
@@ -380,7 +336,6 @@ export async function runTriage(opts: TriageOptions): Promise<TriageResult> {
     dropped = acceptedDropIds(verdicts);
   }
 
-  // Inspect: só faixa ambígua, só unidades que ainda ficam.
   const inspectVerdicts: InspectVerdict[] = [];
   let inspectFlags: InspectFlag[] = [];
   const inspectKept = new Set<string>();
@@ -449,7 +404,6 @@ export async function runTriage(opts: TriageOptions): Promise<TriageResult> {
 
   const reviewFlags = flagsWithoutSubstitute(visual ?? [], dropped, inspectFlags, inspectKept);
 
-  // Passe 2 — densidade, só com alvo
   let density: ReportInput["density"] = null;
   if (opts.targetSeconds !== undefined) {
     const floor = index.losslessFloorSeconds > 0 ? index.losslessFloorSeconds : index.sourceDurationSeconds;
@@ -466,9 +420,6 @@ export async function runTriage(opts: TriageOptions): Promise<TriageResult> {
   }
 
   const keepList = keepListFrom(index, dropped);
-  // Só o adaptador da OpenAI sabe o que gastou; um modelo injetado de teste não.
-  // `usage()` devolve cópia, então capturar aqui congela o total de todos os
-  // passes que já rodaram (estrutura, inspect, densidade).
   const usage = model instanceof OpenAiTriageModel ? model.usage() : undefined;
   const drop = verdicts
     .filter((v) => v.accepted)
@@ -479,8 +430,6 @@ export async function runTriage(opts: TriageOptions): Promise<TriageResult> {
       source: v.claim.source,
       restated_by: v.claim.restated_by,
     }));
-  // `usage: undefined` some do JSON.stringify — triage.json só traz a chave
-  // quando houve chamada de verdade.
   const payload: TriageJson = { keepList, drop, reviewFlags, usage };
   await mkdir(opts.outDir, { recursive: true });
   const reportPath = join(opts.outDir, "triage.md");

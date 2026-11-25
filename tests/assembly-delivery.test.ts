@@ -71,17 +71,14 @@ it("entrega vazia: checklist zerado, export recusado e saídas ausentes", async 
   stop = app.close;
   const base = `http://127.0.0.1:${app.port}`;
 
-  // Estado que alimenta o checklist: sem mídia, sem seleção, sem revisão.
   const empty = await getProject(base);
   expect(empty.assembly.sources).toHaveLength(0);
   expect(empty.scenes).toHaveLength(0);
   expect(empty.finalApprovedRevision).toBeNull();
 
-  // Ocioso: nada para baixar antes do export.
   expect((await fetch(`${base}/project/output/0/otio`)).status).toBe(404);
   expect((await fetch(`${base}/project/output/0/mp4`)).status).toBe(404);
 
-  // Erro distinguível: servidor recusa sem aprovação, com mensagem.
   const denied = await post(base, "/project/export", { baseRevision: empty.revision });
   expect(denied.status).toBe(409);
   const deniedBody = await denied.json() as { error: string };
@@ -103,7 +100,6 @@ it("entrega após aprovação: checklist completo e export concluído com saída
   stop = app.close;
   const base = `http://127.0.0.1:${app.port}`;
 
-  // Mídia presente e seleção feita, revisão ainda pendente.
   const opened = await getProject(base);
   expect(opened.assembly.sources.length).toBeGreaterThan(0);
   expect(opened.assembly.sources.some((s) => s.included)).toBe(true);
@@ -155,7 +151,6 @@ it("entrega após aprovação: checklist completo e export concluído com saída
     watchedRevision: previewed.previewRevision,
   })).status).toBe(200);
 
-  // Checklist completo: mídia, seleção e revisão pronta servidas.
   const ready = await getProject(base);
   expect(ready.assembly.sources.length).toBeGreaterThan(0);
   expect(ready.assembly.sources.some((s) => s.included)).toBe(true);
@@ -163,7 +158,6 @@ it("entrega após aprovação: checklist completo e export concluído com saída
   expect(ready.previewArtifact?.revision).toBe(ready.revision);
   expect(ready.finalApprovedRevision).toBe(ready.revision);
 
-  // Concluído: export 200 e saídas servidas.
   const exported = await post(base, "/project/export", { baseRevision: ready.revision });
   expect(exported.status).toBe(200);
   const otio = await fetch(`${base}/project/output/${ready.revision}/otio`);
@@ -175,14 +169,12 @@ it("entrega após aprovação: checklist completo e export concluído com saída
     await readFile(join(dir, "exports", String(ready.revision), "manifest.json"), "utf8"),
   ) as { revision: number; reference: string };
   expect(manifest.revision).toBe(ready.revision);
-  // Exporta exatamente o MP4 assistido e aprovado — mesmo hash da prévia.
   expect(ready.previewArtifact).not.toBeNull();
   const approvedFile = join(dir, ready.previewArtifact!.relativePath);
   expect(await hashFile(approvedFile)).toBe(ready.previewArtifact!.sha256);
   expect(await hashFile(join(dir, "exports", String(ready.revision), "reference.mp4")))
     .toBe(ready.previewArtifact!.sha256);
   expect(manifest.reference).toBe(ready.previewArtifact!.sha256);
-  // OTIO referencia os originais por caminho puro, nunca derivados.
   const otioText = await readFile(join(dir, "exports", String(ready.revision), "timeline.otio"), "utf8");
   const urls: string[] = [];
   const collect = (value: unknown): void => {
@@ -208,7 +200,6 @@ it("entrega após aprovação: checklist completo e export concluído com saída
 
 it("exporta timecode embutido (NDF e drop-frame) por fonte, com instruções", async () => {
   const dir = await mkdtemp(join(tmpdir(), "assembly-delivery-tc-"));
-  // Nomes com espaço/acento também passam pela probe real.
   const speech = join(dir, "fala da aula #1.mov");
   const support = join(dir, "apoio b-roll.mov");
   await copyFile(join(FIXTURES, "tc-1h-25.mov"), speech);
@@ -223,11 +214,9 @@ it("exporta timecode embutido (NDF e drop-frame) por fonte, com instruções", a
   const base = `http://127.0.0.1:${app.port}`;
 
   const opened = await getProject(base);
-  // source.path é realpath'd (no macOS /var → /private/var): casa por nome.
   const byName = new Map(opened.assembly.sources.map((s) => [basename(s.path), s]));
   const fala = byName.get(basename(speech));
   const broll = byName.get(basename(support));
-  // ffprobe lê o tmcd; 01:00:00:00@25 = 90000; DF 01:00:00;00@29.97 = 107892.
   expect(fala?.timecode).toEqual({ raw: "01:00:00:00", frames: 90000, dropFrame: false });
   expect(broll?.timecode).toEqual({ raw: "01:00:00;00", frames: 107892, dropFrame: true });
 
@@ -269,7 +258,6 @@ it("exporta timecode embutido (NDF e drop-frame) por fonte, com instruções", a
   const ready = await getProject(base);
   expect((await post(base, "/project/export", { baseRevision: ready.revision })).status).toBe(200);
 
-  // Manifest declara formato e cada fonte com seu timecode.
   const manifest = JSON.parse(await readFile(
     join(dir, "exports", String(ready.revision), "manifest.json"), "utf8",
   )) as {
@@ -285,8 +273,6 @@ it("exporta timecode embutido (NDF e drop-frame) por fonte, com instruções", a
     .toEqual({ raw: "01:00:00;00", frames: 107892, dropFrame: true });
   expect(manifest.verificacao).toBe("pendente");
 
-  // OTIO: available_range começa no timecode convertido para a taxa da
-  // timeline (3600 s × 25 = 90000) — identidade de mídia preservada.
   const otioText = await readFile(
     join(dir, "exports", String(ready.revision), "timeline.otio"), "utf8",
   );
@@ -295,7 +281,6 @@ it("exporta timecode embutido (NDF e drop-frame) por fonte, com instruções", a
   )].map((m) => Number(m[1]));
   expect(starts).toEqual([90000, 90000]);
 
-  // Instruções de conferência servidas por fonte, verificação pendente.
   const instrucoes = await fetch(`${base}/project/output/${ready.revision}/instrucoes`);
   expect(instrucoes.status).toBe(200);
   const txt = await instrucoes.text();
@@ -338,7 +323,6 @@ it("conferência de importação: exportar nunca confirma e revisão nova não h
     return { ...data.project, verificacao: data.verificacao ?? null };
   };
 
-  // Sem entrega: confirmar é recusado e editar/revisar seguem livres.
   let p = await view();
   expect(p.verificacao ?? null).toBeNull();
   const early = await post(base, "/project/verify-import", { baseRevision: p.revision });
@@ -380,26 +364,21 @@ it("conferência de importação: exportar nunca confirma e revisão nova não h
     watchedRevision: previewed.previewRevision,
   })).status).toBe(200);
 
-  // Exportar ≠ conferir: nasce pendente e sem origem.
   p = await view();
   expect((await post(base, "/project/export", { baseRevision: p.revision })).status).toBe(200);
   p = await view();
   expect(p.verificacao?.status).toBe("pendente");
   expect(p.verificacao?.revision).toBe(p.revision);
 
-  // Confirmar exige a revisão certa e grava origem manual.
   expect((await post(base, "/project/verify-import", {
     baseRevision: p.revision,
   })).status).toBe(200);
   p = await view();
   expect(p.verificacao?.status).toBe("confirmada");
   expect(p.verificacao?.origem).toBe("manual");
-  // O arquivo da entrega também reflete a confirmação.
   const file = await fetch(`${base}/project/output/${p.revision}/verificacao`);
   expect((await file.json() as { status: string; origem: string }).status).toBe("confirmada");
 
-  // Conteúdo novo não herda a confirmação: revisão nova não tem entrega
-  // própria, então confirmar volta a ser recusado.
   expect((await post(base, "/project/input", {
     baseRevision: p.revision, kind: "brief", text: "tema novo", targetSeconds: 3,
   })).status).toBe(200);

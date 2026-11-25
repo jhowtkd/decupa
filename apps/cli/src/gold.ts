@@ -3,7 +3,6 @@ import { totalDurationMs, type Interval } from "@decupa/core";
 import { alignEditedFiles } from "@decupa/goldedit";
 import { probe } from "@decupa/media";
 
-// Um quadro a 30 fps, como no critério G0 de scripts/segment-timing.test.ts.
 const DURATION_TOLERANCE_MS = 1000 / 30;
 
 export interface GoldEditFile {
@@ -16,10 +15,6 @@ export interface GoldEditFile {
   generatedAt: string;
 }
 
-/**
- * Deriva os cortes de um par bruto/editado e grava o gold edit em JSON.
- * É assim que o trabalho já feito pelo time vira dataset anotado.
- */
 export async function runGold(opts: {
   rawPath: string;
   editedPath: string;

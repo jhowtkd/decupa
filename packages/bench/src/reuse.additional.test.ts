@@ -26,11 +26,11 @@ it("separa configurações e conta sucessos por projeto, sem transformar hits re
   roots.push(root);
   await project(root, "first", [
     event(50, "hit", 0), event(30, "hit", 0), event(20, "built", 700),
-    event(60, "built", 990), // rebuild dentro do mesmo projeto não economizaria entre projetos
+    event(60, "built", 990),
     event(70, "hit", 0, hash("c")),
   ].join("\n") + "\n");
   await project(root, "second", [
-    event(10, "built", 1200), // linha anterior, mas atMs anterior: é o primeiro projeto de sucesso
+    event(10, "built", 1200),
     event(80, "built", 1300),
     event(90, "hit", 0, hash("c")),
   ].join("\n") + "\n");
@@ -82,7 +82,6 @@ it("ignora eventos antigos sem identidade e não segue journals symlinkados", as
   await project(root, "legacy", JSON.stringify({ kind: "cache", atMs: 1, data: { stage: "analysis", outcome: "built" } }) + "\n");
   const dir = join(root, "broken", ".decupa", "metrics");
   await mkdir(dir, { recursive: true });
-  // Dangling journal symlinks are skipped as links; the legacy event is the only ignored cache event.
   await symlink(join(root, "missing.jsonl"), join(dir, "dangling.jsonl"));
   const result = await summarizeReuseJournals(root);
   expect(result).toMatchObject({ ignoredCacheEvents: 1, unreadableJournals: 0, reusableDerivatives: 0 });

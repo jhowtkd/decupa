@@ -1,11 +1,5 @@
-// Renomear a montagem (studio). O servidor não muda: POST project/rename sobe
-// a revisão, zera prévia e aprovação e não grava passo de desfazer, então a
-// pilha fica vazia até a próxima edição. Por isso o diálogo diz isso antes de
-// confirmar, com os valores do projeto aberto, e depois mostra o que mudou.
-
 const NOME_MAXIMO = 200;
 
-/** Nome que o topo mostra (o page.js usa a mesma regra para #projectName). */
 export function nomeDaMontagem(project) {
   const nome = project?.assembly?.name;
   return nome && nome !== project.id ? nome : "";
@@ -31,12 +25,10 @@ export function efeitosDeRenomear(project, undoRevision, redoRevision = null) {
   efeitos.push(undoRevision != null
     ? "As edições feitas até aqui deixam de poder ser desfeitas; o Desfazer também não volta o nome."
     : "O Desfazer não volta o nome.");
-  // O renomear também encerra o ramo do refazer (revisão nova sem passo).
   if (redoRevision != null) efeitos.push("O que foi desfeito deixa de poder ser refeito.");
   return efeitos;
 }
 
-/** Nome digitado → erro ou o nome limpo (puro). */
 export function validarNome(valor, atual) {
   const nome = String(valor ?? "").trim();
   if (!nome) return { valido: false, mensagem: "Dê um nome à montagem." };
@@ -45,11 +37,6 @@ export function validarNome(valor, atual) {
   return { valido: true, nome };
 }
 
-/**
- * Recusa do POST (pura) → texto. Três 409 diferentes: a Reserva passou para
- * outra aba (`dono`), o envio local em curso segura alterações (o call() responde
- * sem ir ao servidor, revisão igual) e a revisão andou (o call() reconcilia).
- */
 export function mensagemDeRecusa(status, body, antes, agora) {
   if (status === 409 && body?.dono) return body.error || "Projeto reservado para edição";
   if (status === 409 && agora && antes && agora.revision !== antes.revision) {
@@ -58,7 +45,6 @@ export function mensagemDeRecusa(status, body, antes, agora) {
   return body?.error || "Não foi possível renomear.";
 }
 
-/** Depois de renomear (puro): o estado que a tela passa a refletir. */
 export function resultadoDeRenomear(antes, depois) {
   return [
     "Agora é a v" + depois.revision + (antes ? " (era v" + antes.revision + ")." : "."),
@@ -70,7 +56,6 @@ export function resultadoDeRenomear(antes, depois) {
   ];
 }
 
-/** Liga o item do menu do projeto a um diálogo com aviso, confirmação e resultado. */
 export function mountRenomear({ state, api }) {
   const opener = document.getElementById("renameProject");
   if (!opener) return;
@@ -112,7 +97,6 @@ export function mountRenomear({ state, api }) {
     input.setAttribute("aria-invalid", String(Boolean(mensagem)));
   }
 
-  /** Aviso calculado na hora: outra aba ou o polling pode ter mudado a revisão. */
   function pintarAviso() {
     const project = state.get("project");
     if (!project) return;
@@ -157,7 +141,6 @@ export function mountRenomear({ state, api }) {
         label: "Renomeando montagem…",
       });
       if (!res.ok) {
-        // O aviso volta com a revisão que o call() reconciliou, se mudou.
         pintarAviso();
         mostrarErro(mensagemDeRecusa(res.status, body, antes, state.get("project")));
         return;
@@ -185,7 +168,6 @@ export function mountRenomear({ state, api }) {
   dialog.addEventListener("close", () => {
     if (opener.isConnected && !opener.disabled) opener.closest("details")?.querySelector("summary")?.focus();
   });
-  // O aviso acompanha o projeto enquanto o diálogo está aberto e ainda não confirmou.
   state.subscribe("project", () => { if (dialog.open && result.hidden) pintarAviso(); });
   state.subscribe("undoRevision", () => { if (dialog.open && result.hidden) pintarAviso(); });
   state.subscribe("redoRevision", () => { if (dialog.open && result.hidden) pintarAviso(); });

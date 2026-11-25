@@ -16,7 +16,6 @@ describe("similarity", () => {
   });
 
   it("ignora pontuação e caixa", () => {
-    // o caso real: u032 vs u036 no material de 2026-09-04
     expect(similarity("Isso não escala", "isso não escala...")).toBe(1);
   });
 
@@ -29,8 +28,6 @@ describe("similarity", () => {
   });
 
   it("mede retomada com variação interna (u026 vs u027 dá 0.6)", () => {
-    // O motor mediu 0.881 com SequenceMatcher de caracteres, mas em bigramas
-    // de tokens a inserção de duas palavras quebra ambos os lados e resulta em 0.6.
     const s = similarity(
       "E quem contrata quer sentir o resultado.",
       "E quem contrata quer resultado.",
@@ -47,7 +44,6 @@ describe("similarity", () => {
   });
 
   it("cai para Dice de token quando não há bigrama", () => {
-    // uma palavra só não tem bigrama; sem o fallback isso seria 0
     expect(similarity("Entende?", "entende")).toBe(1);
     expect(similarity("Entende?", "escala")).toBe(0);
   });
@@ -89,7 +85,6 @@ describe("headOverlap", () => {
 
 describe("isRestatement", () => {
   it("é true no par u026/u027 mesmo com Dice 0.6, via motor 0.881", () => {
-    // similarity() deste par fica em 0.6 (teste acima); o motor mediu 0.881.
     expect(similarity(
       "E quem contrata quer sentir o resultado.",
       "E quem contrata quer resultado.",

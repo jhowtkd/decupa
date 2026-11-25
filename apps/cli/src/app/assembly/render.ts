@@ -133,12 +133,6 @@ export function previewIdentity(assembly: Assembly, profile: HardwareProfile = "
     .digest("hex");
 }
 
-/**
- * Lê o relatório do motor na saída do adaptador. Quando o hardware falha e o
- * motor repete em software, o fallback nunca é escondido: o cache passa a ser
- * identificado como software. Saída sem JSON (fakes, versões antigas) mantém
- * o perfil pedido.
- */
 export function motorFellBack(stdout: string): boolean {
   for (const line of stdout.split("\n")) {
     const trimmed = line.trim();
@@ -147,7 +141,6 @@ export function motorFellBack(stdout: string): boolean {
       const parsed = JSON.parse(trimmed) as { data?: { fallback?: unknown } };
       if (parsed?.data?.fallback === true) return true;
     } catch {
-      // Linha JSON parcial ou de outro emissor: ignora e segue.
     }
   }
   return false;
@@ -155,11 +148,6 @@ export function motorFellBack(stdout: string): boolean {
 
 type PreviewRecord = { sha256: string; profile: HardwareProfile };
 
-/**
- * O MP4 tem a duração da timeline, com folga de um quadro para cima ou para
- * baixo (mais o arredondamento em ms do probe). Um render truncado pelo motor
- * nunca vira prévia pronta nem entrega.
- */
 export function timelineDurationMismatch(info: MediaInfo, assembly: Assembly): string | null {
   const frame = assembly.fps.den / assembly.fps.num;
   const expected = timelineDurationFrames(assembly) * frame;
@@ -168,13 +156,8 @@ export function timelineDurationMismatch(info: MediaInfo, assembly: Assembly): s
   return `duração ${actual.toFixed(3)} s, a timeline tem ${expected.toFixed(3)} s (tolerância de um quadro)`;
 }
 
-// Hardlink sem suporte: outro volume, FAT/exFAT, permissão ou limite de links.
 const LINK_UNSUPPORTED = new Set(["EXDEV", "EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EMLINK"]);
 
-/**
- * Publica `from` em `to` sem duplicar os bytes: hardlink num temporário ao
- * lado do destino e rename por cima. Sem suporte a hardlink, copia.
- */
 async function linkOrCopy(from: string, to: string): Promise<void> {
   const tmp = `${to}.${process.pid}-${randomBytes(4).toString("hex")}.tmp`;
   try {
@@ -191,15 +174,10 @@ async function linkOrCopy(from: string, to: string): Promise<void> {
   }
 }
 
-/** Registra em rev-N qual entrada do preview-cache ela usa (retention.ts). */
 async function markPreviewCache(revisionDir: string, key: string): Promise<void> {
   await publishAtomic(join(revisionDir, PREVIEW_CACHE_MARKER), `${JSON.stringify({ key })}\n`);
 }
 
-// Renders concorrentes rodam cada um na própria pasta de trabalho, mas a
-// publicação se serializa por projeto: os arquivos do preview-cache e do
-// rev-<n> são compartilhados e rename/copyFile concorrentes sobre o mesmo
-// destino falham no Windows (EPERM).
 const publishTurns = new Map<string, Promise<unknown>>();
 
 async function publishTurn<T>(outDir: string, fn: () => Promise<T>): Promise<T> {
@@ -249,7 +227,6 @@ async function renderAssemblyOperation(
   const cached = await inspectArtifact(requestSidecar);
   if (cached.status === "ready") {
     const info = await probe(requestCachedMp4).catch(() => null);
-    // Cache de antes da conferência de duração pode estar truncado: renderiza de novo.
     if (info && (info.hasVideo || info.hasAudio) && info.durationMs > 0
       && timelineDurationMismatch(info, valid) === null) {
       return await publishTurn(outDir, async () => {
@@ -272,8 +249,6 @@ async function renderAssemblyOperation(
 
   try {
     const { encoder, hwaccel } = encoderFor(profile);
-    // Só o exec pesado entra na fila (sem chave: cada chamada roda a sua);
-    // a detecção acima já liberou o slot. Cancelamento verificado ao sair.
     const renderWork = () => mediaWork.run(async () => {
       opts.signal?.throwIfAborted();
       return exec.run({
@@ -291,8 +266,6 @@ async function renderAssemblyOperation(
         signal: opts.signal,
       });
     }, opts.signal ? { signal: opts.signal } : undefined);
-    // Adquire a fila global antes da fila local de mídia: quem espera entre
-    // Projetos já aparece como "aguardando na fila" e não ocupa o slot local.
     const result = await runHeavy(opts.coordinator, {
       stage: "rendering",
       signal: opts.signal,
@@ -301,8 +274,6 @@ async function renderAssemblyOperation(
       build: renderWork,
     });
     if (result.code !== 0) {
-      // O FFmpeg abre com cabeçalho de versão e configuração e diz o motivo
-      // no fim: guarda o final da saída, não o começo.
       const output = (result.stdout + "\n" + result.stderr).trim();
       const detail = output.length > 1500 ? "…" + output.slice(-1500) : output;
       throw new Error(`render falhou (código ${result.code}): ${detail || "sem saída"}`);
@@ -317,8 +288,6 @@ async function renderAssemblyOperation(
       `.reference-${process.pid}-${randomBytes(4).toString("hex")}.tmp.mp4`,
     );
     await rename(outPath, tmp);
-    // Valida o arquivo exclusivo do job ANTES de publicar: um render
-    // inválido nunca substitui a referência válida anterior.
     try {
       const info = await probe(tmp).catch((err: unknown) => {
         throw new Error(`prévia sem integridade: ${err instanceof Error ? err.message : String(err)}`);
@@ -335,8 +304,6 @@ async function renderAssemblyOperation(
       await unlink(tmp).catch(() => {});
       throw err;
     }
-    // Fallback explícito do motor: o cache é identificado como software,
-    // nunca como o perfil de hardware pedido.
     const effectiveProfile = motorFellBack(result.stdout) ? "software" : profile;
     const cacheKey = previewIdentity(valid, effectiveProfile);
     const cacheDir = join(outDir, "preview-cache", cacheKey);
@@ -344,7 +311,6 @@ async function renderAssemblyOperation(
     const sidecar = join(cacheDir, "preview.json");
     await publishTurn(outDir, async () => {
       await rename(tmp, dest);
-      // Marca antes de criar a entrada: a poda nunca vê entrada sem dono.
       await markPreviewCache(published, cacheKey);
       await mkdir(cacheDir, { recursive: true });
       await linkOrCopy(dest, cachedMp4);
@@ -353,9 +319,6 @@ async function renderAssemblyOperation(
         profile: effectiveProfile,
       } satisfies PreviewRecord)}\n`);
     });
-    // Poda best-effort de derivados antigos (retention.ts): nunca falha o
-    // render — erro é silenciosamente ignorado (retorno descartado). Na
-    // mesma fila da publicação: não poda entrada que outro render publica.
     await publishTurn(outDir, () => pruneProject(outDir)).catch(() => {});
     return dest;
   } finally {
@@ -363,7 +326,6 @@ async function renderAssemblyOperation(
   }
 }
 
-/** Protect sources while queued as well as during render and publication. */
 export async function renderAssembly(...args: Parameters<typeof renderAssemblyOperation>): Promise<string> {
   const [assembly, dir] = args;
   return withResourceWork(dir, "render", assembly.sources, () => renderAssemblyOperation(...args));

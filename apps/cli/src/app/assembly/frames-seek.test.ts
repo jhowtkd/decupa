@@ -15,10 +15,6 @@ async function ff(args: string[]): Promise<void> {
   await run("ffmpeg", ["-v", "error", "-y", ...args]);
 }
 
-/**
- * Fontes sintéticas com o contador do testsrc (muda a cada quadro): um frame
- * de segundo errado não passa no SSIM. Mesmos casos de visual-seek.test.ts.
- */
 async function makeFixture(dir: string, kind: "cfr" | "vfr" | "offset" | "gop" | "rot"): Promise<string> {
   const out = join(dir, `${kind}.mp4`);
   const src = ["-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration=10"];
@@ -37,7 +33,6 @@ async function makeFixture(dir: string, kind: "cfr" | "vfr" | "offset" | "gop" |
   return out;
 }
 
-/** Referência: a ordem antiga (busca na saída), que define o contrato das janelas. */
 async function outputSeekFrames(input: string, window: VisualWindow, dir: string): Promise<string[]> {
   await ff([
     "-i", input,
@@ -63,7 +58,6 @@ async function ssim(a: string, b: string): Promise<number> {
 it("busca na entrada devolve os mesmos segundos e quadros da busca na saída", async () => {
   const dir = await mkdtemp(join(tmpdir(), "frames-seek-"));
   const exec = new SpawnExecutor();
-  // Primeira janela, janela do meio e última janela com fim fracionário.
   const windows: VisualWindow[] = [
     { start: 0, end: 3, fetchStart: 0 },
     { start: 4, end: 6, fetchStart: 3 },

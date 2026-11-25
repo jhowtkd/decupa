@@ -12,9 +12,6 @@ afterEach(async () => { for (const dir of dirs.splice(0)) await rm(dir, { recurs
 it("provisionamento cita as chaves opcionais e grava as duas chaves falsas (OpenAI e Jev) só no usuário temporário", async () => {
   const dir = await mkdtemp(join(tmpdir(), "provision-keys-")); dirs.push(dir);
   const script = fileURLToPath(new URL("./provision-provider.ts", import.meta.url));
-  // O processo filho não herda segredos, nem o diretório real do usuário.
-  // As variáveis de sistema do Windows não são segredo. O decupa grava só em
-  // HOME/USERPROFILE, que continuam apontando para o diretório temporário.
   const windowsSystem = Object.fromEntries(["SystemRoot", "windir", "SystemDrive", "ComSpec", "PATHEXT", "TEMP", "TMP",
     "LOCALAPPDATA", "APPDATA", "ProgramFiles", "ProgramData"]
     .flatMap((key) => process.env[key] === undefined ? [] : [[key, process.env[key]]]));
@@ -23,7 +20,6 @@ it("provisionamento cita as chaves opcionais e grava as duas chaves falsas (Open
   const absent = await run();
   expect(absent.stdout).toContain("DECUPA_COMPANY_OPENAI_API_KEY");
   expect(absent.stdout).toContain("TYPESAFE_API_KEY");
-  // A variável de empresa de outro provedor não é mais lida: não grava nada dela.
   const installed = await run({ DECUPA_COMPANY_API_KEY: "fake-text", DECUPA_COMPANY_OPENAI_API_KEY: "fake-luna", TYPESAFE_API_KEY: "fake-jev", DECUPA_TYPESAFE: "1" });
   expect(installed.stdout).not.toMatch(/fake-text|fake-luna|fake-jev/);
   const path = join(dir, ".decupa", "credentials");

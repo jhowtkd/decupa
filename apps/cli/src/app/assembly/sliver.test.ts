@@ -6,10 +6,6 @@ import type { Assembly, Project, SpeechTake } from "./types.ts";
 import { validateProject } from "./store.ts";
 import { applyTextEdit } from "./words.ts";
 
-/**
- * Caso da auditoria: então[0,0.9] é[1,1.3] tipo[1.36,1.6] assim[1.7,2]
- * começamos[2.1,2.8], 30 fps, take [0, 2.8].
- */
 function sliverProject(): Project {
   const fps = { num: 30, den: 1 };
   const project = blankProject("p");
@@ -145,7 +141,6 @@ it("compileScenes descarta sobra de menos de um quadro e preserva take curto", (
   const between = sliverProject();
   const take: SpeechTake = {
     id: "t1", sourceId: "s1", speechId: "s1:u1", start: 0, end: 2,
-    // A sobra [1.31, 1.33] (0,6 quadro) fica no silêncio entre "é" e "tipo".
     removed: [{ start: 1.3, end: 1.31 }, { start: 1.33, end: 1.36 }],
     protected: [],
   };
@@ -161,7 +156,6 @@ it("compileScenes descarta sobra de menos de um quadro e preserva take curto", (
 
 type W = [string, number, number];
 
-/** Fala longa de 12 s a 30 fps com as palavras dadas e um take [0, takeEnd]. */
 function wordsProject(words: W[], takeEnd: number): Project {
   const project = sliverProject();
   project.assembly.sources[0]!.durationSeconds = Math.max(takeEnd, project.assembly.sources[0]!.durationSeconds);

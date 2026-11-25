@@ -7,7 +7,6 @@ import { credentialsPath, createCredentialsReader, readAnalysisCredentials, read
 import { providerVisual } from "./provider-visual.ts";
 import { startApp } from "./server.ts";
 
-/** fetch (undici) ignora Host; o atacante entra por node:http, que honra o header — mesmo truque de local-guard.test.ts. */
 function raw(port: number, path: string, method: string, host: string, extraHeaders: Record<string, string> = {}, body?: string): Promise<{ status: number; headers: IncomingHttpHeaders; body: string }> {
   return new Promise((resolve, reject) => {
     const req = httpRequest({ host: "127.0.0.1", port, path, method, headers: { host, ...extraHeaders } }, res => {
@@ -27,7 +26,6 @@ async function folder() {
 }
 const openaiUser = { openaiApiKey: "user-openai-key-1234567890" };
 
-/** Replica a fiação real do server.ts: dir é sempre o diretório do usuário (deste computador); loadStored mescla com o projeto. */
 async function boot(userDir: string, projectDir?: string, fetchImpl?: typeof fetch) {
   const readStored = createCredentialsReader();
   const loadStored = () => readAnalysisCredentials(projectDir ?? userDir, userDir, readStored);
@@ -57,7 +55,6 @@ it("/provider/keys e /provider/visual redirecionam (307) para /settings, inclusi
     const response = await fetch(base + path, { headers, redirect: "manual" });
     expect(response.status, path).toBe(307); expect(response.headers.get("location")).toBe("/settings");
   }
-  // Sem o cabeçalho HTML, /provider/keys continua devolvendo o JSON do estado (API antiga preservada).
   const json = await fetch(base + "/provider/keys");
   expect(json.status).toBe(200); expect(json.headers.get("content-type")).toContain("application/json");
 });
@@ -66,8 +63,6 @@ it("sem chave da OpenAI NESTE COMPUTADOR, a leitura de /settings abre (estado ef
   const user = await folder(), project = await folder();
   await writeCredentials(project, { openaiApiKey: "project-key-1234567890" });
   const { base } = await boot(user, project);
-  // R3.1 sem-chave: sem 307 e sem 428 na leitura — a tela abre e o estado
-  // mostra o efetivo (projeto), sem vazar a chave.
   const page = await fetch(base + "/settings", { redirect: "manual" });
   expect(page.status).toBe(200); expect(await page.text()).toContain('id="openai"');
   const api = await fetch(base + "/settings/state");
@@ -149,9 +144,6 @@ it("engrenagem com rótulo acessível 'Configurações' aponta para /settings em
   }
 });
 
-// A partir daqui, servidor real (startApp): cobre o portão genérico de
-// Host/Origin do server.ts, que o `boot()` acima (só providerVisual) não
-// exercita — a revisão pediu essa confirmação nas rotas novas.
 async function realApp(userDir: string) {
   const dir = await folder();
   const app = await startApp({ projectDir: dir, port: 0, providerConfigDir: userDir, env: {} });
@@ -197,10 +189,8 @@ it("campos de provedor, modelo ou endpoint são recusados (400) pela rota HTTP r
     const response = await post(body);
     expect(response.status).toBe(400); expect(await response.json()).toEqual({ error: "Não foi possível salvar. Confira os campos e as permissões locais." });
   }
-  // Nenhuma tentativa recusada mexeu no arquivo.
   expect(await readFile(credentialsPath(user), "utf8")).toBe(before);
   if (process.platform !== "win32") expect((await stat(credentialsPath(user))).mode & 0o777).toBe(0o600);
-  // Trocar só a chave da OpenAI não afeta o Jev.
   const keyOnly = await post({ section: "openai", openaiApiKey: "new-openai-key-1234567890" });
   expect(keyOnly.status).toBe(200);
   expect(await readCredentials(user)).toEqual({ openaiApiKey: "new-openai-key-1234567890", typesafeApiKey: "user-jev-key-1234567890", typesafe: true });

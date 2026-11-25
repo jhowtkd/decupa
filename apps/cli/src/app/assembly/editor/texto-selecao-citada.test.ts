@@ -2,10 +2,6 @@ import { expect, it } from "vitest";
 import { omittedWords, takeWords } from "./montage.js";
 import { selectedFlags, selectedTake, selectionKey } from "./texto.js";
 
-// selectedTake e selectedFlags só percorrem as cenas, os takes e as zonas
-// que a seleção cita. Referência: as versões de antes, que varriam o projeto
-// inteiro (cena × Mídia × palavra a cada seleção), copiadas aqui.
-
 type Projeto = Parameters<typeof selectedTake>[0];
 
 function refSelectedTake(project: Projeto, selection: Set<string> | null) {
@@ -58,10 +54,6 @@ function refSelectedFlags(project: Projeto, selection: Set<string>) {
 const palavras = (sourceId: string, n: number) =>
   Array.from({ length: n }, (_, i) => ({ id: `${sourceId}:w${i}`, sourceId, text: `p${i}`, start: i, end: i + 0.8, confidence: 1 }));
 
-/**
- * Duas Mídias; a Mídia `a` aparece em takes de cenas diferentes e em dois
- * takes da mesma cena; há corte, trecho preservado e zonas omitidas.
- */
 function projeto(): Projeto {
   return {
     revision: 3, corrections: [], preparation: null, input: { text: "", targetSeconds: 60 },
@@ -87,7 +79,6 @@ function projeto(): Projeto {
   } as unknown as Projeto;
 }
 
-/** Todas as chaves que o texto oferece: palavras dos takes e das zonas omitidas. */
 function todasAsChaves(p: Projeto): string[] {
   const chaves: string[] = [];
   for (const scene of p.scenes) {
@@ -138,7 +129,6 @@ it("seleções aleatórias (semente fixa) dão o mesmo resultado que a varredura
   }
 });
 
-/** 20 Mídias × 2 000 palavras em 200 cenas, como o projeto extenso do e2e. */
 function extenso(): Projeto {
   const sources = [];
   const analyses = [];
@@ -158,7 +148,6 @@ function extenso(): Projeto {
 it("no projeto extenso, selecionar uma palavra não varre as outras cenas", () => {
   const p = extenso();
   const selecao = new Set([k("c0", "t0", "m0:w3")]);
-  // Aquece os caches de catálogo do take citado; o que importa é a seleção nova.
   selectedTake(p, selecao);
   const t0 = performance.now();
   for (let i = 0; i < 10; i += 1) {
@@ -166,7 +155,6 @@ it("no projeto extenso, selecionar uma palavra não varre as outras cenas", () =
     selectedTake(p, outra);
     selectedFlags(p, outra);
   }
-  // A varredura inteira levava segundos por seleção neste tamanho.
   expect(performance.now() - t0).toBeLessThan(500);
   expect(selectedFlags(p, selecao)).toEqual([{ removed: false, protected: false, takeId: "t0" }]);
 });

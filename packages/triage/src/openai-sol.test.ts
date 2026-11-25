@@ -124,8 +124,6 @@ it("escala o timeout por tentativa com o orçamento (300s→16k, 600s→32k, 120
   const fetchImpl = (async (_url, init) => { bodies.push(JSON.parse(String(init?.body))); return response("", "length"); }) as typeof fetch;
   await expect(new OpenAiCompatClient({ ...opts, fetchImpl }).send([])).rejects.toThrow(/Suba max_tokens/);
   expect(bodies.map(b => b.max_completion_tokens)).toEqual([16_000, 32_000, 64_000]);
-  // O primeiro valor é o teto total (budgetMs, fixo), e os três seguintes são
-  // o timeout de cada tentativa individual (once()), um por orçamento.
   expect(timeouts[0]).toBe(OPENAI_ASSEMBLY_TEXT_TOTAL_TIMEOUT_MS);
   expect(timeouts.slice(1)).toEqual([300_000, 600_000, 1_200_000]);
 });
@@ -164,8 +162,6 @@ it("teto total do Sol é 1.800.000 ms, não o teto de 240 s do Luna", async () =
   const fetchImpl = ((_url, init) => new Promise<Response>((resolve, reject) => {
     attempts++;
     init?.signal?.addEventListener("abort", () => reject(init.signal!.reason), { once: true });
-    // 150s + 150s = 300s de espera somada: já estouraria o teto antigo de
-    // 240s do Luna, mas cabe dentro do teto de 1.800.000 ms do Sol.
     if (attempts === 1) setTimeout(() => resolve(new Response("{}", { status: 503, headers: { "Retry-After": "0" } })), 150_000);
     else setTimeout(() => resolve(response()), 150_000);
   })) as typeof fetch;

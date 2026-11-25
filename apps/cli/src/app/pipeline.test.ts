@@ -36,14 +36,12 @@ const realJob = {
   workDir: "/work/j1",
 };
 
-/** Todo binário responde bem — isola a etapa que o teste quer olhar. */
 const okExec: Executor = {
   async run() {
     return { code: 0, stdout: "", stderr: "" };
   },
 };
 
-/** Motor mínimo: só o que o preflight abre, com o léxico que o teste pede. */
 async function writeFakeEngine(
   terminalPunct: string,
   opts: { lexicon?: boolean } = {},
@@ -140,16 +138,11 @@ describe("runIngest", () => {
   });
 
   it("passa CLAUDE_PROJECT_DIR para o motor em toda chamada", async () => {
-    // Sem diretório por job, dois vídeos no mesmo cwd se sobrescrevem.
     const exec = new FakeExecutor();
     await runIngest(job, exec, () => {});
-    // `uv sync --check` confere o venv do sidecar: não é chamada ao motor e
-    // não tem diretório de job.
     for (const call of exec.calls.filter((c) => !c.args.includes("sync"))) {
       expect(call.env?.CLAUDE_PROJECT_DIR).toBe("/work/j1");
     }
-    // Sem isso o filtro acima esconderia um sync que sumiu ou que apontou
-    // para o venv errado: o da visão é o único que o ingest confere.
     const syncs = exec.calls.filter((c) => c.args.includes("sync"));
     expect(syncs.length).toBeGreaterThan(0);
     for (const call of syncs) expect(call.cwd).toMatch(/services[\\/]vision$/);
@@ -196,7 +189,6 @@ describe("runIngest", () => {
   });
 
   it("chama visual_index.py com uv run --no-sync", async () => {
-    // Sem --no-sync, uv cria um .venv vazio quando o sidecar não está sincronizado.
     const exec = new FakeExecutor();
     await runIngest(job, exec, () => {});
     const vis = exec.calls.find((call) => call.args.includes("visual_index.py"));
@@ -204,8 +196,6 @@ describe("runIngest", () => {
   });
 
   it("invoca o condense-prep com o Node do processo na raiz do repo, não no cwd de quem chamou", async () => {
-    // Sem subprocesso pnpm: o CLI é reentrado pelo próprio Node, por caminho
-    // absoluto, e o cwd segue sendo a raiz do repo.
     const exec = new FakeExecutor();
     await runIngest(job, exec, () => {});
     const prep = exec.calls.find((c) => c.args.includes("condense-prep"))!;
@@ -320,7 +310,6 @@ describe("runIngest", () => {
   it("dois arquivos no serviço residente compartilham o worker e não spawnam transcribe.py", async () => {
     const dirA = await mkdtemp(join(tmpdir(), "decupa-ingest-a-"));
     const dirB = await mkdtemp(join(tmpdir(), "decupa-ingest-b-"));
-    // Arquivos de verdade: a chave da tarefa sai do stat do conteúdo.
     const camA = join(dirA, "cam-a.mp4");
     const camB = join(dirB, "cam-b.mp4");
     await writeFile(camA, "A");
@@ -354,8 +343,6 @@ describe("runIngest", () => {
   });
 
   it("manda --no-visual-survey na chamada spawnada de index", async () => {
-    // Survey do motor (cena, contact sheet, movimento) não é o sidecar
-    // visual_index.py. Limpeza e montagem chegam aqui pelo mesmo runIngest.
     const exec = new FakeExecutor();
     await runIngest(job, exec, () => {});
     const indexes = exec.calls.filter((c) =>
@@ -385,7 +372,6 @@ describe("runPlan", () => {
   });
 
   it("passa o keep-list como itens separados, não como uma string só", async () => {
-    // `--keep u001-u003 u005` são dois argumentos para o argparse do motor.
     const exec = new FakeExecutor();
     await runPlan(job, "u001-u003 u005", exec);
     const { args } = exec.calls.at(-1)!;
@@ -400,9 +386,6 @@ describe("runPlan", () => {
   });
 
   it("chama o motor por caminho absoluto, não relativo ao cwd", async () => {
-    // O SKILL manda rodar de dentro de work/<trabalho> com CLAUDE_PROJECT_DIR
-    // apontando pra lá. Caminho relativo transforma isso num ENOENT de Python
-    // que não descreve o que a pessoa fez de errado.
     const exec = new FakeExecutor();
     await runPlan(job, "u001-u003", exec);
     const script = exec.calls.at(-1)!.args[0]!;
@@ -422,8 +405,6 @@ describe("runPlan", () => {
 
 describe("makeTriageProxy", () => {
   it("gera o proxy a 1 fps e resolução reduzida", async () => {
-    // Mandar o original quebra: 11,2 MB viram 14,9 MB em base64 e voltam como
-    // erro genérico do provedor.
     const exec = new FakeExecutor();
     const out = await makeTriageProxy(job, exec);
     const { command, args } = exec.calls.at(-1)!;
@@ -479,7 +460,6 @@ describe("runTriage", () => {
   });
 });
 
-/** Saída JSON do ffprobe com as duas taxas que o probeFps pede. */
 const rates = (r: string, avg = r) => JSON.stringify({ streams: [{ r_frame_rate: r, avg_frame_rate: avg }] });
 
 describe("probeFps", () => {
@@ -488,7 +468,6 @@ describe("probeFps", () => {
   });
 
   it("recusa fracionário com instrução do que fazer", async () => {
-    // 29,97 vira deriva crescente no timecode; ninguém percebe até o fim.
     const exec = new FakeExecutor({ stdout: rates("30000/1001") });
     await expect(probeFps(job, exec)).rejects.toThrow(/29\.97/);
   });
@@ -590,10 +569,6 @@ describe("preflight", () => {
   });
 
   it("para quando o motor está sem o patch de pontuação PT-BR", async () => {
-    // Um clone novo do motor passa no teste de existência: o que degrada o
-    // corte é o conteúdo, não a ausência. Sem esta checagem a suíte fica verde
-    // — o gold lê índice congelado — enquanto a produção volta a marcar quase
-    // toda unidade como frase inacabada.
     const engine = await writeFakeEngine("。．！？!?…");
     const previous = process.env.VE_PLUGIN_ROOT;
     process.env.VE_PLUGIN_ROOT = engine;
@@ -631,8 +606,6 @@ describe("enginePatchError", () => {
   });
 
   it("avisa quando não dá para ler o arquivo, em vez de deixar passar", async () => {
-    // Não conseguir conferir não é o mesmo que estar bom: em caso de dúvida o
-    // preflight para, porque a falha alternativa é silenciosa.
     expect(await enginePatchError(join(tmpdir(), "motor-que-nao-existe")))
       .toMatch(/não consegui ler/);
   });
@@ -645,10 +618,6 @@ describe("enginePatchError", () => {
   });
 
   it("recusa motor com o ponto mas sem o léxico PT-BR", async () => {
-    // O patch são 110 linhas, não uma. Conferir só `_TERMINAL_PUNCT` deixa
-    // passar um clone onde alguém restaurou a pontuação e perdeu o resto: o
-    // motor volta a decidir por léxico inglês, "né"/"tipo"/"tá" deixam de ser
-    // soft filler, e o passe mecânico fica sem o sinal que ele consome.
     const engine = await writeFakeEngine("。．！？!?….", { lexicon: false });
     expect(await enginePatchError(engine)).toMatch(/léxico PT-BR/);
   });
@@ -656,8 +625,6 @@ describe("enginePatchError", () => {
 
 describe("probeFps orienta para OTIO (ICE3-04)", () => {
   it("fracionário não-EDL sugere OTIO", async () => {
-    // 24000/1001 ≈ 23,98: o EDL não gera, mas o OTIO aceita qualquer taxa
-    // racional — o erro precisa nomear essa saída.
     const exec = new FakeExecutor({ stdout: rates("24000/1001") });
     await expect(probeFps(job, exec)).rejects.toThrow(/otio/i);
   });
@@ -704,7 +671,6 @@ describe("ensureAudioProxy", () => {
 
 const palavra = { text: "oi", startMs: 0, endMs: 80, confidence: 1, sentenceIndex: 0 };
 
-/** Worker de mentira: o ingest não pode depender de WhisperX nestes casos. */
 function fala(worker: (req: { taskId: string; onProgress?: (line: string) => void }) => Promise<{
   language: string;
   words: (typeof palavra)[];
@@ -718,7 +684,6 @@ function fala(worker: (req: { taskId: string; onProgress?: (line: string) => voi
   };
 }
 
-/** ffmpeg que deixa um arquivo no último argumento e sai com erro. */
 function ffmpegMorto(): { exec: Executor; vezes: () => number } {
   let vezes = 0;
   const exec: Executor = {
@@ -737,7 +702,6 @@ function ffmpegMorto(): { exec: Executor; vezes: () => number } {
 
 describe("derivados atômicos", () => {
   it("proxy visual que falha no meio não fica no destino e a próxima ingestão gera de novo", async () => {
-    // O ffmpeg antigo escrevia direto em visual-proxy.mp4: o pedaço era reusado.
     const dir = await mkdtemp(join(tmpdir(), "decupa-proxy-visual-"));
     const { exec, vezes } = ffmpegMorto();
     const alvo = { id: "j1", videoPath: "/vid/aula.mp4", workDir: dir };
@@ -791,7 +755,6 @@ describe("cancelamento do ingest", () => {
   });
 
   it("ffmpeg abortado com hwDecode não é relançado em software", async () => {
-    // Relançar em software desfazia o cancelar e seguia por minutos.
     const dir = await mkdtemp(join(tmpdir(), "decupa-abort-hw-"));
     await writeFile(join(dir, "transcript.json"), JSON.stringify({
       segments: [{ text: "oi", words: [{ text: "oi", start: 0, end: 1 }] }],
@@ -824,8 +787,6 @@ describe("cancelamento do ingest", () => {
       erro = error;
     }
     expect(ffmpeg).toBe(1);
-    // O span "visual" reembrulha o erro: o que sai tem o nome de cancelamento,
-    // e a causa é o CancelledError de @decupa/queue.
     expect(erro).toMatchObject({ name: "CancelledError" });
     expect((erro as { cause?: unknown }).cause).toBeInstanceOf(CancelledError);
   });
@@ -835,8 +796,6 @@ describe("cancelamento do ingest", () => {
     const dir = await mkdtemp(join(tmpdir(), "decupa-signal-"));
     const comSignal = { ...job, workDir: dir, signal: ac.signal };
     const ingest = new FakeExecutor();
-    // O sinal entra uma vez só. Passar o mesmo nos dois lugares faz o
-    // pipeline compor um AbortSignal.any, que não é o signal original.
     await runIngest(
       { ...job, workDir: dir },
       ingest,
@@ -895,7 +854,6 @@ describe("cancelamento do ingest", () => {
   });
 
   it("repassa o progresso do worker residente para onLine", async () => {
-    // onLine é o que o servidor manda para setProgress.
     const dir = await mkdtemp(join(tmpdir(), "decupa-progresso-"));
     const video = join(dir, "aula.mp4");
     await writeFile(video, "video");
@@ -949,8 +907,6 @@ describe("cancelamento do ingest", () => {
     await abrir();
     await access(join(dir, "transcript.json"));
     expect(indexCalls).toBe(2);
-    // A fila global não memoriza a etapa, mas o cache local por conteúdo ainda
-    // evita chamar o worker outra vez quando só o derivado foi apagado.
     expect(workerCalls).toBe(1);
   });
 });
@@ -1009,14 +965,12 @@ describe("transcrição vazia", () => {
 
 describe("keep-list e frame rate", () => {
   it("recusa faixa que não é unidade antes de chamar o motor", async () => {
-    // `--drop-fillers` no keep-list ia parar como argumento do condense.py.
     const exec = new FakeExecutor();
     await expect(runPlan(job, "--drop-fillers u001", exec)).rejects.toThrow(/faixa inválida/);
     expect(exec.calls).toHaveLength(0);
   });
 
   it("r_frame_rate absurdo cai para a taxa média", async () => {
-    // Celular em VFR devolve 90000/1; o EDL não pode usar essa taxa.
     const exec = new FakeExecutor({ stdout: rates("90000/1", "30/1") });
     expect(await probeFps(job, exec)).toBe(30);
   });

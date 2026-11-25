@@ -26,7 +26,6 @@ import { readUndoStack } from "./undo.ts";
 
 const writers = new Map<string, LimitedQueue>();
 
-/** O fechamento do runtime espera metadados publicados após project.json. */
 export async function drainProjectWrites(dir: string): Promise<void> {
   await writers.get(dir)?.run(() => undefined);
 }
@@ -60,11 +59,6 @@ function enqueue<T>(dir: string, work: () => Promise<T>): Promise<T> {
   return writerFor(dir).run(work);
 }
 
-/**
- * Executa uma decisão que publica um artefato do Projeto sob o mesmo mutex
- * das revisões. A Reserva de Edição usa este caminho sem precisar conhecer o
- * formato do projeto nem duplicar a disciplina do escritor.
- */
 export function withProjectWrite<T>(dir: string, work: () => Promise<T>): Promise<T> {
   return enqueue(dir, async () => {
     await acquireLock(dir);
@@ -138,7 +132,6 @@ function optionalString(value: unknown, label: string): string | undefined {
   return nonEmptyString(value, label);
 }
 
-/** Intervalo semiaberto validado contra a duração da fonte — sem estimar. */
 function sourceRange(
   value: unknown,
   label: string,
@@ -391,7 +384,6 @@ function validateSceneShape(
 ): Project["scenes"][number] {
   if (!isRecord(value)) throw new Error(`cena ${index} precisa ser um objeto`);
   const speechIds = Array.isArray(value.speechIds) ? value.speechIds.map(String) : [];
-  // Propostas novas chegam sem takes; a tarefa 6 os constrói na validação.
   const takes = Array.isArray(value.takes)
     ? (value.takes as unknown[]).map((take) => validateSpeechTake(take, sources))
     : [];
@@ -471,8 +463,6 @@ function validateV2(value: Record<string, unknown>): Project {
     value.proposal.template=approvedSnapshot(value.proposal.template);
     value.proposal.templateReport=validateTemplateReport(value.proposal.templateReport??[],value.proposal.template as Project["template"]??null);
   }
-  // Pilha do desfazer e revisão preparada são opcionais: inválidas somem,
-  // e o projeto abre sem desfazer em vez de ficar ilegível.
   const undo = readUndoStack(value.undo);
   const preparedRevision = Number.isSafeInteger(value.preparedRevision) && (value.preparedRevision as number) >= 0
     ? value.preparedRevision as number : undefined;
@@ -496,8 +486,6 @@ function validateV2(value: Record<string, unknown>): Project {
     finalApprovedRevision: approvalRevision(value.finalApprovedRevision, "projeto.finalApprovedRevision"),
     corrections,
     preparation: preparation as Project["preparation"],
-    // Mesma referência de entrada quando válida: merge por revisão usa !==
-    // para não deixar snapshot antigo reverter consentimentos atuais.
     permissions: value.permissions as Project["permissions"],
     previewArtifact: previewArtifact as Project["previewArtifact"],
     ...(undo !== undefined ? { undo } : {}),
@@ -506,14 +494,6 @@ function validateV2(value: Record<string, unknown>): Project {
   return { ...project, ...(value.fillerExceptions === undefined ? {} : { fillerExceptions: pruneFillerExceptions(project, value.fillerExceptions) }) };
 }
 
-/**
- * Migração v1 → v2: fontes passam a `included: true`, análises antigas ficam
- * com palavras vazias e `wordsStatus: "missing"` (rederivadas do transcript
- * válido sem nova ASR), correções vazias, permissões negadas até autorização
- * explícita e preparação nula. Cenas e montagem antigas seguem intactas para
- * consulta; a conversão speechIds → takes acontece na tarefa 6, junto da
- * compilação/validação que consomem takes.
- */
 function migrateV1(value: Record<string, unknown>): Record<string, unknown> {
   if (!isRecord(value.assembly)) throw new Error("projeto v1 sem assembly");
   const assembly = value.assembly as Record<string, unknown>;
@@ -568,8 +548,6 @@ function migrateV1(value: Record<string, unknown>): Record<string, unknown> {
       for (const speechId of scene.speechIds.map(String)) {
         const span = speechById.get(speechId);
         const duration = durations.get(span?.sourceId ?? "");
-        // Sem catálogo ou com span fora da fonte, preserva speechIds para
-        // consulta e pede reanálise; nunca infere tempos por texto.
         if (!span || duration === undefined || span.start < 0 || span.end > duration) {
           return { ...scene, takes: [], visualEvidenceIds: [] };
         }
@@ -607,23 +585,14 @@ async function writeAtomic(dir: string, project: Project): Promise<void> {
   });
 }
 
-/** Versão anterior do project.json, regravada a cada saveProject. */
 export function previousProjectPath(dir: string): string {
   return join(dir, "project.prev.json");
 }
 
-// Um aviso por queda: o GET da tela lê o projeto a cada poucos segundos.
 const fallbackWarned = new Set<string>();
 
 type ProjectBytes = { text: string; raw: unknown; fromPrevious: boolean };
 
-/**
- * Lê o project.json. Só bytes que não são JSON (arquivo zerado ou truncado
- * por queda: SyntaxError do parse) usam a cópia anterior, com aviso no log.
- * Erro de leitura (permissão, disco, ausência) e JSON que não passa na
- * validação seguem como erro: a cópia é mais velha e substituí-la em silêncio
- * perderia a revisão atual.
- */
 async function readProjectBytes(dir: string): Promise<ProjectBytes> {
   const text = await readFile(projectPath(dir), "utf8");
   let failure: SyntaxError;
@@ -665,7 +634,6 @@ export async function missingMedia(project: Project): Promise<Source[]> {
 }
 
 export async function createProject(dir: string, initial: unknown): Promise<void> {
-  // Aceita v1 e normaliza para v2; arquivo novo não tem o que preservar em backup.
   const project = validateProject(initial);
   project.lifecycle = await deriveLifecycle(dir, project.lifecycle, { project });
   await enqueue(dir, async () => {
@@ -724,20 +692,12 @@ export function mergeCorrections(
   return [...map.values()];
 }
 
-/**
- * Correções que `next` retirou: uma correção sobreposta substitui as
- * anteriores, e elas não podem voltar pelo merge. Com `base`, é o que ela tinha
- * e `next` não tem. Sem `base`, numa revisão nova, é o que falta em `next`
- * frente ao atual: correção só nasce com revisão nova, então o atual não tem
- * correção que `next` não tenha visto.
- */
 function droppedCorrections(current: Project, next: Project, base?: Project): Set<string> {
   const kept = new Set(next.corrections.map((item) => item.id));
   const reference = base ?? (next.revision > current.revision ? current : null);
   return new Set((reference?.corrections ?? []).map((item) => item.id).filter((id) => !kept.has(id)));
 }
 
-/** Mesma revisão: não deixa snapshot antigo apagar aprovação/análise/relink. */
 export function mergeProjectCommit(current: Project, next: Project, base?: Project): Project {
   if (next.revision < current.revision) {
     throw new Error(
@@ -792,13 +752,10 @@ export function backupPath(dir: string): string {
   return join(dir, "project.v1.backup.json");
 }
 
-/** Conteúdo editorial restaurável pelo undo — sem consentimentos nem aprovações. */
 export type EditorialSnapshot = {
   fillerExceptions?: Project["fillerExceptions"];
   template?: Project["template"];
-  /** Relatório da receita aceita — desfazer restaura junto do template. */
   templateReport?: Project["templateReport"];
-  /** Perfil de ritmo da montagem no momento da foto — desfazer restaura. */
   rhythmProfile?: Project["assembly"]["rhythmProfile"];
   revision: number;
   input: Project["input"];
@@ -811,10 +768,6 @@ function historyPath(dir: string, revision: number): string {
   return join(dir, "history", `rev-${revision}.json`);
 }
 
-/**
- * Guarda o estado editorial antes da mutação; sobrescreve o mesmo rev.
- * Publicação atômica: uma queda no meio nunca deixa foto pela metade.
- */
 export async function writeHistorySnapshot(dir: string, project: Project): Promise<void> {
   const snapshot: EditorialSnapshot = {
     fillerExceptions: project.fillerExceptions ?? [],
@@ -828,7 +781,6 @@ export async function writeHistorySnapshot(dir: string, project: Project): Promi
     ...(project.assembly.rhythmProfile!==undefined
       ?{rhythmProfile:project.assembly.rhythmProfile}:{}),
   };
-  // A foto é o que o desfazer restaura: durável como o project.json.
   await publishAtomic(historyPath(dir, project.revision), `${JSON.stringify(snapshot, null, 2)}\n`, { durable: true });
 }
 
@@ -863,7 +815,6 @@ export async function saveProject(
   await enqueue(dir, async () => {
     await acquireLock(dir);
     try {
-      // Lê os bytes crus para detectar v1 sem modificar nada na leitura.
       const bytes = await readProjectBytes(dir);
       const rawText = bytes.text;
       const raw = bytes.raw as { version?: unknown };
@@ -871,8 +822,6 @@ export async function saveProject(
       current.lifecycle = await deriveLifecycle(dir, current.lifecycle, { project: current });
       let next: Project;
       if (typeof nextOrFn === "function") {
-        // Functional updates run inside the single writer: apply to the latest
-        // bytes instead of 409'ing on a stale expectedRevision captured outside.
         next = validateProject(nextOrFn(current));
       } else {
         if (current.revision !== expectedRevision) {
@@ -883,7 +832,6 @@ export async function saveProject(
         next = validateProject(mergeProjectCommit(current, validateProject(nextOrFn), base));
       }
       if (raw.version === 1) {
-        // Primeira gravação v2: preserva o v1 exato uma única vez.
         try {
           const handle = await open(backupPath(dir), "wx");
           await handle.writeFile(rawText);
@@ -892,8 +840,6 @@ export async function saveProject(
           if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
         }
       }
-      // A versão atual vira a anterior antes de publicar a nova. Lida da
-      // própria cópia (principal ilegível), a cópia boa fica como está.
       if (!bytes.fromPrevious) {
         await publishAtomic(previousProjectPath(dir), rawText, { durable: true });
       }

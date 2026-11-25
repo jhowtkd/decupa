@@ -1,11 +1,3 @@
-/**
- * O subconjunto do `speech_index.json` que a triagem consome.
- *
- * O arquivo do motor tem muito mais campo do que isto. Declarar só o que é
- * usado deixa explícito de que parte do contrato a triagem depende — e o resto
- * do índice pode mudar sem quebrar nada aqui.
- */
-
 export interface IndexWord { text: string; start: number; end: number }
 
 export interface IndexUnit {
@@ -19,14 +11,11 @@ export interface IndexUnit {
   isQuestion: boolean;
   words?: IndexWord[];
   opensWithConnective?: string | null;
-  /** Unidade anterior que o motor marcou como quase-duplicata, ou null. */
   nearDuplicateOf: string | null;
-  /** Score SequenceMatcher do motor (0–1), ou null se o campo não veio. */
   similarity: number | null;
   wordCount: number;
   cps: number;
   leadGap: number;
-  /** Locutor já rotulado no índice, quando o motor fornece. */
   speaker: string | null;
   disfluency: { hard: unknown[]; soft: unknown[]; stutter: unknown[] };
 }
@@ -52,11 +41,6 @@ export interface SpeechIndex {
   sourceDurationSeconds: number;
 }
 
-/**
- * `Number()` cru transforma "abc" em NaN, e NaN atravessa índice e
- * verificação até virar tempo de corte — não erro. Falhar alto é restrição
- * do repo, não cortesia.
- */
 function num(value: unknown, field: string): number {
   const n = Number(value);
   if (!Number.isFinite(n)) {
@@ -125,7 +109,6 @@ export function parseSpeechIndex(raw: unknown): SpeechIndex {
 function parseDisfluency(raw: unknown): IndexUnit["disfluency"] {
   const d = (raw ?? {}) as Record<string, unknown>;
   const spans = (value: unknown, kind: string): unknown[] => Array.isArray(value) ? value.map(span => {
-    // Índices antigos traziam só a palavra; spans novos nunca podem levar NaN ao motor.
     if (!span || typeof span !== "object") return span;
     const s = span as Record<string, unknown>;
     return { ...s, start: num(s.start, `disfluency.${kind}.start`), end: num(s.end, `disfluency.${kind}.end`),
@@ -139,10 +122,6 @@ function parseDisfluency(raw: unknown): IndexUnit["disfluency"] {
   };
 }
 
-/**
- * Ar morto no `trim_candidates`: só "very slow", "almost no content" ou
- * "dead air". Não casa `chars/s` genérico nem "restates u015 (similarity…)".
- */
 export function looksLikeDeadAir(reasons: string[]): boolean {
   return reasons.some((r) => /very slow|almost no content|dead air/i.test(r));
 }
@@ -153,19 +132,10 @@ export function unitByIdOrThrow(index: SpeechIndex, id: string): IndexUnit {
   return found;
 }
 
-/**
- * Busca por id dentro de loop é O(n²) no índice inteiro — o passe mecânico
- * varre alegações × unidades. Um Map pago uma vez se liquida no primeiro loop.
- */
 export function unitsById(index: SpeechIndex): Map<string, IndexUnit> {
   return new Map(index.units.map((u) => [u.id, u] as const));
 }
 
-/**
- * Menor e maior `index` citados por qualquer topic_run — a extensão do corpo
- * do vídeo segundo a agregação por keyword que o motor já faz. Fora dessa
- * faixa é onde pré-rolo e pós-rolo podem estar.
- */
 export function topicSpan(index: SpeechIndex): { first: number; last: number } | null {
   const byId = unitsById(index);
   const indices: number[] = [];

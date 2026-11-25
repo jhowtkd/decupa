@@ -46,7 +46,6 @@ it("trocar só a chave da OpenAI reutiliza ASR, visão e regras: a chave não en
  await analyzeRecipe(r,initialDeps,new AbortController().signal);
  expect(speechCalls).toBe(1);
  expect(calls).toEqual([{url:"https://api.openai.com/v1/chat/completions",images:true,auth:"Bearer antiga-fake"},{url:"https://api.openai.com/v1/chat/completions",images:false,auth:"Bearer antiga-fake"}]);
- // Fala editada à mão: regras recalculam com a chave atual; visão e ASR continuam em cache.
  const folders=(await readdir(dir,{withFileTypes:true})).filter(item=>item.isDirectory());
  for(const folder of folders){const path=join(dir,folder.name,"speech.json");if(await readFile(path,"utf8").catch(()=>null)!==null)await writeFile(path,JSON.stringify([{id:"s",sourceId:r.id,start:0,end:1,text:"entrada nova"}]));}
  await analyzeRecipe(r,initialDeps,new AbortController().signal);expect(speechCalls).toBe(1);expect(calls).toHaveLength(3);expect(calls.at(-1)).toEqual({url:"https://api.openai.com/v1/chat/completions",images:false,auth:"Bearer nova-fake"});
@@ -60,8 +59,6 @@ it("texto da Montagem no Sol pelo caminho real (deps.resolveAnalysis): operaçã
  let current:import("@decupa/triage").Credentials=stored0;
  const fetchImpl=(async(url,init)=>{const body=JSON.parse(String(init?.body));calls.push({url:String(url),model:body.model});const images=body.messages[0].content.some((p:{type:string})=>p.type==="image_url");return new Response(JSON.stringify({choices:[{finish_reason:"stop",message:{content:JSON.stringify(images?{spans:[{id:"v",start:0,end:r.source.durationSeconds,text:"cena",confidence:"observed",tags:[]}]}:{rules:[]})}}]}));}) as typeof fetch;
  const exec={run:async(call:import("../pipeline.ts").ExecCall)=>{const pattern=call.args.at(-1)!;for(let i=0;i<3;i++)await writeFile(pattern.replace("%03d",String(i).padStart(3,"0")),"fake frame");return {code:0,stdout:"",stderr:""};}};
- // resolveAnalysis é o mesmo objeto que operationResolver/resolveAppTransports
- // entregam em produção: lê `current` fresco a cada chamada, via loadStored.
  const {resolveAnalysis}=resolveAppTransports({env:{},fetchImpl,loadStored:async()=>current});
  const entered=deferredTA(),release=deferredTA();let blockOnce=true;
  const transcribe=async():Promise<import("../assembly/types.ts").Span[]>=>{if(blockOnce){blockOnce=false;entered.resolve();await release.promise;}return [];};
@@ -69,24 +66,17 @@ it("texto da Montagem no Sol pelo caminho real (deps.resolveAnalysis): operaçã
   send:async()=>{throw Error("resolveAnalysis deveria ter substituído send antes de qualquer chamada");},modelKey:"nunca-usado",transcribe};
  const cold=analyzeRecipe(r,base,new AbortController().signal);
  await entered.promise;
- // Troca para o Sol enquanto a primeira operação está bloqueada em "audio",
- // depois que resolveAnalysis() já capturou o Luna (a troca é posterior à
- // captura, dentro da mesma chamada de analyzeRecipe).
  current={...stored0,openaiApiKey:"sol-fake",assemblyTextProvider:"openai"};
  release.resolve();
  const first=await cold;
  expect(first.analysis.status).toBe("ready");
- expect(calls.map(c=>c.model)).toEqual(["gpt-6-luna","gpt-6-luna"]); // visão + regras, ambas no Luna com que a operação começou.
+ expect(calls.map(c=>c.model)).toEqual(["gpt-6-luna","gpt-6-luna"]);
 
- // Próxima operação (nova chamada): resolveAnalysis relê `current`, já no Sol.
  const second=await analyzeRecipe(r,{...base,transcribe:async()=>{throw Error("ASR não deve rodar de novo: a fala já está em cache, inalterada pela troca de texto");}},new AbortController().signal);
  expect(second.analysis.status).toBe("ready");
- expect(calls.map(c=>c.model)).toEqual(["gpt-6-luna","gpt-6-luna","gpt-6.1-sol"]); // só as regras recalculam; a visão reaproveita o cache (mesma chave).
+ expect(calls.map(c=>c.model)).toEqual(["gpt-6-luna","gpt-6-luna","gpt-6.1-sol"]);
  expect(calls.at(-1)!.url).toBe("https://api.openai.com/v1/chat/completions");
 
- // Volta ao provedor de texto: mesma identidade do começo, cache real (zero
- // chamadas novas) — não é um recálculo do valor esperado pela função atual,
- // é a contagem de rede permanecer igual.
  current=stored0;
  const callsBeforeReturn=calls.length;
  const third=await analyzeRecipe(r,{...base,transcribe:async()=>{throw Error("ASR não deve rodar: nada mudou em relação ao cache original");}},new AbortController().signal);

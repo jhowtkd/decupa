@@ -66,7 +66,6 @@ it("primeira transcrição parcial durante a preparação abre a etapa de texto 
   expect(seenStage).toEqual(["edicao"]);
   const html = transcriptHtml(s.get("project") as never);
   expect(html).toContain('<p class="prose is-draft">ola</p>');
-  // O "parcial" mora na pílula do cabeçalho do texto enquanto a preparação roda.
   const running = (s.get("project") as { preparation: { status: string } }).preparation.status === "running";
   expect(textoMetaView(0, running, 0).text).toBe("Transcrição parcial");
 });

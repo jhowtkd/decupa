@@ -25,7 +25,6 @@ async function boot(stored: Credentials, legacy: Record<string, unknown> = {}) {
   const base = `http://127.0.0.1:${app.port}`;
   const post = (fields: object, section = "openai") => fetch(base + "/settings", { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify({ section, ...fields }) });
   const raw = async () => JSON.parse(await readFile(credentialsPath(user), "utf8"));
-  // Relê o arquivo depois de ambos os merges, como a próxima operação faz.
   const send = async () => createAnalysisClient({ stored: await readCredentials(user), env: {}, fetchImpl }).send([{ type: "text", text: "Teste local sem conteúdo de projeto." }]);
   return { user, post, raw, send, calls, fetchImpl };
 }
@@ -35,7 +34,6 @@ const LEGACY_CUSTOM = { preset: "custom", apiKey: "old-muse-key", model: "muse-s
 it("(a) arquivo antigo (custom) + chave nova da OpenAI: os campos antigos somem do arquivo, o Jev é preservado e a chave nova só vai à OpenAI", async () => {
   const { post, raw, send, calls } = await boot({ typesafeApiKey: "preserved-jev-key", typesafe: true }, LEGACY_CUSTOM);
   expect((await post({ openaiApiKey: "new-openai-key-123456" })).status).toBe(200);
-  // Confere o arquivo, não só o objeto devolvido pelo validador.
   const saved = await raw();
   await send();
   expect(calls).toEqual([{ url: "https://api.openai.com/v1/chat/completions", auth: "Bearer new-openai-key-123456", model: "gpt-6-luna" }]);

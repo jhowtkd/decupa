@@ -79,7 +79,6 @@ function preloadModel(): void {
   createHash("sha256").update("decupa-bench-model").digest("hex");
 }
 
-/** Synthetic hash/cache exercise. Does not run media, ASR, or rendering. */
 export function createScenarioWork(opts: {
   scenario: BenchmarkScenario;
   cacheDir: string;
@@ -207,14 +206,12 @@ type ResourceSample = {
   scope: "process-tree" | "self-only";
   processes: number;
   rssMb: number;
-  /** Linux clock ticks, including descendants already reaped by their parent. */
   cpuTicks?: number;
   readBytes?: number;
   writeBytes?: number;
   incomplete?: boolean;
 };
 
-/** Samples descendants of this process only; never scans or signals unrelated PIDs. */
 export async function sampleProcessTree(): Promise<ResourceSample> {
   if (process.platform !== "linux") {
     return { scope: "self-only", processes: 1, rssMb: process.memoryUsage().rss / 1048576 };
@@ -239,17 +236,15 @@ export async function sampleProcessTree(): Promise<ResourceSample> {
       cpuTicks += [11, 12, 13, 14].reduce((sum, index) => sum + Number(fields[index] ?? 0), 0);
       readBytes += Number(io.match(/^read_bytes:\s+(\d+)/m)?.[1] ?? 0);
       writeBytes += Number(io.match(/^write_bytes:\s+(\d+)/m)?.[1] ?? 0);
-      // A subprocess may be spawned by any thread, not just the main one.
       const children = await Promise.all(threads.map(thread => readFile(`${root}/task/${thread}/children`, "utf8").catch(() => "")));
       for (const child of children.join(" ").trim().split(/\s+/)) {
         if (/^\d+$/.test(child)) pending.push(Number(child));
       }
-    } catch { incomplete = true; } // A child can exit during a sample.
+    } catch { incomplete = true; }
   }
   return { scope: "process-tree", processes: seen.size, rssMb: rss / 1048576, cpuTicks, readBytes, writeBytes, incomplete };
 }
 
-/** One append-only journal per operation. No prompts, credentials, argv or media contents. */
 export function createOperationMetrics(opts: {
   dir: string;
   operationId?: string;
@@ -294,8 +289,6 @@ export function createOperationMetrics(opts: {
   };
 }
 
-/** Retains cache/priority/cancellation semantics. Since F4-T1, followers of a
- * live single-flight execution also count as hit-or-shared, not new builds. */
 export function instrumentCoordinator(coordinator: FileCoordinator | undefined, metrics: OperationMetrics): FileCoordinator | undefined {
   if (!coordinator) return undefined;
   return {
@@ -326,7 +319,6 @@ export function instrumentCoordinator(coordinator: FileCoordinator | undefined, 
   };
 }
 
-/** Progress exposes model acquisition time (including reuse), not physical load counts. */
 export function instrumentSpeechWorker<R extends { onProgress?: (line: string) => void; signal?: AbortSignal; model?: string; language: string }, T>(
   worker: (req: R) => Promise<T>, metrics: OperationMetrics,
 ): (req: R) => Promise<T> {
@@ -361,7 +353,6 @@ export type RealBenchmarkSession = {
 };
 export type RealSessionFactory = (policy: RealSessionPolicy, metrics?: OperationMetrics) => Promise<RealBenchmarkSession> | RealBenchmarkSession;
 
-/** The adapter supplies production ingest, analysis/preparation and render. No fabricated workload. */
 export function createRealScenarioWork(opts: {
   scenario: BenchmarkScenario;
   createSession: RealSessionFactory;
@@ -386,7 +377,6 @@ export function createRealScenarioWork(opts: {
         await run("render", () => session.render(prepared));
       } finally { if (cold) await session.close?.(); }
     },
-    // Kept for the batch-work interface; real reports use observed events, not these synthetic counters.
     stats: (): BenchWorkStats => ({ modelLoads: 0, cacheHits: 0 }),
     async close(): Promise<void> {
       const prior = resident;
@@ -422,10 +412,8 @@ export async function runRealBenchmark(opts: {
   media: readonly RealBenchmarkMedia[];
   outputDir: string;
   createSession: RealSessionFactory;
-  /** Must verify the timeline is open in the editor and ready for review. */
   verifyUsable?: (file: string) => Promise<void> | void;
 }): Promise<RealBenchmarkReport> {
-  // P5 and disk admission must land before testing concurrency 2.
   if ((opts.limit ?? 1) !== 1) throw new Error("real benchmark currently requires concurrency 1");
   for (const file of opts.files) {
     const media = opts.media.find(entry => entry.path === file);
@@ -436,7 +424,6 @@ export async function runRealBenchmark(opts: {
   const machine = { ...defaultHardware(), hostname: hostname(), release: release(), cpuModel: cpus()[0]?.model ?? "unknown", node: process.version };
   const operations: RealBenchmarkReport["operations"] = [];
   const started = Date.now();
-  // Serial execution lets a resident session forward events into the current file's journal.
   let active!: OperationMetrics;
   const telemetry = new Proxy({} as OperationMetrics, {
     get(_target, property) {

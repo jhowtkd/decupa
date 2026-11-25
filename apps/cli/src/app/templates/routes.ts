@@ -20,8 +20,6 @@ async function body(req:IncomingMessage):Promise<Record<string,unknown>>{
  const parts:Buffer[]=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>1024*1024)throw new HttpError(413,"pedido excede 1 MiB");parts.push(Buffer.from(chunk));}
  try{const value=JSON.parse(Buffer.concat(parts).toString()||"{}");if(!value||typeof value!=="object"||Array.isArray(value))throw Error();return value;}catch{throw new HttpError(400,"JSON inválido");}
 }
-// editorUi escolhe o shell (DECUPA_EDITOR_UI, lida pelo server.ts); voltar é o
-// destino de "/" para o link do topo do studio: o hub ("Projetos") ou a Montagem.
 type Deps=Omit<RecipeAnalysisDeps,"workDir"|"persist">&{port:()=>number;originConfig?:HostConfig|ResolvedHostConfig;selectFn?:()=>Promise<SelectResult>;getMedia?:MediaRuntime["getMedia"];editorUi?:EditorUi;voltar?:"Projetos"|"Montagem"};
 export function createTemplateRuntime(root:string,deps:Deps){
  async function reference(input:Record<string,unknown>):Promise<{cancelled:true}|{path:string;mediaId?:string}>{
@@ -32,16 +30,11 @@ export function createTemplateRuntime(root:string,deps:Deps){
    if(!media)throw new HttpError(404,"mídia não encontrada no acervo");
    return {path:await realpath(media.path),mediaId};
   }
-  // Compatibilidade com seletores explicitamente injetados por clientes locais.
-  // A web nunca abre um seletor no servidor nem aceita um caminho do pedido.
   if(!deps.selectFn)throw new HttpError(400,"escolha um vídeo do acervo ou envie um arquivo");
   const selected=await deps.selectFn();if("cancelled"in selected)return selected;
   if(selected.paths.length!==1)throw new HttpError(400,"selecione um vídeo base");
   return {path:await realpath(selected.paths[0]!)};
  }
- // O player pede a referência em dezenas de Range requests: hash do vídeo
- // inteiro em cada uma travava a tela. Como verifySourceIdentity, o hash roda
- // uma vez e tamanho+mtime iguais dispensam o próximo; mudou, recalcula.
  const verified=new Map<string,{size:number;mtimeMs:number}>();
  async function sameReference(path:string,sha256:string):Promise<boolean>{
   const key=`${path}\0${sha256}`;const current=await stat(path);const seen=verified.get(key);
@@ -51,7 +44,7 @@ export function createTemplateRuntime(root:string,deps:Deps){
  }
  async function recover(r:Recipe):Promise<Recipe>{
   if(r.analysis.status!=="running"||jobs.has(join(root,r.id)))return r;
-  let alive=false;if(r.analysis.pid&&r.analysis.pid!==process.pid)try{process.kill(r.analysis.pid,0);alive=true;}catch{/* stopped */}
+  let alive=false;if(r.analysis.pid&&r.analysis.pid!==process.pid)try{process.kill(r.analysis.pid,0);alive=true;}catch{}
   if(alive)return r;
   const next={...r,analysis:{status:"error" as const,stage:r.analysis.stage,error:"Análise interrompida; retome para reutilizar etapas concluídas."}};
   await saveRecipe(root,next,r.revision);return next;

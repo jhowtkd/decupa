@@ -1,5 +1,3 @@
-// "Mover para cima/baixo" do menu da cena: no studio envia a ordem inteira
-// (reorder-scenes, como o arraste); na legacy segue o move-scene.
 import { afterEach, expect, it, vi } from "vitest";
 import { createState } from "./state.js";
 import { mountTexto } from "./texto.js";
@@ -45,7 +43,6 @@ function montar(ui: "studio" | "legacy") {
   return { document, api, state };
 }
 
-/** Só as cenas perto da tela estão montadas; selecionar a cena a monta. */
 async function mover(document: FakeDocument, state: { set: (k: string, v: unknown) => void }, cena: string, acao: "up" | "down") {
   state.set("selectedScene", cena);
   document.querySelector(`[data-scene-menu="${cena}"]`)!.click();

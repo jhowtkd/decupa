@@ -13,8 +13,6 @@ it("usa Python explícito e preserva caminhos com espaços", () => {
 });
 
 it("usa o venv do root informado e, sem ele, o python do PATH", async () => {
-  // Root temporário: o work/engine-venv do repositório não entra na conta.
-  // O override de ambiente continua vencendo o arquivo.
   const root = await mkdtemp(join(tmpdir(), "engine-py-"));
   const python = join(root, "work", "engine-venv", "bin", "python");
   try {
@@ -51,9 +49,6 @@ it("não abre URL loopback com credenciais embutidas", () => {
   expect(browserCommand("http://atacante@127.0.0.1:7788", "linux")).toBeNull();
 });
 
-// Lifecycle de verdade, não mock de plataforma: o mesmo teste vale no macOS e
-// no Windows. A criação do spawn é síncrona, então killAll já vê o filho vivo
-// antes da primeira espera; `run` precisa resolver com code != 0 em até 5s.
 it("encerra processo iniciado pelo executor", async () => {
   const exec = new SpawnExecutor();
   const pending = exec.run({ command: process.execPath, args: ["-e", "setInterval(()=>{},1000)"] });
@@ -62,7 +57,6 @@ it("encerra processo iniciado pelo executor", async () => {
 }, 5000);
 
 it("aborto encerra pai python e filho adormecido sem tocar outros processos", async () => {
-  // Grupos de processo POSIX + pgrep: no Windows o taskkill /T cobre a árvore.
   if (process.platform === "win32") return;
   const { spawn, execFile } = await import("node:child_process");
   const { promisify } = await import("node:util");
@@ -100,7 +94,6 @@ it("aborto encerra pai python e filho adormecido sem tocar outros processos", as
     try {
       process.kill(unrelatedPid, "SIGKILL");
     } catch {
-      // Já saiu.
     }
   }
 }, 15000);
@@ -126,8 +119,6 @@ it("grupo que ignora SIGTERM recebe SIGKILL após 2s", async () => {
   expect(Date.now() - start).toBeGreaterThanOrEqual(1500);
 }, 15000);
 
-// Filho que ignora SIGTERM: o shutdown não pode chamar process.exit logo depois
-// do sinal, senão o grupo sobrevive. terminateAll só resolve com o grupo morto.
 async function filhoQueIgnoraSigterm(exec: SpawnExecutor): Promise<{ pid: number; pending: Promise<unknown> }> {
   let ready!: () => void;
   const isReady = new Promise<void>((resolve) => { ready = resolve; });
@@ -153,7 +144,7 @@ it.skipIf(process.platform === "win32")("terminateAll só resolve com o grupo mo
     expect(vivoPid(pid)).toBe(false);
     await pending;
   } finally {
-    try { process.kill(-pid, "SIGKILL"); } catch { /* saiu */ }
+    try { process.kill(-pid, "SIGKILL"); } catch {}
   }
 }, 15000);
 
@@ -165,12 +156,10 @@ it.skipIf(process.platform === "win32")("killNow mata o filho que ignora SIGTERM
     await vi.waitFor(() => expect(vivoPid(pid)).toBe(false), { timeout: 2000 });
     await pending;
   } finally {
-    try { process.kill(-pid, "SIGKILL"); } catch { /* saiu */ }
+    try { process.kill(-pid, "SIGKILL"); } catch {}
   }
 }, 15000);
 
-// /cancel chama killAll (esvazia `running`) e o shutdown vem logo depois: o
-// terminateAll ainda tem de enxergar o grupo que ignora SIGTERM e esperá-lo.
 it.skipIf(process.platform === "win32")("killAll seguido de terminateAll ainda espera o grupo que ignora SIGTERM morrer", async () => {
   const exec = new SpawnExecutor();
   const { pid, pending } = await filhoQueIgnoraSigterm(exec);
@@ -180,7 +169,7 @@ it.skipIf(process.platform === "win32")("killAll seguido de terminateAll ainda e
     expect(vivoPid(pid)).toBe(false);
     await pending;
   } finally {
-    try { process.kill(-pid, "SIGKILL"); } catch { /* saiu */ }
+    try { process.kill(-pid, "SIGKILL"); } catch {}
   }
 }, 15000);
 
@@ -208,7 +197,6 @@ it("openBrowser trata falha do spawn sem lançar erro não tratado", async () =>
   try {
     const { openBrowser } = await import("./runtime.ts");
     expect(() => openBrowser("http://127.0.0.1:7788")).not.toThrow();
-    // O handler já está registrado; emitir `error` sem handler lançaria.
     captured!.emit("error", new Error("ENOENT"));
     expect(errors).toHaveBeenCalledWith(expect.stringContaining("Abra manualmente"));
     expect(errors).toHaveBeenCalledWith(expect.stringContaining("http://127.0.0.1:7788"));

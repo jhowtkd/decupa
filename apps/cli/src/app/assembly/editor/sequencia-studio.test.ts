@@ -1,4 +1,3 @@
-// A faixa do studio redesenha a waveform quando a largura aparece; a legacy não observa nada.
 import { afterEach, expect, it, vi } from "vitest";
 import { createState } from "./state.js";
 import { mountSequencia } from "./sequencia.js";
@@ -67,7 +66,6 @@ it("sem ui (ou legacy) a faixa não cria ResizeObserver; com studio cria um, sob
   expect(FakeObserver.todos[0]!.observados).toEqual([document.getElementById("faixa")]);
 });
 
-/** Canvas do DOM falso com contexto espião; `largura` faz o canvas "aparecer" (clientWidth/Height > 0). */
 function instrumenta(document: ReturnType<typeof installDom>) {
   const canvas = document.querySelector("canvas.seq-wave")! as unknown as {
     clientWidth: number; clientHeight: number; getContext: (tipo: string) => unknown;
