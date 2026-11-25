@@ -18,3 +18,4 @@ Para uma decisão nova, acrescente uma seção ao ADR da área ou crie o próxim
 | [0010](0010-pacotes-de-suporte.md) | Pacotes de suporte (coordinator, cache, media, transcript, acoustics, bench e outros) | 76 |
 | [0011](0011-scripts.md) | Scripts de setup, start, render e provas | 39 |
 | [0012](0012-testes-e-harness.md) | Testes, e2e e harness | 41 |
+| [0013](0013-correcoes-da-auditoria.md) | Correções da auditoria do servidor | - |

@@ -1,5 +1,6 @@
 import { packageOwnerId, packageValid, writePackage } from "./package.ts";
 import { publishAtomic } from "@decupa/cache";
+import { LOCK_OWNER, lockOwnerAlive } from "../storage-lock.ts";
 import { createSpaceManager, type SpaceClaim } from "../space.ts";
 import { mediaKey, projectRuntimeContext, resourceLedgerForProject, storageRootForProject, withResourceWork } from "../resource-ledger.ts";
 import { transitionLifecycle } from "../project-lifecycle.ts";
@@ -23,15 +24,6 @@ async function sha256(path: string): Promise<string> {
   const hash = createHash("sha256");
   await pipeline(createReadStream(path), hash);
   return hash.digest("hex");
-}
-
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 type ExportManifest = {
@@ -165,7 +157,7 @@ async function acquireExportLock(dir: string, revision: number): Promise<string>
   const path = join(exportsDir, `.rev-${revision}.lock`);
   try {
     const handle = await open(path, "wx");
-    await handle.writeFile(`${process.pid}\n`);
+    await handle.writeFile(`${LOCK_OWNER}\n`);
     await handle.close();
     return path;
   } catch (err) {
@@ -173,13 +165,12 @@ async function acquireExportLock(dir: string, revision: number): Promise<string>
     if (code !== "EEXIST") throw err;
   }
   const raw = await readFile(path, "utf8").catch(() => "");
-  const pid = Number(raw.trim());
-  if (Number.isInteger(pid) && pid > 0 && pidAlive(pid)) {
+  if (lockOwnerAlive(raw)) {
     throw new Error(`export da revisão ${revision} já está em andamento`);
   }
   await unlink(path).catch(() => {});
   const handle = await open(path, "wx");
-  await handle.writeFile(`${process.pid}\n`);
+  await handle.writeFile(`${LOCK_OWNER}\n`);
   await handle.close();
   return path;
 }
