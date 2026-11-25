@@ -198,8 +198,6 @@ it("uma atualização de projeto grande fica abaixo de 16 ms", () => {
   expect(runs[3]!).toBeLessThan(16);
 });
 
-// Referência ingênua e independente: o algoritmo antigo, escrito aqui, sem
-// reusar nenhuma função de montage.js (nem effectiveWords).
 type Range = { start: number; end: number };
 type RefWord = { id: string; text: string; start: number; end: number; cutStart?: number; cutEnd?: number };
 type RefTake = { id: string; sourceId: string; start: number; end: number; removed: Range[]; protected: Range[] };
@@ -352,7 +350,6 @@ it("takeWords, omittedWords e wordAtPlayhead batem com a referência ingênua in
   const achados = tempos.filter((t) => refPlayhead(ref, t) !== null).length;
   expect(achados).toBeGreaterThan(20);
   expect(tempos.map((t) => wordAtPlayhead(p, t))).toEqual(tempos.map((t) => refPlayhead(ref, t)));
-  // A correção alinhada entrou e a pendente não.
   expect(refTakeWords(ref, p.scenes[0]!.takes[0]!).some((w) => w.corrected)).toBe(true);
   expect(refTakeWords(ref, p.scenes[1]!.takes[0]!).some((w) => w.corrected)).toBe(false);
 });

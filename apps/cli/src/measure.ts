@@ -2,7 +2,6 @@ import { readFile, writeFile } from "node:fs/promises";
 import { boundaryError, type BoundaryError } from "@decupa/metrics";
 import { transcribe, wordBoundaries, wordOnsets } from "@decupa/transcript";
 
-/** Limiares do portão da Fase 0. Ver a spec. */
 export const GATE_P90_MS = 50;
 export const GATE_MAX_UNMATCHED_RATIO = 0.05;
 
@@ -15,24 +14,16 @@ export interface MeasureReport {
   truthBoundaries: number[];
   error: BoundaryError;
   gatePassed: boolean;
-  /**
-   * Procedência do arquivo de verdade. Só "blind-keyboard" (gravado pelo
-   * `decupa mark`) prova que as fronteiras não vieram da própria predição.
-   * Verdade derivada do alinhador mede zero por construção.
-   */
   truthMethod: string | null;
-  /** true = comparou só contra ataques de palavra. Ver wordOnsets. */
   onsetsOnly: boolean;
   measuredAt: string;
 }
 
-/** Procedência declarada no arquivo de verdade, ou null se não houver. */
 export function loadTruthMethod(json: string): string | null {
   const parsed = JSON.parse(json) as { method?: unknown };
   return typeof parsed.method === "string" ? parsed.method : null;
 }
 
-/** Arquivo de verdade: `{ "boundariesMs": [120, 260, 520, ...] }`, em ms. */
 export function loadTruthBoundaries(json: string): number[] {
   const parsed = JSON.parse(json) as { boundariesMs?: unknown };
   const raw = parsed.boundariesMs;

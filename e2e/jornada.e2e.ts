@@ -1,7 +1,3 @@
-// Jornada completa no studio, contra o servidor e os artefatos reais: abrir,
-// editar (seleção explícita e Cortar), desfazer/refazer, recarregar e
-// reiniciar o servidor, reordenar por arraste, revisar, aprovar e baixar os
-// arquivos da Entrega conferindo revisão e conteúdo.
 import { execFile } from "node:child_process";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -22,18 +18,15 @@ test("jornada do studio: editar, histórico, reinício, arraste, revisão, aprov
   const srv = await servidor({ raiz: semeado.raiz, variante: "studio" });
   const dir = semeado.projetos[0]!.dir;
 
-  // Abrir: hub do studio → Projeto.
   await page.goto(`${srv.url}/`);
   await expect(page.locator('meta[name="decupa-editor-ui"]')).toHaveAttribute("content", "studio");
   await page.getByRole("link", { name: "Entrevista E2E" }).click();
   await expect(page).toHaveURL(`${srv.url}/projects/${ID}/`);
   await expect(page.locator('meta[name="decupa-editor-ui"]')).toHaveAttribute("content", "studio");
-  // Com cenas e versão não aprovada, o studio abre na Edição; a auto-prévia renderiza pelo motor.
   await expect(page.locator("body")).toHaveAttribute("data-stage", "edicao");
   const inicial = await esperarPreviaAtual(srv.url, ID);
   expect(inicial.revision).toBe(0);
 
-  // Seleção explícita: clique e Shift+clique selecionam sem escrever nada.
   const escritas = espiarEscritas(page);
   const palavra = (id: string) => page.locator(`#texto .word[data-word-id="${id}"]`);
   await selecionar(page, "a:w0-0000", "a:w0-0001");
@@ -42,14 +35,12 @@ test("jornada do studio: editar, histórico, reinício, arraste, revisão, aprov
   await page.waitForTimeout(500);
   expect(escritas).toEqual([]);
 
-  // Cortar: um pedido só, com as ocorrências reais.
   await cortarSelecao(page);
   await esperarProjeto(srv.url, ID, (p) => p.revision === 1, "revisão 1 depois de Cortar");
   expect(escritas).toHaveLength(1);
   expect(escritas[0]).toMatchObject({ caminho: "project/edit" });
   await expect.poll(() => cortadas(page, "s1")).toEqual(["Bom", "dia"]);
 
-  // Desfazer e Refazer criam revisões novas.
   const desfazer = page.locator("#undo");
   const refazer = page.locator("#redo");
   await desfazer.click();
@@ -61,7 +52,6 @@ test("jornada do studio: editar, histórico, reinício, arraste, revisão, aprov
   await desfazer.click();
   await esperarProjeto(srv.url, ID, (p) => p.revision === 4 && (p.undo?.redo?.length ?? 0) === 1, "revisão 4 com ramo de Refazer");
 
-  // Recarregar e reiniciar o servidor: conteúdo e ramo de Refazer continuam.
   await page.reload();
   await expect(refazer).toBeEnabled();
   await expect.poll(() => cortadas(page, "s1")).toEqual([]);
@@ -74,8 +64,6 @@ test("jornada do studio: editar, histórico, reinício, arraste, revisão, aprov
   expect(refeito.undo?.redo ?? []).toEqual([]);
   await expect.poll(() => cortadas(page, "s1")).toEqual(["Bom", "dia"]);
 
-  // Reordenar por arraste: s1 vai para depois de s4. Um pedido, uma revisão;
-  // a faixa só redesenha com a resposta.
   escritas.length = 0;
   await arrastarCena(page, "s1", "s4", "s5");
   const reordenado = await esperarProjeto(srv.url, ID, (p) => p.revision === 6, "revisão 6 depois do arraste");
@@ -84,7 +72,6 @@ test("jornada do studio: editar, histórico, reinício, arraste, revisão, aprov
   expect(escritas[0]).toMatchObject({ caminho: "project/edit", corpo: { action: { type: "reorder-scenes", order: ["s2", "s3", "s4", "s1", "s5"] } } });
   await expect.poll(() => ordemNaFaixa(page)).toEqual(["s2", "s3", "s4", "s1", "s5"]);
 
-  // Revisão: a auto-prévia da v6 sai do motor; os cinco dados aparecem.
   const previa = await esperarPreviaAtual(srv.url, ID);
   expect(previa.revision).toBe(6);
   await irParaEtapa(page, "revisao");
@@ -98,18 +85,15 @@ test("jornada do studio: editar, histórico, reinício, arraste, revisão, aprov
   await expect(bloco("aprovada")).toHaveText("Nenhuma");
   await expect(bloco("entrega")).toHaveText("Nenhum");
 
-  // Assistir um trecho: a cobertura sobe, mas não chega a 100%.
   const video = page.locator("#previewPlayer");
   await expect(video).toHaveAttribute("data-rev", "6");
   await video.evaluate((el) => { const v = el as unknown as { currentTime: number; play(): Promise<void> }; v.currentTime = 0; return v.play(); });
-  // Espera o vídeo andar de verdade (decodificar pode demorar num runner lento), não o relógio.
   await expect.poll(() => video.evaluate((el) => (el as unknown as { currentTime: number }).currentTime), { timeout: 30_000 })
     .toBeGreaterThan(2);
   await video.evaluate((el) => (el as unknown as { pause(): void }).pause());
   await expect(bloco("cobertura")).not.toHaveText("0%");
   await expect(bloco("cobertura")).not.toHaveText("100%");
 
-  // Aprovar sem ter visto tudo pede confirmação explícita.
   const confirmacoes: string[] = [];
   page.once("dialog", (dialog) => { confirmacoes.push(dialog.message()); void dialog.accept(); });
   await page.locator("#approveFinal").click();
@@ -118,7 +102,6 @@ test("jornada do studio: editar, histórico, reinício, arraste, revisão, aprov
   await expect(bloco("aprovada")).toHaveText("v6");
   await expect(bloco("entrega")).toHaveText("A preparar");
 
-  // Entrega: preparar os arquivos da v6 e baixar.
   await irParaEtapa(page, "entrega");
   const item = (id: string) => page.locator(`.entrega-item[data-item="${id}"]`);
   await expect(item("video")).toHaveAttribute("data-estado", "preparar");
@@ -144,7 +127,6 @@ test("jornada do studio: editar, histórico, reinício, arraste, revisão, aprov
   const continuidade = item("continuidade").locator("a[download]");
   const nomesContinuidade = await continuidade.evaluateAll((els) => els.map((el) => el.getAttribute("download")));
   const verificacao = await baixar(item("continuidade").locator('a[download="decupa-r6-verificacao.json"]'));
-  // Sem Resolve no servidor a continuidade é o pacote portátil (timeline, fontes e instruções).
   const pacote = await baixar(item("continuidade").locator('a[download="decupa-r6.tar"]'));
   const extraido = join(base, "pacote");
   await mkdir(extraido);
@@ -152,7 +134,6 @@ test("jornada do studio: editar, histórico, reinício, arraste, revisão, aprov
   const { stdout: lista } = await run("tar", ["-tf", pacote.path]);
   expect(lista.trim().split("\n")).toEqual(expect.arrayContaining(["timeline.otio", "reference.mp4", "legendas.vtt", "legendas.srt", "importar-no-resolve.txt"]));
 
-  // Revisão nos nomes; vídeo = prévia aprovada (bytes); legendas = subtitleRecord da v6.
   expect([mp4.nome, vtt.nome, srt.nome]).toEqual(["decupa-r6-reference.mp4", "decupa-r6-legendas.vtt", "decupa-r6-legendas.srt"]);
   expect(nomesContinuidade).toEqual(["decupa-r6.tar", "decupa-r6-importar-no-resolve.txt", "decupa-r6-verificacao.json"]);
   expect(await sha256Arquivo(mp4.path)).toBe(aprovado.previewArtifact!.sha256);
@@ -162,10 +143,8 @@ test("jornada do studio: editar, histórico, reinício, arraste, revisão, aprov
   expect(registro.legendas.status).toBe("pronto");
   expect(await readFile(vtt.path, "utf8")).toBe(registro.vtt);
   expect(await readFile(srt.path, "utf8")).toBe(registro.srt);
-  // As legendas seguem a ordem nova: a fala da cena s1 vem depois da de s4.
   expect(registro.vtt!.indexOf("Bom dia")).toBe(-1);
   expect(registro.vtt!.indexOf("equipe")).toBeLessThan(registro.vtt!.indexOf("a todos"));
-  // O pacote leva os mesmos bytes: vídeo aprovado e legendas da v6.
   expect(await sha256Arquivo(join(extraido, "reference.mp4"))).toBe(aprovado.previewArtifact!.sha256);
   expect(await readFile(join(extraido, "legendas.vtt"), "utf8")).toBe(registro.vtt);
   expect(await readFile(join(extraido, "legendas.srt"), "utf8")).toBe(registro.srt);

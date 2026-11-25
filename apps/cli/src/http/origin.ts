@@ -15,7 +15,6 @@ export interface ResolvedHostConfig {
   trustProxy: boolean;
 }
 
-/** Lê somente o ambiente recebido pelo chamador; não consulta o ambiente global depois. */
 export function hostConfig(env: Record<string, string | undefined> = process.env): HostConfig {
   return {
     bindHost: env.DECUPA_BIND_HOST,
@@ -34,8 +33,6 @@ export function resolveHostConfig(config: HostConfig): ResolvedHostConfig {
   };
 }
 
-/** `127.0.0.1` é o padrão seguro; nomes locais e toda a faixa 127/8 também
- *  continuam sendo loopback. `0.0.0.0` e `::` são exposição deliberada. */
 export function isLoopbackBind(host: string): boolean {
   const value = host.trim().toLowerCase();
   if (value === "localhost") return true;
@@ -61,7 +58,6 @@ function splitOrigins(value: string | undefined): string[] {
   });
 }
 
-/** Host IPv6 precisa de colchetes quando vira autoridade de uma URL. */
 export function formatHostForUrl(host: string): string {
   const value = host.trim();
   if (value.startsWith("[") && value.endsWith("]")) return value;
@@ -131,18 +127,6 @@ export function effectiveHost(
   return req.headers.host?.toLowerCase();
 }
 
-/**
- * Bind em 127.0.0.1 protege da rede, não do navegador: qualquer página aberta
- * na mesma máquina pode fazer POST em http://127.0.0.1:7788 e disparar render,
- * export ou cancel no material do cliente.
- *
- * O navegador manda `Origin` em toda requisição não-GET, inclusive same-origin,
- * então basta recusar o que não veio da própria página. A lista configurada
- * amplia a própria página para os nomes que o operador declarou, e a confiança
- * no proxy só troca o esquema efetivo quando foi ligada. Ausência de `Origin` é
- * cliente que não é navegador (curl, script) e continua passando — o SKILL
- * documenta chamar estas rotas na mão.
- */
 export function originAllowed(
   origin: string | undefined,
   port: number,
@@ -164,15 +148,6 @@ export function originAllowed(
   return c.hosts.some(host => hostMatches(originHost, host, port));
 }
 
-/**
- * O `Origin` não cobre DNS rebinding: um domínio que passa a resolver para
- * 127.0.0.1 é same-origin para o navegador e lê `/project`, a mídia e os
- * downloads com GET. O `Host` continua sendo o nome do atacante, então só
- * passam os nomes locais e os hosts declarados pelo operador — em toda rota,
- * GET incluído. O proxy só pode informar outro host quando a confiança foi
- * explicitamente ligada, e esse host ainda passa pela mesma lista.
- * curl e scripts mandam o `Host` da URL que usaram, que é um destes.
- */
 export function hostAllowed(host: string | undefined, port: number, config?: HostConfig | ResolvedHostConfig): boolean {
   if (host === undefined) return false;
   const c = resolved(config);
@@ -181,13 +156,6 @@ export function hostAllowed(host: string | undefined, port: number, config?: Hos
     || c.hosts.some(allowed => hostMatches(value, allowed, port));
 }
 
-/**
- * Portão comum dos servidores locais: `Host` fora da lista recebe 403 antes de
- * qualquer rota, e toda resposta proíbe ser emoldurada. Numa página dentro de
- * um iframe, o clique do usuário sai com o `Origin` legítimo e contornaria o
- * portão acima — inclusive no "Preparar" pago. Devolve false quando já
- * respondeu.
- */
 export function guardLocalRequest(
   req: { headers: { host?: string; [key: string]: string | string[] | undefined } },
   res: ServerResponse,

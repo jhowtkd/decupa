@@ -49,11 +49,6 @@ function parseJsonPayload(text: string): Record<string, unknown> {
   }
 }
 
-/**
- * A lista que a forma pede, ou erro. `{}` ou uma chave trocada viravam lista
- * vazia, e a lista vazia ia para o cache como "o modelo não achou nada".
- * Itens que não servem saem; se nenhum servir, a resposta inteira não serve.
- */
 function listField(payload: Record<string, unknown>, key: string, text: string): unknown[] {
   const list = payload[key];
   if (!Array.isArray(list)) {
@@ -103,19 +98,12 @@ export function parseDensityCandidates(text: string): DensityCandidate[] {
     });
 }
 
-/**
- * Teto do vídeo em base64 que o planejador de janelas (apps/cli/src/triage.ts)
- * ainda respeita: vídeo maior é triado em trechos. O que vai à OpenAI não é o
- * vídeo, são fotogramas (ver `extractTriageFrames`).
- */
 export const MAX_VIDEO_PAYLOAD_BYTES = 5 * 1024 * 1024;
 
-/** Tamanho em base64 de um arquivo de `bytes` bytes. */
 export function base64Bytes(bytes: number): number {
   return Math.ceil(bytes / 3) * 4;
 }
 
-/** A API de chat da OpenAI não aceita `video_url`: o vídeo vira fotogramas JPEG. */
 export const TRIAGE_FRAME_INTERVAL_SECONDS = 5;
 export const MAX_TRIAGE_FRAMES = 60;
 
@@ -126,12 +114,6 @@ const run = promisify(execFile);
 
 const FRAME_SCALE = "scale='min(480,iw)':'min(480,ih)':force_original_aspect_ratio=decrease";
 
-/**
- * Fotogramas do proxy de triagem, um a cada 5 s, no máximo 60 por chamada (espaçados por igual).
- * Vídeo ou janela de poucos segundos não chega a cruzar o primeiro intervalo e o `fps=1/5`
- * não emite nada: nesse caso o primeiro quadro é a reserva, para que um vídeo válido
- * nunca fique sem imagem. Só um arquivo realmente vazio ou ilegível ainda falha.
- */
 export const extractTriageFrames: TriageFrameExtractor = async (videoPath) => {
   const dir = await mkdtemp(join(tmpdir(), "decupa-triage-frames-"));
   const frameNames = async () => (await readdir(dir)).filter((name) => /^frame-\d+\.jpg$/.test(name)).sort();
@@ -168,7 +150,6 @@ export class OpenAiTriageModel implements TriageModel {
   private readonly client: Sender;
   private readonly signal?: AbortSignal;
   private readonly extract: TriageFrameExtractor;
-  /** Por caminho: com janelas, cada trecho é um vídeo diferente. */
   private frames: { path: string; frames: TriageFrames } | null = null;
 
   constructor(opts: AnalysisClientOptions & { client?: Sender; signal?: AbortSignal; extractFrames?: TriageFrameExtractor } = {}) {

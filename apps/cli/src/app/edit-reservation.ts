@@ -12,7 +12,6 @@ export type EditReservation = {
   tabId: string;
   nome: string;
   ultimoSinal: number;
-  /** Preenchido somente quando a Reserva foi transferida por Assumir Edição. */
   assumidoEm?: number;
 };
 
@@ -68,12 +67,10 @@ async function remover(projeto: string): Promise<void> {
   });
 }
 
-/** Lê a Reserva sob o mesmo mutex de escrita que publica as revisões. */
 export async function estado(projeto: string, agora: number): Promise<EditReservation | null> {
   return withProjectWrite(projeto, async () => vigente(await readReservation(projeto), agora));
 }
 
-/** Obtém a Reserva; para o dono, o pedido é idempotente e renova o sinal. */
 export async function obter(
   projeto: string, tabId: string, nome: string, agora: number,
 ): Promise<EditReservation> {
@@ -90,7 +87,6 @@ export async function obter(
   });
 }
 
-/** Renova uma Reserva da aba, inclusive quando ela expirou durante suspensão. */
 export async function sinal(
   projeto: string, tabId: string, agora: number,
 ): Promise<EditReservation | null> {
@@ -106,7 +102,6 @@ export async function sinal(
   });
 }
 
-/** Libera somente a Reserva da aba que a detém; repetição é idempotente. */
 export async function liberar(projeto: string, tabId: string): Promise<void> {
   return withProjectWrite(projeto, async () => {
     const atual = await readReservation(projeto);
@@ -114,7 +109,6 @@ export async function liberar(projeto: string, tabId: string): Promise<void> {
   });
 }
 
-/** Transfere a Reserva sem depender de ela estar expirada. */
 export async function assumir(
   projeto: string, tabId: string, nome: string, agora: number,
 ): Promise<EditReservation> {
@@ -184,7 +178,6 @@ function conflict(res: ServerResponse, reserva: EditReservation | null, identida
   }, 409);
 }
 
-/** Rotas públicas da Reserva e portão único das alterações do Projeto. */
 export async function handleReservationRequest(
   req: IncomingMessage, res: ServerResponse, deps: ReservationHttpDeps,
 ): Promise<boolean> {
@@ -219,8 +212,6 @@ export async function handleReservationRequest(
   if (pathname === "/reservation/heartbeat" && req.method === "POST") {
     if (!tabId) { sendJson(res, { error: "header X-Decupa-Tab ausente" }, 400); return true; }
     try {
-      // Sem arquivo, a aba que voltou de suspensão recupera a Reserva em
-      // silêncio; se outra aba chegou antes, obter() conserva o conflito.
       const reserva = await sinal(deps.projeto, tabId, agora)
         ?? await obter(deps.projeto, tabId, identidade, agora);
       if (!reserva) { conflict(res, null, identidade); return true; }
@@ -252,9 +243,6 @@ export async function requireEditReservation(
 ): Promise<boolean> {
   const tabId = tabFromHeader(req);
   const reserva = await estado(deps.projeto, deps.now());
-  // Clientes sem aba (scripts, curl e MCP) continuam podendo alterar um
-  // Projeto livre. Eles não obtêm nem renovam a Reserva; quando há uma aba
-  // editando, passam pelo mesmo conflito para não contornar o portão.
   if (!tabId && !reserva) return true;
   if (tabId && reserva?.tabId === tabId) return true;
   conflict(res, reserva, deps.identity(req) ?? "usuário local");

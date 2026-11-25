@@ -4,7 +4,6 @@ import { dirname } from "node:path";
 
 export const PROCESS_SESSION = randomUUID();
 
-/** Serializa escritores cooperantes também entre processos. */
 export async function withStorageLock<T>(path: string, fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   signal?.throwIfAborted();
   await mkdir(dirname(path), { recursive: true });
@@ -34,7 +33,6 @@ export async function withStorageLock<T>(path: string, fn: () => Promise<T>, sig
   finally { if (await readFile(path, "utf8").catch(() => null) === token) await rm(path, { force: true }); }
 }
 
-/** I/O independente com limite, conservando a ordem dos resultados. */
 export async function mapDisk<T, R>(items: T[], fn: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = []; let next = 0;
   const workers = await Promise.allSettled(Array.from({ length: Math.min(32, items.length) }, async () => {

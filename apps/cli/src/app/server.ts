@@ -49,8 +49,6 @@ export { MAX_BODY_BYTES } from "./cleanup/routes.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
-/** Motivos da prévia: só o que o modelo aplicou. Rejeitado usa o mesmo
- *  `- **ids**` e não pode aparecer como justificativa de corte. */
 function motivosFromReport(report: string): string[] {
   const motivos: string[] = [];
   let section: "aplicado" | "rejeitado" | "other" = "other";
@@ -154,7 +152,6 @@ async function reserveProjectDirectory(
   displayName: string,
   initialize: (dir: string) => Promise<void>,
 ): Promise<{ id: string; url: string }> {
-  // Mantém folga para o hífen e os quatro caracteres aleatórios do sufixo.
   const slug = truncateUtf8(projectSlug(displayName), 240);
   for (let attempt = 0; attempt < 20; attempt += 1) {
     const id = `${slug}-${randomUUID().replace(/-/g, "").slice(0, 4)}`;
@@ -205,8 +202,6 @@ async function createCleanupInProjectsRoot(
   if (!record) throw Object.assign(new Error("Mídia não encontrada no acervo"), { status: 404 });
   return reserveProjectDirectory(projectsRoot, displayName, async (dir) => {
       await bindProject?.(dir);
-      // source.json é o manifesto que faz o registro tratar a pasta como
-      // Limpeza. A pasta continua na Raiz, mas o arquivo nunca é copiado.
       await claimWorkDir(dir, record.path, now, { flow: "limpeza", displayName });
       await safeSyncProject(dir, { assembly: { sources: [{ sha256: mediaId }] } });
   });
@@ -230,16 +225,12 @@ async function configuredMediaRuntime(
   env: Record<string, string | undefined> | undefined,
   now?: () => number,
 ): Promise<MediaRuntime | undefined> {
-  // Sem raiz configurada, o app legado continua sem criar diretório implícito
-  // nem gravar Mídias na máquina de quem usa apenas a Limpeza local.
   const source = env ?? process.env;
   const root = source.DECUPA_MEDIA_ROOT;
   if (!root) return undefined;
   return createMediaRuntime({ root, env: source, now });
 }
 
-/** Os corpos da limpeza são um keep-list e um `kind`: 1 MiB sobra. Sem teto,
- *  um POST gigante enche a memória do processo que segura os jobs. */
 async function readJson(path: string): Promise<unknown> {
   return JSON.parse(await readFile(path, "utf8"));
 }
@@ -272,8 +263,6 @@ export interface AppHandle {
   address: string;
   jobId: string;
   close(): Promise<void>;
-  /** SIGKILL síncrono no que restar de filho: o handler de `exit` do CLI só
-   *  roda código síncrono e não tem como esperar a escalada do `close()`. */
   killChildren(): void;
 }
 
@@ -294,22 +283,16 @@ type StartAppOptions = {
   input?: string;
   projectDir?: string;
   projectsRoot?: string;
-  /** A CLI mantém o pai para as URLs legadas, mas só possui este Projeto. */
   ledgerScope?: "project";
   projectId?: string;
   inputs?: string[];
   port?: number;
   providerConfigDir?: string;
-  /** Diretório compartilhado do coordinator; injetado nos testes. */
   coordinatorDir?: string;
   templatesRoot?: string;
   executor?: Executor;
-  /** false nos testes: não dispara o pipeline de verdade. */
   autoStart?: boolean;
-  /** só nos testes; em produção é derivado do caminho do vídeo. */
   workDir?: string;
-  /** Mesma injeção do pipeline.runTriage: os testes do server substituem a
-   *  chamada de biblioteca, que exigiria provider e índice de verdade. */
   triageFn?: (opts: {
     indexPath: string;
     videoPath: string;
@@ -319,15 +302,11 @@ type StartAppOptions = {
   selectFn?: AssemblyDeps["selectFn"];
   proposeSend?: (content: unknown[], signal?: AbortSignal) => Promise<string>;
   describeClient?: VisualClient;
-  /** Autorização explícita; desligada por padrão. Não dispara chamada sozinha. */
   allowPaidModel?: boolean;
   allowPaidVisual?: boolean;
-  /** Worker residente injetável; em produção o serviço cria um `worker.py --serve`. */
   speech?: IngestSpeech;
-  /** Runtime de fala compartilhado; usado pela fronteira HTTP e pelos testes. */
   speechRuntime?: ServerSpeechRuntime;
   env?: Record<string, string | undefined>;
-  /** Relógio do acervo; nos testes permite envelhecer envios sem esperar. */
   now?: () => number;
   fetchImpl?: typeof fetch;
   decisionLog?: (line: string) => void;
@@ -366,10 +345,7 @@ export async function startApp(opts: StartAppOptions): Promise<AppHandle> {
 async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: string }, ledger: ResourceLedger): Promise<AppHandle> {
   const env = opts.env ?? process.env;
   const network = resolveHostConfig(hostConfig(env));
-  // Mesmo portão dos modos legados: este é o modo que a CLI usa, então
-  // escutar fora do loopback sem senha não sobe.
   assertSafeBind(network, Boolean(env.DECUPA_AUTH_PASSWORD));
-  // Lida uma vez: a Montagem, o hub (com a gaveta), as Receitas e as outras telas seguem o mesmo shell.
   const editorUi = editorUiFromEnv(env);
   const auth = await createAuthRuntime({ env, configDir: opts.providerConfigDir, network, now: opts.now, editorUi });
   const media = await configuredMediaRuntime(opts.env, opts.now);
@@ -409,12 +385,9 @@ async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: strin
   const globalStored = await globalLoadStored();
   const globalTransports = resolveAppTransports({ ...opts, stored: globalStored, loadStored: globalLoadStored });
   const { page, projectPathJs, editReservationUiJs, pageCss, studioCss, pageJs } = await loadAssemblyPageAssets(editorUi);
-  // Um script, dois shells: o do studio reorganiza a página com os mesmos ids.
   const hubPage = await readFile(join(HERE, "hub", editorUi === "studio" ? "studio.html" : "page.html"), "utf8");
   const hubCss = await readFile(join(HERE, "hub", "page.css"), "utf8");
   const hubStudioCss = editorUi === "studio" ? await readFile(join(HERE, "hub", "studio.css"), "utf8") : undefined;
-  // O envio da gaveta é o cliente do editor da Montagem, servido daqui e não copiado:
-  // retomada e mensagens de erro ficam iguais nos dois lugares.
   const hubScripts = new Map<string, string>([
     ["/hub/page.js", await readFile(join(HERE, "hub", "page.js"), "utf8")],
     ["/hub/batch.js", await readFile(join(HERE, "hub", "batch.js"), "utf8")],
@@ -429,7 +402,6 @@ async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: strin
   const templatesRoot = opts.templatesRoot ?? join(opts.providerConfigDir ?? homedir(), ".decupa", "templates");
   const templates = createTemplateRuntime(templatesRoot, {
     editorUi,
-    // Com projeto fixo, "/" leva à Montagem; senão, ao hub de Projetos.
     voltar: opts.projectId ? "Montagem" : "Projetos",
     getMedia: media ? id => media.getMedia(id) : undefined,
     port: () => boundPort,
@@ -445,8 +417,6 @@ async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: strin
     allowVisual: allowPaidVisual,
   });
 
-  // As rotas legadas podem abrir/criar outro Projeto por ação explícita.
-  // Vincula somente esse diretório, sem transformar o pai em raiz de busca.
   const projectBindings = new Map<string, Promise<void>>();
   const bindProject = opts.ledgerScope === "project" ? async (dir: string): Promise<void> => {
     if (resolve(dir) === ledger.projectDir) return;
@@ -477,7 +447,6 @@ async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: strin
         });
         return {
           handle: async (req, res) => {
-            // Entrega de um plano persistido não reinicia o ingest ao abrir o runtime.
             const outputRequest = /^\/jobs\/[^/]+\/(?:export|cancel|download)(?:\/|\?|$)/.test(req.url ?? "");
             if (!outputRequest) cleanupSetup.startIngest();
             return cleanupSetup.runtime.handle(req, res);
@@ -531,8 +500,6 @@ async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: strin
       if (!guardLocalRequest(req, res, boundPort, network)) return;
       const url = parseRequestUrl(req.url);
       if (!url) { sendJson(res, { error: "URL inválida" }, 400); return; }
-      // `new URL` normaliza `%2e%2e` para `/`; não deixe um pedido de outro
-      // caminho ganhar a página da Raiz por causa dessa normalização.
       const isRootRequest = url.pathname === "/" && (req.url ?? "/").split("?", 1)[0] === "/";
       if (req.method !== "GET" && !originAllowed(req.headers.origin, boundPort, network, req)) {
         sendJson(res, { error: "origem não permitida" }, 403);
@@ -630,8 +597,6 @@ async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: strin
         }
         const sources: Source[] = [];
         if (body.fluxo === "montagem") {
-          // A mesma Mídia pedida duas vezes vira uma fonte só (o acervo é por
-          // hash); os probes das Mídias distintas rodam em paralelo.
           const unique = [...new Set(mediaIds.map((mediaId) => mediaId.toLowerCase()))];
           sources.push(...await Promise.all(unique.map((mediaId) => sourceFromMedia(media!, mediaId, `src-${randomUUID()}`))));
         }
@@ -695,8 +660,6 @@ async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: strin
   };
 }
 
-/** Clipes OTIO a partir do plano: recusa o que passa da fonte e descarta
- *  cauda 100% sub-frame no EOF em vez de emitir 1 frame inválido. */
 export function otioClipsForPlan(
   clips: { start: number; end: number }[],
   fps: number,
@@ -753,7 +716,6 @@ type CleanupProjectRuntimeOptions = {
   readStored: ReturnType<typeof createCredentialsReader>;
   loadStored: () => ReturnType<typeof readAnalysisCredentials>;
   page: string;
-  /** Só no studio: a página vira o shell derivado e o runtime serve esta CSS. */
   studioCss?: string;
 };
 
@@ -770,9 +732,6 @@ type CleanupProjectRuntimeSetup = {
 
 async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): Promise<CleanupProjectRuntimeSetup> {
   const { input, workDir, exec, visualEnv, visualDir } = opts;
-  // Antes do coordenador e de qualquer leitura: ele mora dentro da pasta, e
-  // uma pasta de outra fonte vai inteira para o lado. O ingest roda uma vez
-  // por processo, então conferir aqui cobre todo reuso da sessão.
   const { staleDir } = await claimWorkDir(workDir, input, opts.now, {
     flow: "limpeza", displayName: opts.displayName ?? basename(input),
   });
@@ -790,8 +749,6 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
   const store = new JobStore();
   const job = store.create({ videoPath: input, workDir, id: stableCleanupJobId(workDir) });
   const pipelineJob: PipelineJob = { id: job.id, videoPath: input, workDir, signal: store.signal(job.id) };
-  // A journal stays owned until its final append completes, including closes
-  // launched by the tracer (which deliberately does not await its sink).
   const journals = new Set<OperationMetrics>();
   const journalCloses = new Map<OperationMetrics, Promise<void>>();
   const openJournal = (operation: string, operationId?: string): OperationMetrics => {
@@ -812,7 +769,6 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
   };
   let closing: Promise<void> | undefined;
   const traceWork = new Set<Promise<unknown>>();
-  // Each traced attempt has its own journal, including later cleanup replans.
   const traceOperations = new Map<string, OperationMetrics>();
   const sinkTracer = createTracer({ emit(event) {
     let metrics = traceOperations.get(event.attemptId);
@@ -828,7 +784,6 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
   } });
   const tracer: typeof sinkTracer = {
     run(stage, work, options) {
-      // Replans can reach the tracer after awaiting their input files.
       if (closing) return Promise.reject(new CancelledError());
       const pending = sinkTracer.run(stage, work, options);
       traceWork.add(pending);
@@ -843,8 +798,6 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
     visual: () => maybeVisual(pipelineJob), flags: () => maybeInspectFlags(workDir) });
   const replan = cleanup.replan;
 
-  // Proxy só de áudio para os botões "ouvir": gerado em paralelo ao ingest,
-  // a página passa a usá-lo quando o poll avisa (`audio: true`).
   let audioReady = false;
   let ingestInFlight = false;
   let ingestFlight: Promise<void> | undefined;
@@ -852,7 +805,6 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
   async function ingest(): Promise<void> {
     const metrics = openJournal("ingest");
     const ingestExec: Executor = { run: call => {
-      // Preflight helpers may omit a signal; shutdown still owns every call.
       const signal = call.signal ?? pipelineJob.signal;
       return metrics.tracer.run(`process:${basename(call.command)}`, async () => {
         const result = await exec.run({ ...call, signal });
@@ -880,11 +832,8 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
       );
       if (ingestResult.warning) store.setWarning(job.id, ingestResult.warning);
       if (store.get(job.id)?.stage === "cancelled") return;
-      // A recuperação do par acontece antes de escolher o keep-list retomado.
       await replan();
     } catch (error) {
-      // `fail` não sobrescreve `cancelled`: matar o processo faz a etapa
-      // falhar, e esse erro não é notícia para quem pediu para parar.
       store.fail(job.id, error instanceof Error ? error.message : String(error));
     } finally {
       ingestInFlight = false;
@@ -894,10 +843,6 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
     }
   }
 
-  /**
-   * Resposta de "Sugerir cortes", lida dos arquivos que a triagem grava.
-   * O proxy é gerado aqui dentro: só uma triagem por vez chega nele.
-   */
   async function triageReply(): Promise<Record<string, unknown>> {
     const stored = await opts.loadStored();
     const suggested = await runTriage(pipelineJob, exec, opts.triageFn, {
@@ -905,8 +850,6 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
     });
     const report = await readFile(join(workDir, "out", "triage.md"), "utf8")
       .catch(() => "");
-    // Preferir campos estruturados (drop / reviewFlags) em vez de
-    // parsear o markdown — o relatório muda de forma, a prévia não.
     let drop: unknown[] | undefined;
     let reviewFlags: unknown[] | undefined;
     let stats: ReturnType<typeof editorialStats> | undefined;
@@ -917,21 +860,15 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
       };
       drop = json.drop;
       reviewFlags = json.reviewFlags;
-      // Telemetria editorial: drop × índice dá os segundos e o motivo
-      // dominante. Falha aqui não tira a prévia — stats fica indefinido.
       const index = await readJson(indexPath(pipelineJob)) as {
         units?: { id: string; start: number; end: number }[];
       };
-      // Índice cru pode trazer unidade sem tempo numérico; sem o filtro,
-      // ela vira "corta NaNmNaNs" no resumo da prévia.
       const units = (index.units ?? []).filter((u) =>
         typeof u.start === "number" && typeof u.end === "number"
         && Number.isFinite(u.start) && Number.isFinite(u.end)
       );
       stats = editorialStats(units, json.drop ?? []);
     } catch {
-      // triage.json é novo; fallback no markdown — e a leitura do índice
-      // ou do próprio stats falhando também cai aqui, sem stats.
     }
     return {
       keepList: suggested,
@@ -943,11 +880,6 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
     };
   }
 
-  /**
-   * O que decide se dois pedidos de triagem dão a mesma resposta: a fonte, o
-   * índice, o provedor resolvido e o passe (só estrutura, sem orçamento, no
-   * app). São as entradas da chave de cache que o servidor enxerga.
-   */
   async function triageRequestKey(): Promise<string> {
     const source = await stat(input).catch(() => null);
     const index = await stat(indexPath(pipelineJob)).catch(() => null);
@@ -967,7 +899,6 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
   }
 
   let ingestStarted = false;
-  // O script da Limpeza é inline: o studio é o mesmo HTML com a meta e a CSS do studio.
   const shell = opts.studioCss === undefined ? opts.page : withStudioShell(opts.page, projectUrl("studio.css", opts.prefix ?? ""));
   const runtime = createCleanupRuntime({
     input, workDir, displayName: opts.displayName, providerConfigDir: opts.providerConfigDir,
@@ -992,8 +923,6 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
   };
   const close = (): Promise<void> => {
     if (closing) return closing;
-    // Cancel before the first await; the app also stops executors and speech
-    // synchronously. Let producers emit their terminal events before draining.
     const runtimeClosed = runtime.close();
     closing = (async () => {
       const results = await Promise.allSettled([runtimeClosed, ingestFlight]);
@@ -1042,7 +971,7 @@ async function startCleanupApp(opts: {
   const coordinator = opts.coordinatorDir || opts.providerConfigDir
     ? createHeavyCoordinator({ coordinatorDir: opts.coordinatorDir, configDir: opts.providerConfigDir, env: visualEnv })
     : undefined;
-  resolveAssemblyTextProvider(visualEnv); // Campo inválido falha na subida, antes de qualquer envio.
+  resolveAssemblyTextProvider(visualEnv);
   const visualDir = opts.providerConfigDir ?? homedir();
   const readStored = createCredentialsReader();
   const loadStored = () => readAnalysisCredentials(process.cwd(), visualDir, readStored);
@@ -1059,8 +988,6 @@ async function startCleanupApp(opts: {
     const handle = async (): Promise<void> => {
       await speechRuntime.sweep();
       if (!guardLocalRequest(req, res, boundPort, network)) return;
-      // Dentro do handle: `GET //` faz o `new URL` estourar, e fora do catch
-      // isso derrubava o processo inteiro.
       const url = parseRequestUrl(req.url);
       if (!url) { sendJson(res, { error: "URL inválida" }, 400); return; }
       if (req.method !== "GET" && !originAllowed(req.headers.origin, boundPort, network, req)) {
@@ -1098,8 +1025,6 @@ async function startCleanupApp(opts: {
   return {
     port, address: network.bindHost, jobId,
     close: async () => {
-      // Tudo é iniciado antes do primeiro await: no `exit` só o trecho
-      // síncrono roda, e é nele que os filhos recebem o sinal.
       const killed = exec instanceof SpawnExecutor ? exec.terminateAll() : Promise.resolve();
       const runtimeClosed = closeRuntime();
       const mediaClosed = media?.close() ?? Promise.resolve();
@@ -1116,10 +1041,6 @@ async function startCleanupApp(opts: {
   };
 }
 
-/**
- * Página da montagem com a pasta do projeto na meta `decupa-project-dir`
- * (o menu do projeto a mostra). O caminho entra escapado para atributo HTML.
- */
 export function withProjectDir(
   page: string,
   dir: string,
@@ -1127,7 +1048,6 @@ export function withProjectDir(
   opts: { teamMode?: boolean; mediaEnabled?: boolean } = {},
 ): string {
   const escaped = dir.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
-  // Substituição por função: uma pasta com `$&`, `$$` ou `$\`` não é padrão de replace.
   return page
     .replace('<meta name="decupa-project-dir" content="">',
       () => `<meta name="decupa-project-dir" content="${escaped}">`)
@@ -1142,16 +1062,11 @@ export function withProjectDir(
     .replace("__DECUPA_PROJECT_JS__", projectUrl("page.js", prefix));
 }
 
-/** Injeta no app de Limpeza o mesmo prefixo que o registro usa para rotear. */
 export function withCleanupProject(page: string, prefix = ""): string {
   return page.replace('<meta name="decupa-project-prefix" content="">',
     () => `<meta name="decupa-project-prefix" content="${prefix}">`);
 }
 
-/**
- * Um bootstrap (page.js) e dois shells: `DECUPA_EDITOR_UI` só troca o HTML e,
- * no studio, acrescenta studio.css. page.css segue servido nas duas variantes.
- */
 async function loadAssemblyPageAssets(editorUi: EditorUi): Promise<{
   page: string;
   projectPathJs: string;
@@ -1380,8 +1295,6 @@ async function startAssemblyApp(opts: {
     port, address: network.bindHost, jobId: project.id,
     close: async () => {
       reconciliationAbort.abort();
-      // Tudo é iniciado antes do primeiro await: no `exit` só o trecho
-      // síncrono roda, e é nele que os filhos e o worker de fala morrem.
       const killed = exec instanceof SpawnExecutor ? exec.terminateAll() : Promise.resolve();
       const runtimeClosed = runtime.close();
       const mediaClosed = ownsMedia ? (media?.close() ?? Promise.resolve()) : Promise.resolve();

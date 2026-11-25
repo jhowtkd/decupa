@@ -38,8 +38,6 @@ export function readChoice(raw: unknown): string {
 
   const content: string = choice.message?.content ?? "";
   const reasoningChars = (choice.message?.reasoning_content ?? "").length;
-  // Cortada no teto não é resposta: o JSON sai truncado ou, pior, parseia
-  // com metade das decisões. Mesmo remédio do raciocínio que come o teto.
   if (choice.finish_reason === "length" && content.trim().length > 0) {
     throw new Error(
       `a resposta do modelo foi cortada no teto de tokens (finish_reason=length, ${content.length} ` +
@@ -134,8 +132,6 @@ export class OpenAiCompatClient {
   }
 
   private async sendOpenAi(content: unknown[], signal?: AbortSignal, onAttempt?: () => void): Promise<string> {
-    // Até três tentativas HTTP; crescer o orçamento não consome retentativa.
-    // O teto total inclui a espera entre tentativas e a leitura do corpo.
     const medium = this.profile === "openai-reasoning-medium";
     const budgetMs = medium ? OPENAI_ASSEMBLY_TEXT_TOTAL_TIMEOUT_MS : 240_000;
     const deadline = Date.now() + budgetMs;
@@ -158,9 +154,7 @@ export class OpenAiCompatClient {
         }
       }
     } catch (error) {
-      // Cancelamento do usuário conserva AbortError; o teto total explica a causa.
       if (total.aborted && !signal?.aborted) throw new OpenAiTotalTimeoutError(medium ? "texto da Montagem: tempo total de tentativas esgotado" : undefined);
-      // DOMException tem message somente de leitura; cancelamento conserva a identidade.
       if (medium && error instanceof Error && error.name !== "AbortError" && error.name !== "TimeoutError") {
         const message = redactOpenAiError(error.message, this.apiKey);
         if (message !== error.message) throw new Error(message);
@@ -169,11 +163,6 @@ export class OpenAiCompatClient {
     }
   }
 
-  /**
-   * O timeout cresce com o teto de tokens: o padrão vale para 16k, e dobrar
-   * o teto quando o raciocínio come a resposta (até 64k) dobra a espera.
-   * Com 120 s fixos, a chamada de 64k estourava antes de poder terminar.
-   */
   private timeoutForBudget(): number {
     const timeout = Math.round(this.timeoutMs * Math.max(1, this.maxTokens / DEFAULT_MAX_TOKENS));
     return this.profile === "openai-reasoning-medium" ? Math.min(timeout, OPENAI_ASSEMBLY_TEXT_TOTAL_TIMEOUT_MS) : timeout;
@@ -189,7 +178,6 @@ export class OpenAiCompatClient {
       max_tokens: this.maxTokens,
     };
     if (this.profile === "openai-reasoning-none") {
-      // O contrato é explícito; não inferimos capabilities pelo nome do modelo.
       payload.messages = [{ role: "user", content: content.map((part: any) => part?.type === "image_url"
         ? { ...part, image_url: { ...part.image_url, detail: "auto" } } : part) }];
       delete payload.max_tokens;

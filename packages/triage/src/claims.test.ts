@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { acceptedDropIds, verifyClaims, type StructureClaim } from "./claims.ts";
 import { parseSpeechIndex } from "./speech-index.ts";
 
-/** Miniatura do material real: pré-rolo, corpo, retomada, aparte, pós-rolo. */
 const index = parseSpeechIndex({
   source_duration: 100,
   budget: { lossless_floor_seconds: 50 },
@@ -35,7 +34,6 @@ describe("verifyClaims — pré-rolo", () => {
   });
 
   it("rejeita pré-rolo que invade o corpo do vídeo", () => {
-    // u003 já está num topic_run — não pode ser pré-rolo
     const [v] = verifyClaims([claim({ unit_ids: ["u001", "u002", "u003"], reason: "preroll" })], index);
     expect(v!.accepted).toBe(false);
     expect(v!.accepted === false && v!.failed).toMatch(/topic_run/);
@@ -146,9 +144,6 @@ describe("verifyClaims — aparte", () => {
 
 describe("verifyClaims — categoria inventada", () => {
   it("rejeita reason fora do enum com uma frase que diz qual foi", () => {
-    // Provedor sem `json_schema` (Z.ai usa `json_object`) não obriga o enum.
-    // Sem um `default` no switch isto virava rejeição com `failed: undefined`,
-    // e o relatório imprimia "falhou: undefined".
     const invalida = { unit_ids: ["u001"], reason: "porque_sim", restated_by: null, note: "", source: "model" };
     const [v] = verifyClaims([invalida as unknown as StructureClaim], index);
     expect(v!.accepted).toBe(false);
@@ -391,7 +386,7 @@ describe("acceptedDropIds", () => {
     const verdicts = verifyClaims(
       [
         claim({ unit_ids: ["u001", "u002"], reason: "preroll" }),
-        claim({ unit_ids: ["u007"], reason: "aside" }), // rejeitada
+        claim({ unit_ids: ["u007"], reason: "aside" }),
       ],
       index,
     );

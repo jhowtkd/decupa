@@ -86,7 +86,6 @@ export type AssemblyOperation = {
 export type AssemblyDeps = FillerObserveDeps & {
   page?: () => Promise<string>;
   pageCss?: string;
-  /** Só no shell studio (DECUPA_EDITOR_UI=studio); a legacy não serve /studio.css. */
   studioCss?: string;
   pageJs?: string;
   projectPathJs?: string;
@@ -101,28 +100,15 @@ export type AssemblyDeps = FillerObserveDeps & {
   allowPaidModel?: boolean;
   allowPaidVisual?: boolean;
   speech?: IngestSpeech;
-  /**
-   * R3.1 sem-chave: diz se o provedor de texto está configurado (mesmo
-   * resolved do transporte). Ausente (testes diretos do runtime) = gate
-   * aberto; a produção (server.ts) sempre fornece.
-   */
   isTextConfigured?: () => Promise<boolean>;
   coordinator?: FileCoordinator;
   now?: () => number;
   identity?: (req: ReservationRequest) => string | undefined;
-  /** Acervo global; ausente mantém o modo local sem diretório implícito. */
   media?: Pick<MediaRuntime, "getMedia">;
-  /** Em equipe, o seletor do sistema não aponta para a máquina do editor. */
   teamMode?: boolean;
   deliveryCapabilities?: () => Promise<DeliveryCapabilities>;
 };
 
-/**
- * Barreira paga do percurso: modelo para propor, visual para fontes com
- * vídeo. Retorna o motivo do bloqueio ou null quando há autorização
- * (flag de lote, permissão persistida ou opt-in do clique). Pura para
- * teste sem HTTP; a rota converte em 402 antes de qualquer chamada.
- */
 export function paidBlockedReason(
   project: Project,
   flags: {
@@ -222,12 +208,6 @@ function bump(project: Project): Project {
 
 type Canvas = Pick<Assembly, "fps" | "width" | "height" | "canvasSourceId" | "canvasManual">;
 
-/**
- * Formato novo é transição de revisão como uma edição: a timeline é
- * recompilada no canvas novo (a fala vem de segundos) e o apoio, guardado em
- * quadros, é convertido antes para ficar no mesmo tempo. Se a recompilação
- * falhar, nada é salvo — nunca formato novo com clipes do fps antigo.
- */
 function applyCanvas(project: Project, canvas: Canvas): Project {
   const scenes = rescaleSupport(project.scenes, project.assembly.fps, canvas.fps);
   const next = bump({ ...project, scenes, assembly: { ...project.assembly, ...canvas } });
@@ -241,11 +221,6 @@ function applyCanvas(project: Project, canvas: Canvas): Project {
   return { ...next, assembly: { ...assembly, revision: next.revision } };
 }
 
-/**
- * Fonte nova passa pela política de formato. Se ela trocou fps ou tamanho
- * (primeiro vídeo numa montagem feita só com áudio), a transição é a mesma
- * da troca manual; senão, só a revisão avança, como antes.
- */
 export function withCanvasPolicy(project: Project): Project {
   const chosen = applyCanvasPolicy(project);
   const before = project.assembly;
@@ -293,7 +268,6 @@ async function sourceFromFile(path: string, id: string, options: SourceFileOptio
 }
 
 function nextSourceId(): string {
-  // Remoções não podem reutilizar IDs ainda referidos por histórico ou cache.
   return `src-${randomUUID()}`;
 }
 
@@ -316,11 +290,6 @@ function validImportName(raw: string | null): string {
   return raw;
 }
 
-/**
- * Publica o resultado do alinhamento sem criar revisão nova: é a conclusão
- * da edição que registrou o pending. Faz rebase com até 3 tentativas caso a
- * revisão tenha avançado por edições concorrentes de texto/corte.
- */
 export async function publishCorrection(
   dir: string,
   _expectedRevision: number,
@@ -361,11 +330,6 @@ export async function publishCorrection(
   await settleError("correção não aplicada após 3 tentativas de rebase concorrente").catch(() => undefined);
 }
 
-/**
- * Alinha uma correção pendente no worker residente sob a fila pesada.
- * O mesmo WAV serve ao alinhamento sem ASR e ao snap; publica via CAS.
- * Nunca derruba o servidor; o pending permite retomada.
- */
 async function alignCorrectionJob(
   dir: string,
   correctionId: string,
@@ -389,7 +353,6 @@ async function alignCorrectionJob(
       return;
     }
     const speech = deps.speech;
-    // Sem worker neste processo, GET /project tenta de novo quando ele voltar.
     if (!speech) return;
     const coordinator = speech.coordinator ?? deps.coordinator
       ?? createFileCoordinator(join(dir, ".decupa", "coordinator"));
@@ -435,7 +398,6 @@ async function alignCorrectionJob(
             word.cutEnd = cuts[i]!.end + correction.start;
           }
         } catch {
-          // Sem refino acústico, valem as fronteiras do alinhamento.
         }
         return words;
       } finally {
@@ -445,8 +407,6 @@ async function alignCorrectionJob(
     signal?.throwIfAborted();
     await publishCorrection(dir, expectedRevision, correctionId, { words });
   } catch (err) {
-    // Encerrar/cancelar o processo não é falha do texto corrigido. O finally
-    // libera o id para o próximo GET retomar o pending (ICE-2 #02).
     if (signal?.aborted || err instanceof SpeechWorkerInterruptedError || isCancelledError(err)) return;
     await publishCorrection(dir, expectedRevision, correctionId, {
       error: err instanceof Error ? err.message : String(err),
@@ -494,11 +454,7 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
   let opGen = 0;
   let cancelled = false;
   let controller: AbortController | null = null;
-  // Ajuste de fala aguardando o modelo: um segundo pedido recebe 409.
   let speechProposalInFlight = false;
-  // Sinal da preparação em curso: Retomar sem pedido novo recebe 409 em vez
-  // de abortar e recomeçar (duas abas cobravam duas vezes). Abortada por
-  // /cancel ou por outra operação, deixa de valer.
   let preparationSignal: AbortSignal | null = null;
   const livePreviews = new Set<AbortController>();
   const runtimeLifetime = new AbortController();
@@ -514,9 +470,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
   }
   const select = deps.selectFn ?? selectLocalFiles;
 
-  // R3.1 sem-chave: 428 estrito e explícito só nas rotas que invocam IA
-  // (prepare/adjust/propose/speech-proposal/template-proposal). Leitura,
-  // edição local, análise de fala, prévia e entrega passam sem chave.
   async function requireTextConfigured(): Promise<void> {
     if (deps.isTextConfigured && !(await deps.isTextConfigured())) {
       throw new HttpError(428, "Configure a chave da OpenAI primeiro");
@@ -527,8 +480,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
   const capabilities = (deps.deliveryCapabilities ? deps.deliveryCapabilities() : detectDeliveryCapabilities({ env: projectRuntimeContext(dir).env }))
     .then(value => deps.teamMode ? { ...value, primary: "package" as const } : value);
 
-  // Retém análise, preparo e alinhamento em segundo plano até suas escritas terminarem.
-  // O início lazy impede que uma requisição em fechamento dispare trabalho novo.
   function runBackground(work: () => Promise<unknown>): void {
     if (runtimeLifetime.signal.aborted) return;
     const pending = work();
@@ -570,9 +521,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
     for (const preview of livePreviews) preview.abort();
   }
 
-  // Aborta só a operação corrente: os filhos dela recebem o sinal. O
-  // executor é compartilhado com a entrega ao DaVinci, a análise de template
-  // e o proxy de playback, e killAll aqui matava esses também.
   function begin(stage: string, sourceId?: string): { gen: number; signal: AbortSignal } {
     cancelled = false;
     abortOperations();
@@ -584,8 +532,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
     return { gen, signal: controller.signal };
   }
 
-  // Prévia manual aguardada: controller próprio, sem derrubar a anterior —
-  // cada pedido completa (a fila de mídia serializa). /cancel aborta todas.
   function beginPreview(): { gen: number; signal: AbortSignal; settle: () => void } {
     cancelled = false;
     const own = new AbortController();
@@ -623,8 +569,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
     return loadProject(dir);
   }
 
-  // Classificar como fala antecipa somente a transcrição local. A montagem
-  // completa a cobertura por imagens pelo percurso de preparação existente.
   async function analyzeSources(
     project: Project,
     sourceIds: string[],
@@ -675,9 +619,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
           }
           try {
             await saveProject(dir, project.revision, (current) => {
-              // A análise é um overlay: adicionar outra Mídia pode avançar a
-              // revisão enquanto o trabalho roda. Só descarte o resultado se a
-              // própria fonte tiver sido removida ou trocado de conteúdo.
               const currentSource = current.assembly.sources.find((item) => item.id === source.id);
               if (!currentSource || currentSource.sha256 !== source.sha256) return current;
               return { ...current, analyses: mergeAnalyses(current.analyses, [analysis]) };
@@ -723,9 +664,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
     return select();
   }
 
-  // Módulos ES do editor texto-centrado, servidos sem build: leitura única
-  // por arquivo com cache em memória, como page.js no startup do servidor.
-  // O nome restrito a kebab-case impede escape do diretório editor/.
   const editorFiles = new Map<string, string>();
   async function serveEditor(res: ServerResponse, name: string): Promise<boolean> {
     if (!/^[a-z0-9-]+\.js$/.test(name)) return false;
@@ -791,7 +729,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
 
     const requestController = new AbortController();
     const abortRequest = () => requestController.abort();
-    // Depois do corpo, IncomingMessage.close é normal; a resposta sinaliza a desconexão.
     req.once?.("aborted", abortRequest);
     if (req.aborted) abortRequest();
     const closeResponse = () => { if (!res.writableEnded) abortRequest(); };
@@ -852,8 +789,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
             runBackground(() => alignCorrectionJob(dir, correction.id, project.revision, deps, runtimeLifetime.signal));
           }
         }
-        // Desfazer e Refazer só aparecem com a foto do topo legível; histórico
-        // ausente ou corrompido vira "sem desfazer"/"sem refazer", nunca 500.
         const readable = async (step: UndoStep | null): Promise<number | null> =>
           step ? readHistorySnapshot(dir, step.revision).then(() => step.revision, () => null) : null;
         const undoRevision = await readable(undoTop(project));
@@ -868,7 +803,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
           supportSwap: await readSupportSwap(),
           rhythmProposal: await readRhythmProposal(),
           rhythmProfiles: RHYTHM_PROFILES,
-          // Relatório da receita aceita (#68): leitura local, sem análise paga.
           templateReport: buildTemplateReport(project),
           brollCandidates: candidates,
           verificacao: await readVerification(dir, project.revision),
@@ -895,9 +829,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         const operationWasActive = hasActiveOperation();
         const source = await sourceFromMedia(deps.media, mediaId, nextSourceId());
         const project = await mutate(baseRevision, (loaded) => withCanvasPolicy(addSource(loaded, source)));
-        // A fonte já está disponível para o editor. Se outra operação começou
-        // enquanto o arquivo era validado, a análise fica para o próximo
-        // Preparo; nunca substitui nem roda em paralelo com ela.
         const pendingPreparation = operationWasActive || hasActiveOperation();
         let analysisOperation: { gen: number; signal: AbortSignal } | undefined;
         if (!pendingPreparation) {
@@ -966,8 +897,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         const project = await loadProject(dir);
         const source = project.assembly.sources.find((item) => item.id === sourceId);
         if (!source) throw new HttpError(404, "fonte não cadastrada");
-        // Sem peaks a faixa desenha só os blocos: 204, nunca erro.
-        // Cache corrompido equivale a ausente (best-effort).
         try {
           const raw = await readFile(peaksPath(dir, source.sha256), "utf8");
           await sendSnapshot(res, JSON.parse(raw));
@@ -982,13 +911,10 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         const project=await loadProject(dir); await sendSnapshot(res,{delivery:await readDelivery(dir,project.revision), capabilities: await capabilities}); return true;
       }
       if (parts[1] === "resolve-drp" && req.method === "GET") {
-        // Sem revisão (legacy): o DRP da revisão atual. Com revisão (studio): o
-        // daquela revisão, a que a tela mostra, e nunca o de outra.
         if (parts.length > 3 || (parts[2] !== undefined && !/^\d+$/.test(parts[2]))) throw new HttpError(404, "saída desconhecida");
         const revision = parts[2] !== undefined ? Number(parts[2]) : (await loadProject(dir)).revision;
         const delivery = await readDelivery(dir, revision);
         if (!delivery?.drpPath || delivery.revision !== revision) throw new HttpError(404, "DRP não registrado");
-        // Só sai o que está na pasta da entrega daquela revisão (onde a ponte grava o .drp).
         const drp = relative(resolve(dir, "deliveries", String(revision)), resolve(delivery.drpPath));
         if (!drp || drp.startsWith("..") || isAbsolute(drp)) throw new HttpError(404, "DRP não registrado");
         await serveMedia(req,res,delivery.drpPath,"application/octet-stream");return true;
@@ -999,7 +925,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         if (!artifact || String(artifact.revision) !== parts[2]) throw new HttpError(404, "prévia não registrada");
         const path = join(dir, artifact.relativePath);
         if (isAbsolute(artifact.relativePath) || relative(dir, path).startsWith("..")) throw new HttpError(404, "prévia inválida");
-        // Falha de uma otimização não bloqueia a referência nem repete FFmpeg a cada Range.
         const key = `${project.revision}:${artifact.revision}:${artifact.sha256}`;
         if (previewPlaybackState?.key !== key) previewPlaybackState = { key, failed: false };
         const playback = previewPlaybackState;
@@ -1026,7 +951,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         playbackPreparations.add(preparing);
         try {
           const servedPath = await preparing;
-          // A medição termina com o preparo; streaming/Range não prolonga o journal.
           await serveMedia(req, res, servedPath);
         }
         catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new HttpError(404, "prévia ausente: gere novamente"); throw mediaError(error); }
@@ -1065,8 +989,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         return true;
       }
 
-      // Legenda da revisão para a prévia: o mesmo registro que a exportação
-      // grava (vtt/srt idênticos); json traz o registro e os cues para a faixa.
       if (parts[1] === "subtitles" && req.method === "GET") {
         const revision = parts[2] ?? "";
         const kind = parts[3] ?? "";
@@ -1114,8 +1036,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         if (before.revision !== baseRevision) {
           throw new HttpError(409, `revisão desatualizada: base ${baseRevision}, atual ${before.revision}`);
         }
-        // Arquivos arrastados são copiados para o projeto local por stream;
-        // o seletor nativo continua referenciando o original sem cópia.
         const importsDir = join(dir, "imports");
         await mkdir(importsDir, { recursive: true });
         const part = join(importsDir, `${randomUUID()}.part`);
@@ -1180,9 +1100,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
           await unlink(stored).catch(() => {});
           throw err;
         }
-        // sourceFromFile canonicaliza com realpath; a grafia de `stored`
-        // pode divergir (ex.: /var vs /private/var no macOS). Compara pelo
-        // caminho canônico para nunca devolver 200 sem source (V8).
         const canonical = await realpath(stored).catch(() => stored);
         const source = project.assembly.sources.find((item) => item.path === canonical);
         await sendSnapshot(res, { project, source });
@@ -1201,7 +1118,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         }
         const sources: Source[] = [];
         for (const path of picked.paths) sources.push(await sourceFromFile(path, "pending"));
-        // A seleção e o probe podem demorar; acrescente ao estado atual sob o lock.
         await saveProject(dir, baseRevision, (project) => {
           let next = project;
           for (const source of sources) {
@@ -1325,8 +1241,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         const baseRevision = requireRevision(body);
         const sourceId = String(body.sourceId ?? "");
         if (!sourceId) throw new HttpError(400, "sourceId ausente");
-        // Escrita funcional sob o lock: o merge de snapshots preservaria as
-        // análises/correções que precisam sair junto da fonte removida.
         await saveProject(dir, baseRevision, (project) => {
           if (project.revision !== baseRevision) {
             throw new HttpError(409, `revisão desatualizada: base ${baseRevision}, atual ${project.revision}`);
@@ -1437,8 +1351,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         if (mode === "prepare" && request.trim() === "" && preparationSignal && !preparationSignal.aborted) {
           throw new HttpError(409, "Já há uma preparação em andamento. Aguarde ela terminar ou cancele antes de retomar.");
         }
-        // Um pedido novo cancela o anterior (mesma semântica de analyze e
-        // propose): o percurso abortado registra cancelled sem escrever mais.
         runBackground(() => {
           const { gen, signal } = begin("preparing");
           const releaseHold = holdPreparation(dir);
@@ -1537,13 +1449,10 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
           fillerSnaps = { ...fillerSnaps, ...snaps };
           project = await commitFillerChange(dir, expected, p => applyProposalWithFillers(p, proposal, snaps), "Aplicar template");
         }
-        // Preserve a newer candidate if another generation finished concurrently.
         if((await readTemplateProposal())?.id===proposal.id)await unlink(templateProposalPath).catch(()=>{});
         await sendSnapshot(res,{project,templateProposal:null,...snapshot()});return true;
       }
       if (parts[1] === "propose" && req.method === "POST") {
-        // Proposta local (objeto pronto) é edição local e passa sem chave;
-        // só a geração via modelo exige o texto — 428 antes da mutação/409.
         if (!(body.proposal && typeof body.proposal === "object")) await requireTextConfigured();
         const baseRevision = requireRevision(body);
         const project = await mutate(baseRevision, async (project) => {
@@ -1568,8 +1477,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         return true;
       }
 
-      // Ajuste localizado de fala (#64): proposta só cobre a fala
-      // escolhida; aceitar/rejeitar usam o arquivo sidecar e a revisão.
       if (parts[1] === "speech-proposal" && req.method === "POST") {
         await requireTextConfigured();
         const baseRevision = requireRevision(body);
@@ -1583,13 +1490,9 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         if (loaded.revision !== baseRevision) {
           throw new HttpError(409, `revisão desatualizada: base ${baseRevision}, atual ${loaded.revision}`);
         }
-        // Permissão gravada no projeto conta como opt-in — o gate usa o
-        // estado carregado, não só a flag do processo.
         if (!deps.proposeSend || !(deps.allowPaidModel || loaded.permissions.model || body.modelOptIn === true)) {
           throw new HttpError(402, PAID_BLOCKED);
         }
-        // Clique repetido não aborta a chamada já cobrada: begin() derrubaria
-        // o pedido em voo. Checar e marcar sem await no meio fecha a corrida.
         if (speechProposalInFlight) {
           throw new HttpError(409, "Já há um ajuste de fala em andamento. Aguarde a resposta antes de pedir outro.");
         }
@@ -1604,9 +1507,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
             await sendSnapshot(res, { project: await loadProject(dir), ...snapshot() });
             return true;
           }
-          // A proposta espera o modelo fora da trava de mutação: se a revisão
-          // andou enquanto o modelo pensava, descarta em vez de publicar uma
-          // proposta já velha.
           const latest = await loadProject(dir);
           if (latest.revision !== proposal.baseRevision) {
             operation = { stage: "ready" };
@@ -1650,9 +1550,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
       if (parts[1] === "speech-reject" && req.method === "POST") {
         const proposalId = String(body.proposalId ?? "");
         const proposal = await readSpeechProposal();
-        // Rejeitar só exige a identidade da proposta: ela precisa continuar
-        // dispensável mesmo desatualizada (a recusa por revisão vale para
-        // aceitar, nunca para descartar).
         if (!proposal || proposal.id !== proposalId) {
           throw new HttpError(409, "proposta ausente");
         }
@@ -1722,9 +1619,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         return true;
       }
 
-      // Controle de ritmo (#66): proposta determinística (sem modelo pago)
-      // — comparação por pausa + amostra auditável renderizada pela linha
-      // de prévia; aceitar/rejeitar seguem o fluxo de propostas localizadas.
       if (parts[1] === "rhythm-proposal" && req.method === "POST") {
         const baseRevision = requireRevision(body);
         const loaded = await loadProject(dir);
@@ -1779,8 +1673,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
       if (parts[1] === "rhythm-reject" && req.method === "POST") {
         const proposalId = String(body.proposalId ?? "");
         const proposal = await readRhythmProposal();
-        // Rejeitar dispensa a proposta pela identidade — desatualizada
-        // também sai (a recusa por revisão vale para aceitar).
         if (!proposal || proposal.id !== proposalId) {
           throw new HttpError(409, "proposta ausente");
         }
@@ -1828,8 +1720,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         } catch (err) {
           throw new HttpError(400, err instanceof Error ? err.message : String(err));
         }
-        // Descobre o id da correção de forma pura antes de salvar
-        // (mint determinístico: o save reaplica o mesmo id).
         let correctionId: string | null = null;
         if (action.type === "correct") {
           const current = await loadProject(dir);
@@ -1846,9 +1736,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
             throw new HttpError(400, err instanceof Error ? err.message : String(err));
           }
         }
-        // Ordem completa (arraste do studio): confere contra a revisão base
-        // antes de gravar. A mesma ordem devolve o projeto como está, sem
-        // foto, sem passo de desfazer e sem revisão nova.
         if (action.type === "reorder-scenes") {
           const current = await loadProject(dir);
           if (current.revision !== baseRevision) {
@@ -1876,7 +1763,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
           throw new HttpError(400, err instanceof Error ? err.message : String(err));
         }
         if (correctionId) {
-          // Alinhamento continua em background; o pending permite retomada.
           runBackground(() => alignCorrectionJob(dir, correctionId, project.revision, deps, runtimeLifetime.signal));
           await sendSnapshot(res, { project, ...snapshot() }, 202);
           return true;
@@ -1898,8 +1784,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         if (loaded.revision !== baseRevision) {
           throw new HttpError(409, `revisão desatualizada: base ${baseRevision}, atual ${loaded.revision}`);
         }
-        // Só o topo da pilha (ou do ramo do refazer) se aplica: pedir outro
-        // passo, ou um alvo já aplicado, é conflito, não um salto no histórico.
         if (top(loaded)?.revision !== target) {
           throw new HttpError(409, `nada a ${verb} nessa revisão`);
         }
@@ -1909,14 +1793,8 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         } catch (err) {
           throw new HttpError(404, err instanceof Error ? err.message : String(err));
         }
-        // A foto do estado de agora é o passo de volta: o refazer de um
-        // desfazer, o desfazer de um refazer. Gravada antes do projeto, como
-        // nas edições; se o projeto não chegar a gravar, sobra uma foto fiel.
         await writeHistorySnapshot(dir, loaded);
         try {
-          // Forma funcional: substitui o conteúdo editorial (sem unir correções
-          // antigas de volta) e valida antes de gravar. Desfazer e refazer são
-          // revisões novas; a revisão nunca volta.
           await saveProject(dir, baseRevision, (current) => {
             if (current.revision !== baseRevision || top(current)?.revision !== target) {
               throw new Error(`revisão desatualizada: base ${baseRevision}, atual ${current.revision}`);
@@ -1945,8 +1823,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
                 onStarted: () => { if (stillCurrent(gen)) operation = { stage: "rendering" }; },
               });
             } catch (err) {
-              // Sem isso a operação ficava presa em "rendering" e travava
-              // a atualização automática mesmo após o erro (R2).
               if (stillCurrent(gen)) {
                 operation = { stage: "error", error: err instanceof Error ? err.message : String(err) };
               }
@@ -2020,9 +1896,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         return true;
       }
 
-      // Conferência de importação (#63): confirmação manual sobre a
-      // entrega íntegra da revisão atual. Exportar nunca confirma;
-      // revisão nova começa sem verificacao.json (não herda).
       if (parts[1] === "verify-import" && req.method === "POST") {
         const baseRevision = requireRevision(body);
         const project = await mutate(baseRevision, async (loaded) => {
@@ -2069,8 +1942,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
     isBusy: hasActiveOperation,
     activity: () => ({ operation, busy: hasActiveOperation(), cancellable: hasCancellableOperation(), alignmentActive: alignmentActive(),
       startedAt: hasCancellableOperation() ? activityStartedAt : null }),
-    // O runtime não possui servidor nem porta. Encerrar significa apenas
-    // interromper operações e prévias que ainda possam manter filhos vivos.
     close: async (): Promise<void> => {
       runtimeLifetime.abort();
       abortOperations();

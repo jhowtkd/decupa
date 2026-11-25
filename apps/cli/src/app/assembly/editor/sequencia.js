@@ -1,26 +1,8 @@
-// Faixa-bússola da sequência (Tasks 7–8): blocos proporcionais da montagem
-// como navegação. Puras testáveis (blocksAt/activeScene/seekFromRatio);
-// o DOM monta os blocos via timelineBlocks de montage.js, clique busca por
-// ratio, arraste faz scrub com throttle e o playhead acende bloco + linha.
-// O waveform (Task 8) compõe os trechos retidos sobre cada bloco de cena
-// num <canvas>; apoio não entra (não tem áudio próprio) e sem peaks a
-// faixa segue só com os blocos. O desfazer mora no cabeçalho do texto
-// (botão de desfazer no cabeçalho do texto + atalho Cmd/Ctrl+Z), desabilitado na revisão 0.
-// No studio a faixa separa vídeo, apoio, áudio e legenda em trilhas sob a
-// mesma régua, com zoom local; cada trilha mostra o dado real ou diz que
-// ele falta ("sem miniatura", "sem onda", "sem áudio"). A alça de cada cena
-// leva a cena para outra posição (ponteiro ou teclado): a ordem inteira vai
-// num pedido só, que vira uma revisão e um passo de desfazer.
 import { ZOOMS, clock, clockPrecise, formatChip } from "./format.js";
 import { ICON } from "./icons.js";
 import { montageDuration, retainedSegments, timelineBlocks } from "./montage.js";
 import { projectHeaders, projectPath } from "../project-path.js";
 
-/**
- * Bloco sob o playhead (puro): `{sceneId, kind} | null`. A camada de apoio
- * sobrepõe a cena no tempo — quando o instante cai sobre um apoio, o apoio
- * vence (é a camada de cima na faixa).
- */
 export function blocksAt(project, seconds) {
   if (!Number.isFinite(seconds) || seconds < 0) return null;
   const blocks = timelineBlocks(project).filter(
@@ -31,7 +13,6 @@ export function blocksAt(project, seconds) {
   return { sceneId: top.sceneId, kind: top.kind };
 }
 
-/** Cena sob o playhead (pura): ignora a camada de apoio. */
 export function activeScene(project, seconds) {
   if (!Number.isFinite(seconds) || seconds < 0) return null;
   const found = timelineBlocks(project).find(
@@ -40,7 +21,6 @@ export function activeScene(project, seconds) {
   return found ? found.sceneId : null;
 }
 
-/** Ratio [0,1] → segundos na montagem (puro; prende fora do intervalo). */
 export function seekFromRatio(project, ratio) {
   const duration = montageDuration(project);
   if (!Number.isFinite(ratio)) return 0;
@@ -48,11 +28,6 @@ export function seekFromRatio(project, ratio) {
   return clamped * duration;
 }
 
-/**
- * Marca da régua da faixa (puro): crescente a partir de 0 com passo "nice"
- * (1/2/5×10^n) que aproxima `durationSeconds/targetCount`; a última marca
- * fica dentro da duração.
- */
 export function rulerTicks(durationSeconds, targetCount = 6) {
   if (!(durationSeconds > 0)) return [0];
   const raw = durationSeconds / targetCount;
@@ -63,9 +38,6 @@ export function rulerTicks(durationSeconds, targetCount = 6) {
   return ticks;
 }
 
-/**
- * Timecode mono tabular MM:SS.mmm (puro). Não-finito/negativo vira zero.
- */
 export function formatTimecode(seconds) {
   const ms = Math.max(0, Math.round((Number.isFinite(seconds) ? seconds : 0) * 1000));
   return String(Math.floor(ms / 60000)).padStart(2, "0") + ":"
@@ -73,10 +45,6 @@ export function formatTimecode(seconds) {
     + String(ms % 1000).padStart(3, "0");
 }
 
-/**
- * Cues de legenda do projeto (puro): só dado real — quando o backend não
- * envia `captions`, devolve [] e a UI não desenha a lane.
- */
 export function captionCues(project) {
   const cues = project && Array.isArray(project.captions) ? project.captions : [];
   return cues
@@ -85,14 +53,6 @@ export function captionCues(project) {
     .sort((a, b) => a.start - b.start || a.end - b.end);
 }
 
-/**
- * Coluna → segmento retido (puro): bucketiza `inBlock` por pixel com uma
- * varredura de ponteiro único — O(largura + segmentos) em vez do
- * O(largura × segmentos) da busca por pixel. `inBlock` chega ordenado por
- * montageStart e sem sobreposição (ordem de retainedSegments); cada coluna
- * recebe exatamente o segmento que `find(start <= t && t < end)` devolveria
- * para o instante do centro do pixel, ou null no vão entre segmentos.
- */
 export function bucketizeSegments(inBlock, blockStart, sceneDur, width) {
   const buckets = [];
   if (!Array.isArray(inBlock) || inBlock.length === 0 || !(width > 0)) return buckets;
@@ -106,18 +66,9 @@ export function bucketizeSegments(inBlock, blockStart, sceneDur, width) {
   return buckets;
 }
 
-/**
- * Passada de desenho da waveform (pura): devolve as operações fillRect
- * `{x, top, h}` em ordem de x, pixel-idênticas ao loop antigo. Os segmentos
- * chegam bucketizados por pixel (bucketizeSegments) e as métricas por fonte
- * (perBucket) são resolvidas UMA vez por fonte antes do loop — dentro do
- * loop só há aritmética, sem Map.get externo, sem divisão repetida e sem
- * leitura de layout.
- */
 export function planSceneWave(inBlock, bySource, blockStart, sceneDur, width, height) {
   const ops = [];
   if (!(width > 0) || !(height > 0) || !Array.isArray(inBlock) || inBlock.length === 0) return ops;
-  // Cache por fonte fora do loop: cada fonte distinta resolve uma vez.
   const cached = new Map();
   for (const seg of inBlock) {
     if (!seg || cached.has(seg.sourceId)) continue;
@@ -140,7 +91,6 @@ export function planSceneWave(inBlock, bySource, blockStart, sceneDur, width, he
       cur = null;
       continue;
     }
-    // A fonte só é (re)resolvida na troca de segmento, nunca por pixel.
     if (seg !== curSeg) {
       curSeg = seg;
       cur = cached.get(seg.sourceId);
@@ -163,21 +113,14 @@ export function planSceneWave(inBlock, bySource, blockStart, sceneDur, width, he
   return ops;
 }
 
-/** Intervalo entre seeks de scrub durante o arraste. */
 export const SCRUB_THROTTLE_MS = 60;
 
 export { ZOOMS };
 
-/** Zoom válido (puro): fora da lista volta a 1. */
 export function zoomValido(zoom) {
   return ZOOMS.includes(zoom) ? zoom : 1;
 }
 
-/**
- * Cues da trilha de legenda do studio (puro), a partir do resultado de
- * GET project/subtitles (chave "legendasFaixa"): só os da revisão do
- * projeto, em segundos.
- */
 export function cuesDaFaixa(legendas, project) {
   if (!legendas || !project || legendas.revision !== project.revision || legendas.estado !== "pronto") return [];
   return captionCues({
@@ -185,7 +128,6 @@ export function cuesDaFaixa(legendas, project) {
   });
 }
 
-/** Largura mínima (px) para uma fala ter bloco e rótulo próprios na trilha de legenda. */
 export const LEGENDA_CUE_MIN_PX = 24;
 
 /**
@@ -230,7 +172,6 @@ export function agruparCues(cues, duration, larguraPx, cortes = [], limiar = LEG
   return itens;
 }
 
-/** Estado da trilha de legenda sem cues (puro): o porquê, nunca vazio mudo. */
 export function legendaVazia(legendas, project) {
   if (!legendas || legendas.revision !== project?.revision || legendas.estado === "carregando") return "carregando legenda…";
   if (legendas.estado === "sem-fala") return "sem fala retida";
@@ -239,10 +180,8 @@ export function legendaVazia(legendas, project) {
   return "sem legenda";
 }
 
-/** Distância (px) que separa o clique na alça da cena do começo do arraste. */
 export const ARRASTE_LIMIAR_PX = 4;
 
-/** Faixa (px) junto à borda da vista que rola a sequência durante o arraste. */
 export const ARRASTE_BORDA_PX = 32;
 
 /**
@@ -283,7 +222,6 @@ export function fronteiraDoDestino(blocos, de, destino) {
   return destino < de ? blocos[destino].start : blocos[destino].end;
 }
 
-/** Anúncio do arraste pelo teclado (puro): "Cena 2 · posição 4 de 5". */
 export function anuncioDoArraste(numero, destino, total) {
   return "Cena " + numero + " · posição " + (destino + 1) + " de " + total;
 }
@@ -304,7 +242,6 @@ export function enviarOrdem(api, project, ordem) {
   });
 }
 
-/** Guarda do atalho global de desfazer (o módulo monta uma vez por página). */
 let undoKeyBound = false;
 
 /**
@@ -333,7 +270,6 @@ export function singleFlight(run, onChange = () => {}) {
   return call;
 }
 
-/** Topo de `steps` ou `redo` em `project.undo`, só enquanto `head` é a revisão atual. */
 function historyTop(project, key) {
   const undo = project?.undo;
   const list = undo && undo.head === project.revision ? undo[key] : null;
@@ -392,17 +328,9 @@ function esc(text) {
   }[ch]));
 }
 
-/**
- * Monta a faixa: blocos proporcionais, clique→seek, arraste→scrub,
- * playhead→linha + bloco .ativa. `player` expõe `seek(seconds)` e `el()`.
- */
 export function mountSequencia({ state, api, player, ui = "legacy" }) {
   const root = () => document.getElementById("faixa");
 
-  /**
-   * Desfaz a última edição (mesmo POST do antigo botão do contexto). Clique e
-   * Cmd+Z passam por aqui: com um pedido em voo, o segundo é ignorado.
-   */
   const undoEdit = singleFlight(() => {
     const p = state.get("project");
     if (!p || redoEdit.busy() || undoView(p, state.get("undoRevision"), false).disabled) return undefined;
@@ -413,10 +341,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     });
   }, () => placeHistory(state.get("project")));
 
-  /**
-   * Refaz o último desfazer (studio). Divide o voo com o desfazer: um pedido
-   * de histórico por vez, e cada um parte da revisão que o anterior deixou.
-   */
   const redoEdit = singleFlight(() => {
     const p = state.get("project");
     if (ui !== "studio" || !p || undoEdit.busy() || redoView(p, state.get("redoRevision"), false).disabled) return undefined;
@@ -432,7 +356,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     placeRedo(p);
   }
 
-  /** Desfazer mora no cabeçalho do texto: é o gesto de quem edita pelo texto. */
   function placeUndo(p) {
     let undo = document.getElementById("undo");
     if (!undo) {
@@ -448,7 +371,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     const view = undoView(p, state.get("undoRevision"), undoEdit.busy());
     undo.disabled = view.disabled || redoEdit.busy();
     undo.setAttribute("aria-busy", String(view.busy));
-    // O botão diz o que vai voltar: "Desfazer: Tirar trecho".
     undo.title = view.title;
     undo.setAttribute("aria-label", view.text ? "Desfazer: " + view.text : "Desfazer edição");
     const what = undo.querySelector(".undo-what");
@@ -459,10 +381,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     undo.classList.toggle("has-label", !!view.text);
   }
 
-  /**
-   * Refazer (só no studio) fica logo depois do Desfazer, só com o ícone: o
-   * rótulo do passo vai no title e no nome acessível.
-   */
   function placeRedo(p) {
     if (ui !== "studio") return;
     let redo = document.getElementById("redo");
@@ -484,21 +402,13 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
 
   const studio = ui === "studio";
   const zoom = () => zoomValido(state.get("zoomSequencia"));
-  // Largura da vista da faixa (no 1×), a última não nula: com a faixa
-  // escondida (Materiais, Entrega) a medida dá 0, e a legenda que chega então
-  // ainda sai agrupada, sem montar milhares de spans para a volta à Edição.
   let vistaLembrada = 0;
-  /** Largura da trilha inteira no zoom atual, a partir da medida da vista agora. */
   const larguraTrilha = (vista) => {
     if (vista > 0) vistaLembrada = vista;
     return vistaLembrada * zoom();
   };
 
-  // Arraste de cena (studio): um gesto por vez, do pegar até a resposta do
-  // pedido. Enquanto existe, a faixa não se redesenha, a vista não segue o
-  // playhead e os atalhos de histórico calam.
   let gesto = null;
-  // Anúncios do arraste pelo teclado; o mesmo nó volta a cada redesenho.
   const anuncio = studio ? document.createElement("p") : null;
   if (anuncio) {
     anuncio.className = "faixa-anuncio";
@@ -507,11 +417,7 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
 
   let signature = "";
   function render(p) {
-    // Os botões vivem fora da faixa: atualizam mesmo quando o desenho não muda.
     placeHistory(p);
-    // Arraste em curso: o fim do gesto redesenha com o projeto de então. A
-    // alça desabilitada no meio (Reserva perdida) solta o gesto de teclado
-    // mesmo onde o navegador não avisa a perda de foco.
     if (gesto) {
       if (gesto.modo === "teclado" && !gesto.enviando && gesto.alca.disabled) cancelarGesto("Movimento cancelado");
       return;
@@ -529,7 +435,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     }
     const blocks = timelineBlocks(p);
     const duration = montageDuration(p);
-    // Cabeçalho da faixa: rótulo do painel + total da montagem em mono.
     const head = document.createElement("div");
     head.className = "faixa-head";
     const label = document.createElement("span");
@@ -556,9 +461,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
       renderStudio(p, el, head, blocks, duration);
       return;
     }
-    // Régua: marcas nice (rulerTicks) posicionadas por TEMPO, não por
-    // índice — space-between mentiria contra os blocos/playhead, que são
-    // proporcionais. Primeira e última marcas não recuam (não saem da faixa).
     const ruler = document.createElement("div");
     ruler.className = "ruler";
     const ticks = rulerTicks(duration);
@@ -571,7 +473,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     });
     const strip = document.createElement("div");
     strip.className = "seq-strip";
-    // Layout crítico inline (o tema segue em page.css, fora desta tarefa).
     strip.style.cssText = "position:relative;width:100%;cursor:pointer;";
     strip.setAttribute("role", "slider");
     strip.setAttribute("aria-label", "Sequência da montagem");
@@ -581,7 +482,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     strip.innerHTML = blocks.map((block) => {
       const width = duration > 0 ? ((block.end - block.start) / duration) * 100 : 0;
       const title = block.label + " · " + formatTimecode(block.start) + "–" + formatTimecode(block.end);
-      // Só a cena ganha canvas de waveform; o apoio segue bloco puro.
       const wave = block.kind === "scene"
         ? '<canvas class="seq-wave" hidden></canvas>'
         : "";
@@ -623,12 +523,10 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     void hydrateWaves(p);
   }
 
-  /** Studio: o formato com a resolução de saída e o zoom, no cabeçalho da faixa. */
   function cabecalhoStudio(p) {
     const tools = document.createElement("span");
     tools.className = "faixa-ferramentas";
     const atual = ZOOMS.indexOf(zoom());
-    // "Formato…" abre o diálogo do studio (studio-formato.js escuta data-acao).
     tools.innerHTML = '<span class="faixa-formato"><span class="mono" title="Formato e resolução de saída da montagem">'
       + esc(formatChip(p.assembly)) + '</span><button type="button" class="small quiet" data-acao="formato">Formato…</button></span>'
       + '<span class="faixa-zoom" role="group" aria-label="Zoom da sequência">'
@@ -640,11 +538,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     return tools;
   }
 
-  /**
-   * Studio: trilhas de vídeo (cenas com miniatura), apoio, áudio (onda por
-   * cena) e legenda (cues da revisão atual), sob uma régua só e com a
-   * largura multiplicada pelo zoom. Dado que falta vira estado escrito.
-   */
   function renderStudio(p, el, head, blocks, duration) {
     const z = zoom();
     const pct = (t) => (duration > 0 ? (t / duration) * 100 : 0).toFixed(3) + "%";
@@ -677,14 +570,12 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
         ? '<img class="timeline-thumb" alt="" loading="lazy" title="Miniatura de ' + esc(source.name) + '" src="'
           + projectPath("project/thumbnail/" + encodeURIComponent(source.id)) + '">'
         : '<span class="sem-dado">sem miniatura</span>';
-      // Miniatura, nome e duração juntos: com zoom, grudam na borda visível do bloco.
       return bloco(block, '<span class="bloco-rosto">' + thumb + '<span class="clip-label">' + esc(block.label) + "</span>"
         + '<span class="data dur">' + (block.end - block.start).toFixed(1).replace(".", ",") + " s</span></span>");
     }).join("");
     const apoio = apoios.length
       ? apoios.map((block) => bloco(block, '<span class="clip-label">' + esc(block.label) + "</span>")).join("")
       : '<span class="lane-vazia">sem apoio</span>';
-    // Onda por cena, sob o bloco dela: o canvas só aparece com peaks reais.
     const audio = cenas.map((block) => {
       const scene = scenes.get(block.sceneId);
       const comAudio = (scene?.takes || []).some((take) => sources.get(take.sourceId)?.hasAudio);
@@ -701,7 +592,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     strip.setAttribute("aria-valuemax", String(duration));
     strip.setAttribute("tabindex", "0");
     const lane = (nome, inner) => '<div class="seq-lane lane-' + nome + '">' + inner + "</div>";
-    // Largura da trilha no zoom atual; a da vista anterior serve até o observador de largura repintar.
     const largura = larguraTrilha(el.querySelector(".faixa-rolagem")?.clientWidth || el.clientWidth || 0);
     strip.innerHTML = lane("video", video) + lane("apoio", apoio) + lane("audio", audio) + lane("legenda", legendaHtml(p, duration, largura))
       + '<div class="seq-playhead" hidden style="position:absolute;top:0;bottom:0;width:2px;"></div>';
@@ -720,14 +610,11 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     const corpo = document.createElement("div");
     corpo.className = "faixa-corpo";
     corpo.append(rotulos, rolagem);
-    // O redesenho (zoom, revisão nova) mantém o centro da vista e o foco do
-    // zoom ou da alça (a cena movida pelo teclado continua com o foco).
     const antes = el.querySelector(".faixa-rolagem");
     const centro = antes && antes.scrollWidth > 0 ? (antes.scrollLeft + antes.clientWidth / 2) / antes.scrollWidth : null;
     const foco = document.activeElement?.closest?.("[data-zoom]")?.dataset.zoom;
     const alcaFoco = document.activeElement?.closest?.(".bloco-alca")?.dataset.alca;
     el.replaceChildren(head, corpo, anuncio);
-    // No 1× não há o que rolar: os poucos px da última marca da régua não contam.
     if (z > 1 && Number.isFinite(centro) && rolagem.scrollWidth > 0) {
       rolagem.scrollLeft = Math.max(0, centro * rolagem.scrollWidth - rolagem.clientWidth / 2);
     }
@@ -740,12 +627,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     void hydrateWaves(p);
   }
 
-  /**
-   * Alças de ordem das cenas (studio): uma por cena, numa camada sobre a
-   * trilha de vídeo e fora do slider, então o resto do bloco segue buscando
-   * e o leitor de tela enxerga cada alça. Uma parada de Tab só: a alça da
-   * cena selecionada (ou da primeira); as setas andam entre elas.
-   */
   function alcasDasCenas(cenas, pct) {
     const selecionada = state.get("selectedScene");
     const noTab = cenas.some((block) => block.sceneId === selecionada) ? selecionada : cenas[0].sceneId;
@@ -755,7 +636,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     alcas.setAttribute("aria-label", "Ordem das cenas");
     alcas.innerHTML = cenas.map((block, i) => {
       const nome = "Mover cena " + (i + 1) + ": " + block.label;
-      // Cena sem duração (tudo cortado): a alça fica na fronteira, por cima da vizinha (CSS).
       const vazia = !(block.end > block.start);
       return '<div class="alca-cena' + (vazia ? " vazia" : "") + '" data-scene="' + esc(block.sceneId) + '" style="left:'
         + pct(block.start) + (vazia ? "" : ";width:" + pct(block.end - block.start)) + ';">'
@@ -768,7 +648,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     return alcas;
   }
 
-  /** Uma parada de Tab nas alças: a da cena `sceneId`; cena sem alça mantém a de agora. */
   function alcaNoTab(sceneId) {
     const alcas = [...(root()?.querySelectorAll(".bloco-alca") || [])];
     if (!alcas.some((btn) => btn.dataset.alca === sceneId)) return;
@@ -782,17 +661,11 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     btn.focus();
   }
 
-  /**
-   * Conteúdo da trilha de legenda (studio): os cues da revisão atual ou o
-   * porquê de não haver. "carregando legenda…" só aparece se demorar (CSS).
-   */
   function legendaHtml(p, duration, larguraPx) {
     const pct = (t) => (duration > 0 ? (t / duration) * 100 : 0).toFixed(3) + "%";
     const legendas = state.get("legendasFaixa");
     const cues = cuesDaFaixa(legendas, p);
     if (cues.length) {
-      // Fala estreita demais para ler vira parte de um bloco "N falas": milhares
-      // de spans de menos de 1 px pesavam em cada quadro da página.
       const cortes = timelineBlocks(p).filter((block) => block.kind === "scene").map((block) => block.start);
       return agruparCues(cues, duration, larguraPx, cortes).map((item) => {
         const posicao = ' style="left:' + pct(item.start) + ";width:" + pct(Math.max(0, item.end - item.start)) + ';"';
@@ -807,11 +680,9 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     return '<span class="lane-vazia' + (texto === "carregando legenda…" ? " carregando" : "") + '"' + motivo + ">" + texto + "</span>";
   }
 
-  /** A legenda chegou: troca só a trilha dela, sem refazer a faixa (nem o gesto em curso). */
   function pintarLegenda() {
     const p = state.get("project");
     const lane = root()?.querySelector(".seq-strip .lane-legenda");
-    // Com o gesto, a faixa segura a ordem de quando pegou; o fim do gesto repinta.
     if (!p || !lane || gesto) return;
     lane.innerHTML = legendaHtml(p, montageDuration(p), larguraTrilha(root()?.querySelector(".faixa-rolagem")?.clientWidth || 0));
   }
@@ -822,12 +693,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     if (next !== zoom()) state.set("zoomSequencia", next);
   }
 
-  // Peaks por fonte com cache no tempo de vida do mount (a invalidação é
-  // por sha no servidor; 204/erro vira null e o bloco segue sem waveform).
-  // O GET vai direto, fora do api.call: a waveform é enfeite e sua resposta
-  // não pode apagar o erro de uma ação nem sincronizar o projeto.
-  // No studio só a onda que existe fica guardada: a preparação ainda pode
-  // gerá-la e a rede pode voltar. `faltas` diz por que a fonte está sem.
   const peaksCache = new Map();
   const faltas = new Map();
   async function peaksFor(sourceId) {
@@ -856,26 +721,13 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     return peaks;
   }
 
-  /**
-   * Por que a cena está sem onda (puro sobre `faltas`): erro de rede não é
-   * "sem onda"; durante a preparação a onda ainda pode vir.
-   */
   function motivoSemOnda(sourceIds, p) {
     if (sourceIds.some((id) => faltas.get(id) === "erro")) return "onda não carregou";
     return p.preparation?.status === "running" ? "preparando onda…" : "sem onda";
   }
 
-  // Pinta um projeto obsoleto por cima do novo quando o fetch demora:
-  // o token descarta a hidratação que perdeu a corrida.
   let waveGen = 0;
 
-  /**
-   * Desenha os trechos retidos em cada bloco de cena do strip (no studio, no
-   * bloco da cena na trilha de áudio). `peaksDe(ids)` dá os peaks na ordem
-   * das fontes (do fetch ou só do cache); `vivo()` falso depois da espera
-   * para o desenho que perdeu a corrida. `marcar(node, temOnda)`, quando
-   * vem, recebe a resposta definitiva de cada bloco.
-   */
   async function drawBlocks(p, strip, peaksDe, vivo, marcar) {
     const segments = retainedSegments(p);
     const scenes = new Map(p.scenes.map((scene) => [scene.id, scene]));
@@ -889,7 +741,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
       const sourceIds = [...new Set(scene.takes.map((take) => take.sourceId))];
       const fetched = await peaksDe(sourceIds);
       if (!vivo()) return;
-      // O strip pode ter sido re-renderizado enquanto o fetch voava.
       if (!canvas.isConnected) continue;
       const bySource = new Map(sourceIds.map((id, i) => [id, fetched[i]]));
       const temOnda = [...bySource.values()].some(Boolean);
@@ -902,14 +753,12 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     }
   }
 
-  /** Busca os peaks das fontes da cena e desenha os trechos retidos. */
   async function hydrateWaves(p) {
     if (!p || typeof fetch !== "function") return;
     const token = ++waveGen;
     const el = root();
     const strip = el && el.querySelector(".seq-strip");
     if (!strip) return;
-    // Studio: sem peaks de nenhuma fonte da cena, o bloco diz por quê.
     const marcar = studio
       ? (node, temOnda, sourceIds) => {
         const falta = node.querySelector(".sem-dado");
@@ -921,17 +770,7 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     await drawBlocks(p, strip, (sourceIds) => Promise.all(sourceIds.map((id) => peaksFor(id))), () => token === waveGen, marcar);
   }
 
-  /**
-   * Desenha os segmentos retidos no canvas do bloco: cada coluna x mapeia
-   * para um instante da montagem → trecho retido → bucket de peaks da
-   * fonte. O comprimento de cada segmento segue a proporção do
-   * timelineBlocks (o canvas ocupa exatamente o bloco da cena). A passada é
-   * planejada por planSceneWave (segmentos bucketizados por pixel, métricas
-   * por fonte em cache fora do loop); aqui só executa os fillRect.
-   */
   function drawSceneWave(canvas, inBlock, bySource, blockStart, sceneDur) {
-    // Revela antes de medir: o atributo hidden é display:none, e canvas
-    // escondido tem clientWidth/Height 0 (nunca desenharía).
     canvas.hidden = false;
     const width = canvas.clientWidth || 0;
     const height = canvas.clientHeight || 0;
@@ -947,15 +786,10 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     }
   }
 
-  /**
-   * Linha do playhead + bloco aceso, sem re-render. `acompanhar` vem só do
-   * playhead em movimento: o redesenho e o zoom não puxam a vista.
-   */
   function paint(playhead, acompanhar = false) {
     const el = root();
     const strip = el && el.querySelector(".seq-strip");
     if (!strip) return;
-    // Com o gesto, os blocos seguram a ordem de quando pegou: o realce segue eles.
     const p = gesto?.projeto ?? state.get("project");
     const duration = p ? montageDuration(p) : 0;
     const line = strip.querySelector(".seq-playhead");
@@ -968,7 +802,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     } else {
       strip.removeAttribute("aria-valuenow");
     }
-    // Chip de timecode acima da linha (recriado a cada render da faixa).
     let chip = line.querySelector(".t");
     if (!chip) { chip = document.createElement("span"); chip.className = "t"; line.append(chip); }
     if (valid) chip.textContent = clockPrecise(playhead);
@@ -978,7 +811,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
       node.classList.toggle("ativa", on);
     }
     if (!studio) return;
-    // O áudio que toca é o da cena, mesmo sob um apoio.
     const scene = valid ? activeScene(p, playhead) : null;
     for (const node of strip.querySelectorAll(".seq-audio")) node.classList.toggle("ativa", node.dataset.scene === scene);
     if (acompanhar && valid && !scrubbing && !gesto && player.el?.()?.paused === false) {
@@ -986,7 +818,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     }
   }
 
-  /** Studio com zoom: o playhead que sai da vista traz a rolagem junto. */
   function seguir(strip, ratio) {
     const rolagem = strip.closest(".faixa-rolagem");
     if (!rolagem || zoom() === 1) return;
@@ -1016,14 +847,8 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     return (ev.clientX - rect.left) / rect.width;
   }
 
-  // Durante o arraste a faixa não rola sozinha atrás do playhead.
   let scrubbing = false;
 
-  /**
-   * Pega a cena da alça (ponteiro ou teclado). Só com a faixa parada, sem
-   * desfazer/refazer em voo e fora do Modo Leitura (alça desabilitada).
-   * Guarda a revisão e a geometria da tela: é delas que o pedido parte.
-   */
   function pegar(alca, modo, extra = {}) {
     const p = state.get("project");
     if (!studio || gesto || scrubbing || alca.disabled || !p || undoEdit.busy() || redoEdit.busy()) return null;
@@ -1037,7 +862,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     return gesto;
   }
 
-  /** Esc cancela o gesto antes de qualquer outro atalho (gaveta, menu). */
   function escapeDoGesto(ev) {
     if (ev.key !== "Escape" || !gesto || gesto.enviando) return;
     ev.preventDefault();
@@ -1045,7 +869,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     cancelarGesto("Movimento cancelado");
   }
 
-  /** Bloco levantado, deslocado com o ponteiro, e a barra na fronteira de destino. */
   function pintarGesto() {
     const el = root();
     if (!gesto || !el) return;
@@ -1076,7 +899,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     if (barra) barra.hidden = true;
   }
 
-  /** Fim do gesto (cancelado, solto no lugar ou com a resposta): solta a guarda e redesenha. */
   function encerrarGesto() {
     const fim = gesto;
     if (!fim) return;
@@ -1086,7 +908,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     if (fim.modo === "ponteiro" && fim.alca.hasPointerCapture?.(fim.pointerId)) fim.alca.releasePointerCapture(fim.pointerId);
     limparGesto();
     render(state.get("project"));
-    // Sem redesenho (mesma assinatura), legenda e playhead seguram o que chegou no meio.
     pintarLegenda();
     paint(state.get("playhead"));
   }
@@ -1102,15 +923,9 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     if (anuncio) anuncio.textContent = texto;
   }
 
-  /**
-   * Solta a cena: no mesmo lugar não envia nada; senão um pedido só, com a
-   * ordem inteira e a revisão da tela (um 409 cai na reconciliação do
-   * call()). A faixa segura o desenho até a resposta: sem prévia no estado.
-   */
   async function soltar() {
     if (!gesto || gesto.enviando) return;
     const ordem = ordemMovida(gesto.ids, gesto.sceneId, gesto.destino);
-    // Desfazer/refazer em voo mudam a base da tela: o pedido cairia num 409.
     if (!ordem || undoEdit.busy() || redoEdit.busy()) {
       cancelarGesto(ordem ? "Movimento cancelado" : "Cena no mesmo lugar");
       return;
@@ -1122,15 +937,12 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     try {
       ok = (await enviarOrdem(api, gesto.projeto, ordem))?.res?.ok === true;
     } catch {
-      // call() já mostrou o erro na pílula de status; a faixa volta à verdade.
     } finally {
       encerrarGesto();
     }
-    // Só a resposta do servidor diz que a cena mudou de lugar (409 e erro não).
     if (teclado) anunciar(ok ? movida : "A cena não mudou de lugar");
   }
 
-  /** Destino e deslocamento a partir do último x do ponteiro (a rolagem na borda também chama). */
   function acompanharPonteiro() {
     const el = root();
     const strip = el?.querySelector(".seq-strip");
@@ -1142,13 +954,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     pintarGesto();
   }
 
-  /**
-   * Com zoom, o ponteiro a ARRASTE_BORDA_PX da borda da vista rola a faixa,
-   * mais rápido quanto mais perto, só para o lado em que ele anda desde que
-   * pegou e nunca além de `maxRolagem` (medido no pegar: o bloco deslocado
-   * alarga o scrollWidth e não pode puxar a vista para o vazio). Sem zoom
-   * não há o que rolar.
-   */
   function rolarNaBorda() {
     if (!gesto || gesto.modo !== "ponteiro" || gesto.enviando) return;
     const rolagem = root()?.querySelector(".faixa-rolagem");
@@ -1170,12 +975,9 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
 
   function pegarComPonteiro(alca, ev) {
     if (ev.button !== 0) return;
-    // Sem o padrão: nada de seleção de texto nem foco no meio do gesto.
     ev.preventDefault();
     const rolagem = root()?.querySelector(".faixa-rolagem");
     const trilhas = root()?.querySelector(".faixa-trilhas");
-    // Limite da rolagem: a largura das trilhas, não o scrollWidth (a última
-    // marca da régua já transborda alguns px no 1×).
     const maxRolagem = trilhas && rolagem ? trilhas.offsetWidth - rolagem.clientWidth : 0;
     if (!pegar(alca, "ponteiro", { pointerId: ev.pointerId, x0: ev.clientX, clientX: ev.clientX, dx: 0, rolagem0: rolagem?.scrollLeft || 0, maxRolagem })) return;
     alca.setPointerCapture?.(ev.pointerId);
@@ -1198,7 +1000,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
       void soltar();
       return;
     }
-    // Clique na alça sem arrastar: seleciona a cena, e a alça fica com o foco.
     const sceneId = gesto.sceneId;
     encerrarGesto();
     state.set("selectedScene", sceneId);
@@ -1206,11 +1007,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     focarAlca(sceneId);
   }
 
-  /**
-   * Teclado na alça. Sem cena pega, as setas andam entre as alças e Espaço/
-   * Enter pega; com ela, as setas, Home e End escolhem o destino e Espaço/
-   * Enter solta (um pedido, por mais posições que ande). Esc cancela.
-   */
   function teclaNaAlca(alca, ev) {
     if (!["ArrowLeft", "ArrowRight", "Home", "End", "Enter", " "].includes(ev.key) || ev.altKey || ev.ctrlKey || ev.metaKey) return;
     ev.preventDefault();
@@ -1262,7 +1058,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
       seekRatio(duration ? seconds / duration : 0);
     });
     if (studio) {
-      // Miniatura que não carrega (fonte sem quadro, erro) vira estado escrito.
       el.addEventListener("error", (ev) => {
         const img = ev.target;
         if (!img?.matches?.("img.timeline-thumb") || !img.parentElement) return;
@@ -1279,7 +1074,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
         mudarZoom(Number(zoomButton.dataset.zoom));
         return;
       }
-      // O clique que fecha um arraste chega depois do pointerup: ignora.
       if (scrubMoved) {
         scrubMoved = false;
         return;
@@ -1291,7 +1085,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
       if(block) {state.set("selectedScene",block.dataset.scene);state.set("selectedSupport",block.dataset.group||null);}
     });
     el.addEventListener("pointerdown", (ev) => {
-      // A alça da cena é do arraste: não busca nem faz scrub.
       const alca = studio ? ev.target.closest(".bloco-alca") : null;
       if (alca) {
         pegarComPonteiro(alca, ev);
@@ -1305,7 +1098,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
       const block = ev.target.closest(".seq-bloco");
       strip.setPointerCapture?.(ev.pointerId);
       seekRatio(Math.min(1, Math.max(0, ratioOfEvent(strip, ev))));
-      // Captura retargeta o click para a faixa; selecione pelo alvo original.
       if (block) { state.set("selectedScene", block.dataset.scene); state.set("selectedSupport", block.dataset.group || null); }
     });
     el.addEventListener("pointermove", (ev) => {
@@ -1332,31 +1124,22 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
     el.addEventListener("pointerup", (ev) => {
       if (doGesto(ev) && !gesto.enviando) soltarPonteiro(ev);
     });
-    // Captura perdida ou ponteiro cancelado (toque virou rolagem do sistema): cancela.
     el.addEventListener("pointercancel", (ev) => {
       if (doGesto(ev)) cancelarGesto();
     });
     el.addEventListener("lostpointercapture", (ev) => {
       if (doGesto(ev)) cancelarGesto();
     });
-    // Tab ou clique fora tiram o foco da alça com a cena pega: cancela.
     el.addEventListener("focusout", (ev) => {
       if (gesto?.modo === "teclado" && ev.target === gesto.alca) cancelarGesto("Movimento cancelado");
     });
   }
 
-  /**
-   * Studio: o atalho só age com os botões à vista. Fora da Edição o #undoSlot
-   * some (Materiais e Revisão escondem o texto, a Entrega o cabeçalho), e um
-   * Ctrl+Z por hábito criaria revisão sem nada na tela e derrubaria a aprovação.
-   */
   function historyShown() {
     const slot = document.getElementById("undoSlot");
     return !slot || typeof slot.getClientRects !== "function" || slot.getClientRects().length > 0;
   }
 
-  // Atalhos document-level de desfazer e refazer (`historyKey`): ignoram foco
-  // em campo editável para não roubar o desfazer/refazer nativo do texto.
   if (!undoKeyBound) {
     undoKeyBound = true;
     document.addEventListener("keydown", (ev) => {
@@ -1370,18 +1153,11 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
         if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       }
       ev.preventDefault();
-      // Arraste de cena em curso: o histórico espera o gesto acabar.
       if (gesto) return;
       void (kind === "redo" ? redoEdit() : undoEdit());
     });
   }
 
-  /**
-   * Studio: fora de Edição/Revisão a faixa fica display:none, e a waveform
-   * hidratada ali não desenhou (canvas sem largura). Redesenha só com os
-   * peaks já em cache: nenhum pedido novo, e sem tocar no waveGen, então
-   * uma hidratação ainda em voo desenha sozinha quando chegar.
-   */
   function redrawCachedWaves() {
     const p = state.get("project");
     const strip = root()?.querySelector(".seq-strip");
@@ -1396,7 +1172,6 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
       width = next;
       if (next > 0) {
         redrawCachedWaves();
-        // A faixa apareceu ou mudou de largura: o agrupamento da legenda acompanha.
         pintarLegenda();
       }
     }).observe(root());
@@ -1405,12 +1180,10 @@ export function mountSequencia({ state, api, player, ui = "legacy" }) {
   bind();
   if (studio) {
     state.subscribe("legendasFaixa", () => pintarLegenda());
-    // A parada de Tab das alças acompanha a cena selecionada (texto, faixa ou playhead).
     state.subscribe("selectedScene", (sceneId) => {
       if (!gesto) alcaNoTab(sceneId);
     });
     state.subscribe("zoomSequencia", () => render(state.get("project")));
-    // Fim da preparação: a onda que faltava pode ter sido gerada.
     let preparo = state.get("project")?.preparation?.status ?? null;
     state.subscribe("project", (p) => {
       const agora = p?.preparation?.status ?? null;

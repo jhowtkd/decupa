@@ -20,8 +20,6 @@ describe("buildUnitsBlock", () => {
   });
 
   it("usa segundos com uma casa, não MM:SS", () => {
-    // MM:SS é o formato que o Gemini usa e que não serve para corte;
-    // mandar segundos deixa claro que o tempo é do índice, não dele.
     const block = buildUnitsBlock(index);
     expect(block).toContain("8.5");
     expect(block).not.toMatch(/\d+:\d\d/);

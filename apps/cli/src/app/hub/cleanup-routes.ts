@@ -19,7 +19,6 @@ async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
 }
 export function createProjectCleanupRoutes(opts: { ledger: ResourceLedger; projectsRoot: string; now?: () => number; env?: Record<string, string | undefined>; editorUi?: EditorUi }) {
   const active = new Set<Promise<unknown>>(); let closed = false;
-  // DECUPA_EDITOR_UI (lida pelo server.ts) escolhe o shell; o script e a API são os mesmos.
   const assets: Record<string, [string, string]> = opts.editorUi === "studio"
     ? { "/cleanup": ["cleanup-studio.html", "text/html"], "/hub/cleanup.js": ["cleanup.js", "application/javascript"], "/hub/cleanup.css": ["cleanup.css", "text/css"], "/hub/cleanup-studio.css": ["cleanup-studio.css", "text/css"] }
     : { "/cleanup": ["cleanup.html", "text/html"], "/hub/cleanup.js": ["cleanup.js", "application/javascript"], "/hub/cleanup.css": ["cleanup.css", "text/css"] };

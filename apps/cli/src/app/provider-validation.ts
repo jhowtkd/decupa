@@ -1,4 +1,3 @@
-/** Rejeita erro de colagem antes de gravar; nunca verifica a conta nem ecoa a chave. */
 export function optionalProviderKey(value: unknown): string | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "string") throw new Error("Configuração inválida.");

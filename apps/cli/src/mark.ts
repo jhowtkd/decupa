@@ -2,21 +2,10 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { probe } from "@decupa/media";
 
-/**
- * Marcação cega de fronteiras de palavra.
- *
- * Esta tela NUNCA exibe, lê ou importa a saída do alinhador. É o ponto
- * inteiro da ferramenta: uma verdade derivada da predição mede zero, porque
- * não se afere um preditor contra as próprias predições dele. O arquivo
- * gravado carrega `method: "blind-keyboard"` para que o `measure` e o
- * `report` consigam distinguir verdade marcada de verdade fabricada.
- */
-
 export const NUDGE_FINE_MS = 10;
 export const NUDGE_COARSE_MS = 50;
 export const ACCEPT_ADVANCE_MS = 120;
 export const SKIP_MS = 200;
-/** Salto grosso para atravessar pausa longa sem dezenas de toques. */
 export const JUMP_MS = 1000;
 
 export type MarkKey =
@@ -42,7 +31,6 @@ export interface MarkState {
 
 export interface TruthFile {
   boundariesMs: number[];
-  /** Procedência. Só "blind-keyboard" conta como medição válida. */
   method: "blind-keyboard";
   input: string;
   durationMs: number;
@@ -94,7 +82,6 @@ function withCursor(state: MarkState, deltaMs: number): MarkState {
   return { ...state, cursorMs: clamp(state.cursorMs + deltaMs, 0, state.durationMs) };
 }
 
-/** Transição pura. Não muta o estado recebido. */
 export function applyKey(state: MarkState, key: MarkKey): MarkState {
   switch (key) {
     case "nudgeBack":
@@ -173,11 +160,6 @@ function render(state: MarkState): void {
   );
 }
 
-/**
- * Toca uma janela curta a partir do cursor. O ouvido julga: se o cursor está
- * no ataque da palavra, ela entra limpa; cedo demais, entra silêncio antes;
- * tarde demais, a palavra entra decapitada.
- */
 function playPreview(
   input: string,
   cursorMs: number,

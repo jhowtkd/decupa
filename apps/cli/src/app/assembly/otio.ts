@@ -15,8 +15,6 @@ function fpsNumber(assembly: Assembly): number {
   return assembly.fps.num / assembly.fps.den;
 }
 
-// Rótulo curto e estável para metadata do Resolve (ex.: "29.97", "25").
-// A matemática de frames continua usando o float exato num/den.
 function fpsLabel(fps: number): string {
   return String(Math.round(fps * 100) / 100);
 }
@@ -33,10 +31,6 @@ function mediaAvailableDuration(source: Source, fps: number): number {
   return Math.round(source.durationSeconds * fps);
 }
 
-/**
- * Recusa fontes com etiqueta de timecode que não converte: exportar com
- * origem assumida em 0 deslocaria os in-points silenciosamente.
- */
 export function assertTimecodesReadable(assembly: Assembly): void {
   for (const source of assembly.sources) {
     if (source.timecode && source.timecode.frames == null) {
@@ -48,10 +42,6 @@ export function assertTimecodesReadable(assembly: Assembly): void {
   }
 }
 
-/**
- * Início da mídia em frames da taxa da timeline: o timecode embutido da
- * fonte (convertido preservando segundos) ou 0 para mídia sem etiqueta.
- */
 function sourceMediaStart(source: Source, fps: number): number {
   const seconds = sourceMediaStartSeconds(source);
   return seconds == null ? 0 : Math.round(seconds * fps);
@@ -60,17 +50,11 @@ function sourceMediaStart(source: Source, fps: number): number {
 function externalReference(source: Source, assembly: Assembly, fps: number) {
   const width = source.width ?? assembly.width;
   const height = source.height ?? assembly.height;
-  // available_range começa no timecode da mídia (mesma rate do clip —
-  // a conversão preserva segundos, então o in-point cai no frame certo).
   const mediaStart = sourceMediaStart(source, fps);
   return {
     OTIO_SCHEMA: "ExternalReference.1",
     name: source.name,
-    // O importador do Resolve não decodifica URL file:// percentual ao
-    // religar a mídia; ele espera o caminho absoluto literal no disco.
     target_url: source.path,
-    // Mesma rate do source_range do clipe: rates mistos no mesmo arquivo
-    // (timeline vs fonte) deslocam in-point em importadores C++.
     available_range: range(mediaStart, mediaAvailableDuration(source, fps), fps),
     available_image_bounds: imageBounds(width, height),
     metadata: {
@@ -87,8 +71,6 @@ function externalReference(source: Source, assembly: Assembly, fps: number) {
 }
 
 function clipItem(clip: Clip, source: Source, assembly: Assembly, fps: number) {
-  // In-point = início da mídia (timecode) + offset do corte, na mesma rate:
-  // a distância entre cortes de um mesmo clipe fica preservada exata.
   const startFrame = sourceMediaStart(source, fps) + Math.round(clip.sourceStartSeconds * fps);
   return {
     OTIO_SCHEMA: "Clip.1",
@@ -143,15 +125,10 @@ export function timelineDurationFrames(assembly: Assembly): number {
   return end;
 }
 
-/** Orientação de exibição do canvas: dimensões já vêm giradas quando a fonte rotacionada define o formato. */
 export function orientationOf(assembly: { width: number; height: number }): "horizontal" | "vertical" | "quadrado" {
   return assembly.width > assembly.height ? "horizontal" : assembly.width < assembly.height ? "vertical" : "quadrado";
 }
 
-/**
- * Linhas por fonte para a conferência manual: identidade, taxa real,
- * timecode e rotação esperados na mídia importada.
- */
 export function sourceChecklist(assembly: Assembly): string[] {
   return assembly.sources.map((source) => {
     const fps = source.fps ? `${source.fps.num}/${source.fps.den}` : "taxa da timeline";

@@ -1,10 +1,3 @@
-// Ensaios locais, fora do CI (projeto "ensaio"): ingestão de muitas Mídias,
-// transcrição extensa e Mídia 4K, com tempos registrados em
-// docs/superpowers/evidence/2026-10-23-studio-ensaios.md. Cada ensaio grava
-// test-results/ensaio-<nome>.json com o ambiente.
-//
-//   DECUPA_E2E_TMP=/dev/shm DECUPA_E2E_FILA=1280x720x10 pnpm exec playwright test --project=ensaio
-//   DECUPA_E2E_EXTENSA=1x9000x30 … -g "transcrição extensa"
 import { execFile } from "node:child_process";
 import { mkdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -25,7 +18,6 @@ async function registrar(nome: string, browser: Browser, dados: Record<string, u
   console.log(`ensaio ${nome}: ${JSON.stringify(dados)}`);
 }
 
-/** Envia os arquivos pela fila de Materiais e mede até todos estarem no Projeto. */
 async function ingerir(page: Page, url: string, id: string, arquivos: string[]): Promise<{ filaMs: number; prontosMs: number }> {
   await page.goto(`${url}/projects/${id}/`);
   await irParaEtapa(page, "materiais");
@@ -52,7 +44,6 @@ for (const n of [20, 50]) {
 
 test("transcrição extensa: abrir o Projeto e buscar", async ({ page, semear, servidor, browser }) => {
   const escala = process.env.DECUPA_E2E_EXTENSA || "20x2000x10";
-  // DECUPA_E2E_VARIANTE=legacy mede só a abertura na interface anterior (sem a busca do studio).
   const legacy = process.env.DECUPA_E2E_VARIANTE === "legacy";
   const semeado = await semear("extensa");
   const id = semeado.projetos[0]!.id;
@@ -87,10 +78,8 @@ test("Mídia 4K: ingestão, prévia pelo motor e saída no formato da montagem",
   const srv = await servidor({ raiz: semeado.raiz, variante: "studio" });
   const megabytes = +((await stat(arquivo)).size / 1e6).toFixed(1);
 
-  // Ingestão do mesmo arquivo 4K num Projeto vazio, pelo navegador.
   const { prontosMs } = await ingerir(page, srv.url, vazio!.id, [arquivo]);
 
-  // Projeto 4K com formato 1920×1080: a auto-prévia sai do motor no formato da montagem.
   const t0 = Date.now();
   await page.goto(`${srv.url}/projects/${quatroK!.id}/`);
   const previa = await esperarPreviaAtual(srv.url, quatroK!.id, 600_000);
@@ -99,7 +88,6 @@ test("Mídia 4K: ingestão, prévia pelo motor e saída no formato da montagem",
   const { stdout } = await run("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,r_frame_rate", "-of", "json", referencia]);
   const stream = (JSON.parse(stdout) as { streams: { width: number; height: number; r_frame_rate: string }[] }).streams[0]!;
   expect([stream.width, stream.height]).toEqual([1920, 1080]);
-  // Primeiro play: o servidor prepara o derivado de reprodução (até 960 px).
   const t1 = Date.now();
   const derivado = await fetch(`${srv.url}/projects/${quatroK!.id}/project/preview/${previa.revision}`, { headers: { range: "bytes=0-1023" } });
   await derivado.arrayBuffer();

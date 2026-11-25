@@ -9,8 +9,6 @@ afterEach(async () => { for (const stop of stops.splice(0).reverse()) await stop
 
 const executor = { async run() { return { code: 0, stdout: "", stderr: "" }; } };
 
-// As duas páginas importam os módulos como módulos: sem a rota, o import dá 404
-// e o script inteiro da página não roda.
 it("Limpeza e Montagem servem os módulos que as páginas importam", async () => {
   const dir = await mkdtemp(join(tmpdir(), "project-path-http-"));
   const cleanup = await startApp({ input: join(dir, "v.mp4"), port: 0, autoStart: false, executor });

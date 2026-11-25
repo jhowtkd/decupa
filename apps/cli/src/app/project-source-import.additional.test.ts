@@ -161,7 +161,6 @@ it("publishes the copied source sentinels so identity verification keeps its fas
   const copied = await stat(imported.path);
   expect(imported.size).toBe(copied.size);
   expect(imported.mtimeMs).toBe(copied.mtimeMs);
-  // O SHA sintético da fixture não é o hash destes bytes: passar prova o caminho rápido.
   await expect(verifySourceIdentity(imported)).resolves.toBeUndefined();
 });
 

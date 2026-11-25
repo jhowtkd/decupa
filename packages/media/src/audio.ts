@@ -14,8 +14,6 @@ export function extractAudioArgs(opts: {
 }): string[] {
   const sampleRate = opts.sampleRate ?? DEFAULT_SAMPLE_RATE;
   const args = ["-v", "error", "-y", "-i", opts.input];
-  // Seek de saída: -ss depois de -i. Seek de entrada (antes de -i) para em
-  // keyframe e desloca o PCM que o snap/alinhamento trata como t=0.
   if (opts.startSeconds !== undefined) args.push("-ss", String(opts.startSeconds));
   if (opts.durationSeconds !== undefined) args.push("-t", String(opts.durationSeconds));
   args.push(
@@ -42,10 +40,6 @@ export async function extractAudio(opts: {
   }
 }
 
-/**
- * Decodifica o áudio direto para memória como PCM s16le mono, sem arquivo
- * intermediário. `maxBuffer` alto porque 1 h a 16 kHz são ~115 MB.
- */
 export async function readPcm(opts: {
   input: string;
   sampleRate?: number;
@@ -67,7 +61,6 @@ export async function readPcm(opts: {
     throw new Error(`leitura de PCM falhou em ${opts.input}`, { cause });
   }
 
-  // Descarta um byte ímpar residual, se houver, para não quebrar o Int16Array.
   const usableBytes = stdout.byteLength - (stdout.byteLength % 2);
   return new Int16Array(
     stdout.buffer.slice(stdout.byteOffset, stdout.byteOffset + usableBytes),

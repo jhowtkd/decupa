@@ -17,7 +17,6 @@ function word(id: string, text: string, start: number, end: number): Word {
   return { id, sourceId: "a", text, confidence: null, start, end };
 }
 
-// Builder autocontido, idêntico ao de words.test.ts.
 function project(): Project {
   const assembly = fixtureAssembly();
   const words = [
@@ -80,10 +79,8 @@ it("paridade effectiveWords (TS)", () => {
 
 it("montageTimeOfWord soma retidos anteriores", () => {
   const p = project();
-  // Tudo antes de w3 removido: retido anterior a w3 é [0.7, 0.72].
   p.scenes[0]!.takes[0]!.removed = [{ start: 0, end: 0.7 }];
   const w3 = p.analyses[0]!.words[2]!;
-  // t = 0 (retidos anteriores) + (0.72 - 0.7) = 0.02
   expect(montageTimeOfWord(p, "s1", "t1", w3)).toBeCloseTo(0.02, 5);
   expect(montageTimeOfWord(p, "s9", "t1", w3)).toBeNull();
 });
@@ -95,14 +92,12 @@ it("retainedSegments: remoção no meio vira 2 segmentos com montageStart corret
     { sourceId: "a", srcStart: 0, srcEnd: 0.4, montageStart: 0, montageEnd: 0.4 },
     { sourceId: "a", srcStart: 0.8, srcEnd: 2, montageStart: 0.4, montageEnd: 1.6 },
   ]);
-  // Apoio não entra no waveform: só os takes contam.
   const p2 = project();
   p2.scenes[0]!.support = [{ visualId: "b", offsetFrames: 0, durationFrames: 25 }];
   expect(retainedSegments(p2)).toHaveLength(1);
 });
 
 it("timelineBlocks: cena + apoio com tempos de montagem", () => {
-  // Projeto com 2 cenas; apoio em s2 com offsetFrames 12, durationFrames 50, fps 25/1.
   const p2 = project();
   p2.scenes.push({
     id: "s2",
@@ -122,16 +117,14 @@ it("timelineBlocks: cena + apoio com tempos de montagem", () => {
   expect(blocks[0]).toMatchObject({ kind: "scene", sceneId: "s1", start: 0, end: 2 });
   expect(blocks[1]).toMatchObject({ kind: "scene", sceneId: "s2", start: 2, end: 4 });
   const support = blocks[2]!;
-  // Apoio ancora no início da cena (2s de fala retida em s1) + offset 12/25.
   expect(support.start).toBeCloseTo(2 + 12 / 25, 5);
-  expect(support.end - support.start).toBeCloseTo(2, 5); // 50 frames / 25 fps
+  expect(support.end - support.start).toBeCloseTo(2, 5);
   expect(montageDuration(p2)).toBeCloseTo(support.end, 5);
   expect(montageDuration(project())).toBeCloseTo(2, 5);
 });
 
 it("wordAtPlayhead devolve a palavra cujo intervalo de montagem contém o tempo", () => {
   const p = project();
-  // w1 [0.1, 0.4] é a primeira retida; montageTimeOfWord(w1) == 0.1
   const hit = wordAtPlayhead(p, 0.2);
   expect(hit).toEqual({ sceneId: "s1", takeId: "t1", wordId: "w1" });
   expect(wordAtPlayhead(p, 0.0)).toBeNull();

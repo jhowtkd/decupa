@@ -43,8 +43,6 @@ it("retoma pelo estado persistido e envia partes sequenciais", async () => {
       throw new Error(`chamada inesperada: ${url}`);
     },
   });
-  // O primeiro envio terminou e limpou o estado; esta segunda sessão usa uma
-  // entrada persistida criada explicitamente, como depois de uma queda.
   storage.setItem("decupa.uploads.v1", JSON.stringify({ ["aula.mp4\u00005\u0000123"]: { id: "upload-1", offset: 3 } }));
   await resumed.start(file());
   expect(resumedRanges).toEqual(["bytes 3-4/5"]);

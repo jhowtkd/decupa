@@ -8,18 +8,6 @@ const run = promisify(execFile);
 
 const exists = (path: string) => access(path).then(() => true, () => false);
 
-/**
- * Gera (ou reaproveita) um proxy leve para o navegador tocar.
- *
- * Os brutos são HEVC 4K: o Chrome até decodifica, mas travar o scrub num
- * arquivo de 900 MB derrota o propósito da ferramenta. 720p H.264 com
- * `faststart` carrega na hora e busca sem engasgo, e a marcação é de tempo,
- * não de qualidade de imagem.
- *
- * A chave do cache é o hash do conteúdo — o mesmo arquivo nunca é convertido
- * duas vezes, e um arquivo diferente com o mesmo nome não reaproveita o proxy
- * errado.
- */
 export async function ensureProxy(opts: {
   input: string;
   cacheDir: string;

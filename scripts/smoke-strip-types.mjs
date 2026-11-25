@@ -1,15 +1,4 @@
 #!/usr/bin/env node
-// Smoke de strip-types: importa os pontos de entrada TS do mesmo jeito que o
-// runtime (`node --experimental-strip-types`), sem vitest/esbuild no caminho.
-// O vitest transpila de verdade e aceita construções que o strip-only recusa
-// (enums, namespaces, parameter properties...), então sem isto o CI fica verde
-// enquanto o CLI não sobe. Sai 1 na primeira entrada que não importar.
-//
-// A lista espelha apps/cli/src/strip-types.test.ts: `index.ts` importa
-// `triage.ts` e `app/server.ts` de forma dinâmica, então checar só a entrada
-// principal não guardaria nada. `scripts/assembly-proof.ts` fica de fora de
-// propósito: importar aquele módulo EXECUTA a prova (precisa de motor+ffmpeg).
-// Arquivos passados como argumento substituem a lista (útil para depurar).
 import { spawn } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";

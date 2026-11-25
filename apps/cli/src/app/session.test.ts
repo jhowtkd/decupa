@@ -26,9 +26,6 @@ describe("readKeepList", () => {
   });
 
   it("trata arquivo em branco como ausência", async () => {
-    // Um keep vazio não é "nada fica": é arquivo truncado. Devolvê-lo faria o
-    // ingest planejar com --keep sem faixa nenhuma, e o motor estouraria numa
-    // mensagem que não descreve o problema real.
     const dir = await mkdtemp(join(tmpdir(), "decupa-sess-"));
     await writeFile(keepPath(dir), "  \n", "utf8");
     expect(await readKeepList(dir)).toBeNull();
@@ -53,11 +50,8 @@ describe("initialKeepList", () => {
   });
 });
 
-// ---- mtime sozinho não é troca de vídeo (P2-1 da revisão) ----
-
 const MIB = 1024 * 1024;
 
-/** Vídeo de ~3 MiB com conteúdo aleatório, e a pasta de trabalho ao lado. */
 async function fonteEPasta() {
   const dir = await mkdtemp(join(tmpdir(), "decupa-fonte-"));
   const input = join(dir, "v.mp4");
@@ -66,7 +60,6 @@ async function fonteEPasta() {
   return { dir, input, conteudo, workDir: join(dir, ".decupa-v.mp4") };
 }
 
-/** Só a data muda: cópia, sync de nuvem, `touch`. */
 async function soMtime(input: string) {
   const antes = (await stat(input)).mtimeMs;
   const novo = new Date(antes + 60_000);
@@ -80,7 +73,6 @@ async function lerManifesto(workDir: string) {
 
 describe("fonte com o mesmo conteúdo e outra data", () => {
   it("sourceMismatch devolve null e regrava o manifesto com o mtime novo", async () => {
-    // Hoje só o utimes já dá 409 no meio da sessão e bloqueia o export.
     const { input, workDir } = await fonteEPasta();
     await claimWorkDir(workDir, input);
     const novoMtime = await soMtime(input);
@@ -90,7 +82,6 @@ describe("fonte com o mesmo conteúdo e outra data", () => {
   });
 
   it("claimWorkDir não move a pasta e o keep.txt continua onde estava", async () => {
-    // Hoje a pasta vai para .stale e a sessão (keep.txt, transcrição) se perde.
     const { input, workDir } = await fonteEPasta();
     await claimWorkDir(workDir, input);
     await writeFile(join(workDir, "keep.txt"), "u001-u003\n", "utf8");
@@ -113,7 +104,6 @@ describe("fonte com o mesmo tamanho e conteúdo diferente", () => {
     ["primeiro MiB", 10],
     ["último MiB", 3 * MIB - 10],
   ])("byte trocado no %s continua sendo mismatch e a pasta vai para .stale", async (_nome, posicao) => {
-    // Controle: a amostra não pode virar um "aceita tudo" quando só o mtime mudou.
     const { input, conteudo, workDir } = await fonteEPasta();
     await claimWorkDir(workDir, input);
     await writeFile(join(workDir, "keep.txt"), "u001\n", "utf8");
@@ -139,9 +129,6 @@ describe("fonte com o mesmo tamanho e conteúdo diferente", () => {
 
 describe("regravação do manifesto quando só a data mudou", () => {
   it("chamadas simultâneas de sourceMismatch não disputam o mesmo parcial", async () => {
-    // Com parcial de nome fixo, duas regravações simultâneas se pisam e uma
-    // rejeita com ENOENT no rename (no servidor, um 500). A corrida é
-    // probabilística: por isso muitas rodadas com muitas chamadas cada.
     const { input, workDir } = await fonteEPasta();
     await claimWorkDir(workDir, input);
     const base = (await stat(input)).mtimeMs;
@@ -159,12 +146,9 @@ describe("regravação do manifesto quando só a data mudou", () => {
     expect((await lerManifesto(workDir)).mtimeMs).toBe((await stat(input)).mtimeMs);
   }, 60_000);
 
-  // root ignora chmod; no Windows o modo não impede a escrita.
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     "pasta somente leitura: a amostra bateu, então devolve null mesmo sem conseguir regravar",
     async () => {
-      // A regravação do manifesto é melhor esforço: falhar em gravar não
-      // pode transformar "o vídeo é o mesmo" em erro para quem pediu.
       const { input, workDir } = await fonteEPasta();
       await claimWorkDir(workDir, input);
       await soMtime(input);

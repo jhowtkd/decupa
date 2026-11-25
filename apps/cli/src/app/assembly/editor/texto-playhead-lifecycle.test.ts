@@ -53,8 +53,6 @@ it("move ativa do playhead duas vezes e limpa a palavra anterior através de des
   const second = s1.querySelector('[data-word-id="w2"]')!;
   expect(second.classList.contains("ativa")).toBe(true);
   expect(first.classList.contains("ativa")).toBe(false);
-  // Retire s1 do DOM e avance para uma palavra dela; a troca deve limpar a
-  // referência antiga mesmo enquanto sua cena está desmontada.
   root.scrollTop = 600;
   root.dispatchEvent({ type: "scroll" });
   expect(s1.dataset.sceneMounted).toBe("false");

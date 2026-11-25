@@ -1,5 +1,3 @@
-// DOM mínimo compartilhado pelos testes de fiação do editor.
-// Não é suíte: o nome não casa com o include do vitest.
 import { vi } from "vitest";
 
 type Listener = (event: FakeEvent) => void;
@@ -102,7 +100,6 @@ export class El {
         this.attrs.set(name(key), String(value));
         return true;
       },
-      // `delete el.dataset.x` remove o atributo, como no navegador.
       deleteProperty: (_target, key) => {
         if (typeof key === "string") this.attrs.delete(name(key));
         return true;
@@ -253,7 +250,6 @@ export class Option extends El {
   }
 }
 
-/** Do nó até a raiz, inclusive. */
 function chainFrom(start: El): El[] {
   const chain: El[] = [];
   let node: El | null = start;
@@ -304,7 +300,6 @@ function parseHtml(root: El, html: string) {
   for (const match of html.matchAll(re)) {
     if (match[0].startsWith("<!--")) continue;
     if (match[5]) {
-      // Texto solto dentro de um elemento sem filhos vira o textContent dele (entidades ficam cruas).
       const dono = stack[stack.length - 1]!;
       if (dono !== root && dono.children.length === 0 && match[5].trim()) dono.textContent += match[5];
       continue;
@@ -358,10 +353,6 @@ function matches(el: El, part: string) {
   return !tag || el.tag === tag;
 }
 
-/**
- * Alternativas de uma lista de seletores (`a, b`), sem cortar vírgulas dentro de aspas, colchetes ou parênteses.
- * Seletor vazio ou só vírgulas lança `SyntaxError`, como no navegador.
- */
 function selectorList(selector: string): string[] {
   const list: string[] = [];
   let current = "";
@@ -393,7 +384,6 @@ function matchesList(el: El, selector: string) {
   return selectorList(selector).some((part) => matches(el, part));
 }
 
-/** Partes de um seletor, sem cortar espaços dentro de aspas ou colchetes. */
 function selectorParts(selector: string): string[] {
   const parts: string[] = [];
   let current = "";
@@ -426,12 +416,10 @@ function selectorParts(selector: string): string[] {
 function queryAll(root: El, selector: string): El[] {
   const list = selectorList(selector);
   if (list.length === 1) return queryOne(root, list[0]!);
-  // Lista de seletores: união na ordem do documento, como no navegador.
   const hits = new Set(list.flatMap((item) => queryOne(root, item)));
   return descendants(root).filter((el) => hits.has(el));
 }
 
-/** Um item já normalizado da lista (sem vírgula de topo), parte a parte pelos descendentes. */
 function queryOne(root: El, item: string): El[] {
   let scope = [root];
   for (const part of selectorParts(item)) {

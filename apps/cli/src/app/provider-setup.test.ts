@@ -15,7 +15,6 @@ async function tmp(prefix: string) { const dir = await mkdtemp(join(tmpdir(), pr
 it("valida configuração sem chamar o provedor: só a chave da OpenAI, e a do Jev é opcional", () => {
   expect(() => validateProvider({})).toThrow();
   expect(() => validateProvider({ openaiApiKey: " " })).toThrow();
-  // Nada que escolha provedor, modelo ou endpoint entra, nem como campo extra.
   for (const extra of [{ preset: "zai" }, { preset: "gemini", apiKey: "x" }, { baseUrl: "http://example.com" }, { model: "m" }, { visualProvider: "openai" }, { assemblyTextProvider: "openai" }])
     expect(() => validateProvider({ openaiApiKey: "luna-fake-key-123456789", ...extra })).toThrow();
   expect(() => validateProvider({ preset: "zai", apiKey: "x" })).toThrow();
@@ -39,8 +38,6 @@ it("primeira abertura (POST /provider) rejeita assemblyTextProvider: a primeira 
   const dir = await tmp("first-no-assembly-text-");
   const app = await startApp({ projectDir: join(dir, "project"), providerConfigDir: dir, env: {}, port: 0 }); cleanup.push(() => app.close());
   const base = `http://127.0.0.1:${app.port}`;
-  // R3.1 sem-chave: a primeira abertura serve o app (sem barreira 428 nem
-  // formulário de setup na raiz); a chave entra depois, na triagem ou em /settings.
   const html = await (await fetch(base)).text();
   expect(html).toContain("visual-provider-notice"); expect(html).not.toContain("Configure a IA do Decupa");
   expect((await fetch(base + "/provider", json({ openaiApiKey: "luna-fake-key-123456789", assemblyTextProvider: "openai" }))).status).toBe(400);
@@ -64,8 +61,6 @@ it.each([
 ] as const)("primeira abertura aceita a chave da OpenAI e as escolhas do Jev %j", async (fields, notice, configured, jevEnabled) => {
   const dir = await tmp("first-keys-");
   const app = await startApp({ projectDir: join(dir, "project"), providerConfigDir: dir, env: {}, port: 0 }); cleanup.push(() => app.close());
-  // R3.1 sem-chave: sem chave o app abre (faixa de aviso, sem 428); o
-  // first-save continua no POST /provider.
   const base = `http://127.0.0.1:${app.port}`, html = await (await fetch(base)).text();
   expect(html).toContain("visual-provider-notice"); expect(html).not.toContain("Configure a IA do Decupa");
   const saved = await fetch(base + "/provider", json(fields));
@@ -83,8 +78,6 @@ it.each(["montagem", "limpeza"])("%s abre sem configuração, protege a chave e 
   const app = await startApp({ ...options, port: 0, providerConfigDir: dir, env: {} });
   cleanup.push(() => app.close());
   const base = `http://127.0.0.1:${app.port}`;
-  // R3.1 sem-chave: o app abre sem chave (uso local liberado); a forma de
-  // configurar continua igual (POST /provider) e vale para o próximo projeto.
   const root = await (await fetch(base)).text();
   expect(root).toContain("visual-provider-notice"); expect(root).not.toContain("Configure a IA do Decupa");
   if (mode === "montagem") expect((await fetch(base + "/project")).status).toBe(200);
@@ -115,7 +108,6 @@ it("arquivo antigo (Z.ai/Gemini/MiniMax/endpoint): o app abre, a primeira config
   const state = await (await fetch(base + "/provider/keys")).json() as ReturnType<typeof keyProviderState>;
   expect(state.openai).toMatchObject({ configured: false }); expect(state.openai.notice).toContain("credenciais antigas");
   expect(JSON.stringify(state)).not.toContain("old-gemini-secret");
-  // A chave antiga nunca vira a da OpenAI, nem pelo POST antigo.
   expect((await fetch(base + "/provider", json({ preset: "gemini", apiKey: "old-gemini-secret" }))).status).toBe(400);
   expect((await fetch(base + "/provider", json({ openaiApiKey: "new-openai-key-1234567890" }))).status).toBe(200);
   const raw = await readFile(credentialsPath(dir), "utf8");

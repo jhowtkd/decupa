@@ -10,8 +10,6 @@ async function fixture(name: string): Promise<Buffer> {
   return readFile(new URL(`../fixtures/${name}`, import.meta.url));
 }
 
-// Capturas de `icacls <arquivo> /save <arquivo-temporário>`: o primeiro registro
-// é o nome do arquivo e o seguinte é a SDDL, gravados em UTF-16LE (com ou sem BOM) e CRLF.
 describe("parsing das saídas nativas de ACL do Windows", () => {
   it("extrai SID de usuário de domínio e local do CSV de whoami", async () => {
     expect(parseWhoamiUserSid((await fixture("windows-whoami-domain.csv")).toString("utf8"))).toBe(domainSid);

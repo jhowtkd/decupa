@@ -1,8 +1,3 @@
-// Região do texto (Task 6): os dois documentos do centro como timeline com
-// gestos de edição no ponto e menu flutuante. Lógica de menu pura e testável
-// (menuActionsFor/sceneHeaderActions); o DOM só ancora gestos e dispara
-// POST project/edit (a sincronização do projeto volta pelo api.call do
-// bootstrap, como nos outros módulos).
 import { clock, clockPrecise, seconds1 } from "./format.js";
 import { ICON } from "./icons.js";
 import {
@@ -19,10 +14,8 @@ import {
 } from "./montage.js";
 import { enviarOrdem, ordemMovida, singleFlight } from "./sequencia.js";
 
-/** Contexto antes do trecho em "ouvir" — padrão JOIN_PAD da tela de limpeza. */
 export const LISTEN_PAD = 0.7;
 
-/** Inclui as palavras vizinhas e a folga dos dois lados no original. */
 export function fillerListenRange(item, duration = Infinity) {
   return { start: Math.max(0, item.listen.start - LISTEN_PAD), end: Math.min(duration, item.listen.end + LISTEN_PAD) };
 }
@@ -91,7 +84,6 @@ export function selectionBarActions(selection, singleGroup) {
   return items;
 }
 
-/** Ocorrências do grupo a que a ação da barra se aplica (pura): cortar só as mantidas, restaurar só as cortadas. */
 export function barActionWords(words, action) {
   if (action === "cortar") return words.filter((word) => !word.removed);
   if (action === "restaurar") return words.filter((word) => word.removed);
@@ -102,10 +94,6 @@ export function barActionWords(words, action) {
 
 const BAR_GAP = 8;
 
-/**
- * Caixa da barra da seleção (pura): acima da palavra-foco e, sem espaço
- * dentro do texto, abaixo. Não sai das bordas do #texto.
- */
 export function selectionBarBox(anchor, size, bounds) {
   const above = anchor.top - BAR_GAP - size.height;
   const fitsAbove = above >= bounds.top + BAR_GAP;
@@ -129,7 +117,6 @@ export function sceneHeaderActions(index, total) {
   ];
 }
 
-/** Menu "Ações da cena" (puro): mover, ajustar fala, trocar apoio e apagar num lugar só. */
 export function sceneMenuItems(index, total, hasSupport) {
   const [up, down, del] = sceneHeaderActions(index, total);
   return [
@@ -144,11 +131,6 @@ export function sceneMenuItems(index, total, hasSupport) {
 const MENU_GAP = 6;
 const MENU_MARGIN = 8;
 
-/**
- * Caixa do menu flutuante (pura). Abre abaixo do gatilho; se a altura não
- * couber, abre acima. Se nenhum lado comporta o menu inteiro, limita
- * maxHeight para o DOM rolar. align "end" encosta na direita do gatilho.
- */
 export function floatMenuBox(anchor, size, viewport, align = "end") {
   const spaceBelow = viewport.height - anchor.bottom - MENU_GAP - MENU_MARGIN;
   const spaceAbove = anchor.top - MENU_GAP - MENU_MARGIN;
@@ -163,14 +145,12 @@ export function floatMenuBox(anchor, size, viewport, align = "end") {
   return { top, left, maxHeight: size.height > room ? room : null, placement: below ? "below" : "above" };
 }
 
-/** Faixa da cena no tempo da montagem (puro): "0:00 – 0:21 · 21,3 s". */
 export function sceneRangeLabel(project, scene) {
   const start = sceneMontageStart(project, scene.id);
   const duration = scene.takes.reduce((sum, take) => sum + retainedDuration(take), 0);
   return clock(start) + " – " + clock(start + duration) + " · " + seconds1(duration);
 }
 
-/** Pílula do cabeçalho do texto (puro). */
 export function textoMetaView(sceneCount, running, durationSeconds) {
   if (sceneCount > 0) {
     return { hidden: false, accent: false, text: sceneCount + (sceneCount === 1 ? " cena · " : " cenas · ") + clockPrecise(durationSeconds) };
@@ -178,19 +158,10 @@ export function textoMetaView(sceneCount, running, durationSeconds) {
   return { hidden: !running, accent: true, text: "Transcrição parcial" };
 }
 
-/**
- * Chave da ocorrência editorial selecionada (mesma serialização do contexto):
- * cena/take/palavra; zona omitida usa takeId "" (R3).
- */
 export function selectionKey(sceneId, takeId, wordId) {
   return sceneId + "\0" + takeId + "\0" + wordId;
 }
 
-/**
- * Takes e zonas omitidas que a seleção cita, como `cena\0take` (zona: take
- * ""). Quem percorre o projeto pula o resto: o custo segue a seleção, não o
- * tamanho do projeto.
- */
 function citedOf(selection) {
   const cited = new Set();
   for (const key of selection || []) {
@@ -200,12 +171,6 @@ function citedOf(selection) {
   return cited;
 }
 
-/**
- * Novo conjunto de seleção sem as ocorrências que saíram do catálogo (puro;
- * ex.: correção alinhada). Inclui as zonas omitidas, que são selecionáveis
- * para o menu ouvir/incluir. Só confere os takes e zonas que a seleção cita:
- * seleção vazia sai na hora, e o custo não cresce com o projeto inteiro.
- */
 export function pruneSelection(p, selection) {
   const next = new Set();
   if (!selection || selection.size === 0) return next;
@@ -231,10 +196,6 @@ export function pruneSelection(p, selection) {
   return next;
 }
 
-/**
- * Visita, na ordem do documento, as ocorrências dos takes citados e das
- * zonas omitidas citadas; zona citada também traz os takes da cena dela.
- */
 function eachCited(project, cited, visit) {
   for (const scene of project.scenes) {
     const zone = cited.has(scene.id + "\0");
@@ -249,18 +210,6 @@ function eachCited(project, cited, visit) {
   }
 }
 
-/**
- * Seleção depois de um catálogo novo (pura; studio). A ocorrência que segue
- * no catálogo fica; as que sumiram dão lugar às palavras novas dentro do
- * envelope de mídia delas (do menor início ao maior fim, por grupo e
- * Mídia): no mesmo take (o alinhamento de uma correção troca os IDs do
- * intervalo, e pode pôr palavra numa pausa) ou, se estavam numa zona
- * omitida, na zona ou num take da mesma cena (Incluir leva a palavra para um
- * take). A seleção é contígua, então o envelope não abre buraco. Sem take ou
- * cena equivalente, cai. Palavra que já existia fora da seleção não entra,
- * só as cenas citadas são percorridas, e o resultado sai na ordem do
- * documento.
- */
 export function reconcileSelection(previous, next, selection) {
   const out = new Set();
   if (!selection || selection.size === 0) return out;
@@ -273,7 +222,6 @@ export function reconcileSelection(previous, next, selection) {
   eachCited(next, cited, (key, word, sourceId) => after.push({ key, word, sourceId }));
   const present = new Set(after.map((entry) => entry.key));
   const group = (key) => key.slice(0, key.lastIndexOf("\0"));
-  // Envelope do que sumiu, por grupo (take ou zona) e Mídia.
   const gone = new Map();
   for (const key of selection) {
     const old = before.get(key);
@@ -301,10 +249,6 @@ export function reconcileSelection(previous, next, selection) {
   return out;
 }
 
-/**
- * Ocorrências de take sob uma correção ainda alinhando (pura): o texto
- * original segue valendo até o alinhamento terminar em segundo plano.
- */
 export function aligningKeys(project) {
   const keys = new Set();
   const pending = (project?.corrections || []).filter((item) => item.status === "pending");
@@ -333,11 +277,6 @@ export function correctionNotice(project, sourceId, start, end) {
   return failed ? { status: "error", error: failed.error || "falha no alinhamento" } : null;
 }
 
-/**
- * Grupo de um mesmo trecho para as ações por palavra (puro): um único
- * take — ou uma única zona omitida (take null + sourceId, para incluir).
- * Vários grupos → null (o chamador avisa para refinar a seleção).
- */
 export function selectedTake(project, selection) {
   const groups = new Map();
   const cited = citedOf(selection);
@@ -373,7 +312,6 @@ export function selectedTake(project, selection) {
   return groups.size === 1 ? groups.values().next().value : null;
 }
 
-/** Início da cena na montagem (soma das falas retidas das anteriores). */
 export function sceneMontageStart(project, sceneId) {
   let cursor = 0;
   for (const scene of project.scenes) {
@@ -383,7 +321,6 @@ export function sceneMontageStart(project, sceneId) {
   return cursor;
 }
 
-/** Instante do apoio na montagem: início da cena + offset em frames. */
 export function supportMontageStart(project, scene, support) {
   const fps = project.assembly.fps.num / project.assembly.fps.den;
   return sceneMontageStart(project, scene.id) + support.offsetFrames / fps;
@@ -398,12 +335,6 @@ export function needsEmptyGuide(p) {
   return p.assembly.sources.length === 0;
 }
 
-/**
- * Assinatura visual do documento central (pura): modo + ids/textos/flags de
- * palavra. Metadados (revisão, prévia, seleção) NÃO entram — um `set` de
- * projeto que só atualiza a prévia gera a mesma assinatura e o render pode
- * pular o rebuild, preservando scroll/foco/reprodução.
- */
 export function docSignature(p) {
   if (!p || needsEmptyGuide(p)) return "empty";
   if (p.scenes.length === 0) {
@@ -420,16 +351,12 @@ export function docSignature(p) {
         + (word.removed ? "-r" : "") + (word.protected ? "-p" : "") + (word.corrected ? "-c" : ""),
       ).join(";"),
     ).join("|")
-    // Apoios fazem parte da assinatura: troca de apoio muda scene.support
-    // sem tocar palavras — sem isso o chip continuaria exibindo o antigo.
     + ":s" + (scene.support || []).map((entry) =>
       entry.visualId + "@" + entry.offsetFrames + "+" + entry.durationFrames,
     ).join(",") + JSON.stringify([scene.objective, scene.rationale, scene.gaps, scene.takes]),
   ).join("||");
 }
 
-// Metadados compartilhados; o catálogo omitido só entra na assinatura local
-// das zonas abertas. Fechadas, elas dependem apenas da contagem.
 const sourceSignatures = new WeakMap();
 function sourceDocSignature(p) {
   const deps = [p.assembly.sources, p.assembly.fps, p.analyses, p.corrections];
@@ -442,7 +369,6 @@ function sourceDocSignature(p) {
   return signature;
 }
 
-/** Rótulo pt-BR de um token do accept do filePicker (puro). */
 export function acceptLabel(token) {
   const map = { "video/*": "vídeo", "audio/*": "áudio", "image/*": "imagem" };
   return map[token] || token;
@@ -481,8 +407,6 @@ export function emptyGuideHtml(accept) {
     + "</ol></section>";
 }
 
-/* ---- Render (os dois documentos do spec, portados do bootstrap) ---- */
-
 function esc(text) {
   return String(text).replace(/[&<>"']/g, (ch) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -494,7 +418,6 @@ function sourceName(p, id) {
   return found ? found.name : id;
 }
 
-/** Nome da fonte de um trecho visual: visualId → span na análise → fonte. */
 function visualSourceName(p, visualId) {
   for (const analysis of p.analyses || []) {
     const span = (analysis.visual || []).find((item) => item.id === visualId);
@@ -503,7 +426,6 @@ function visualSourceName(p, visualId) {
   return visualId;
 }
 
-/** Etapas em que o usuário já está trabalhando: a transcrição não troca o foco. */
 const ACTIVE_EDIT_STAGES = new Set(["edicao", "revisao", "entrega"]);
 
 function projectWithWords(project) {
@@ -511,7 +433,6 @@ function projectWithWords(project) {
   return Array.isArray(project.corrections) ? project : { ...project, corrections: [] };
 }
 
-/** Fontes incluídas que já têm palavras no documento (ordem da montagem). */
 function sourcesWithTranscript(project) {
   const safe = projectWithWords(project);
   if (!safe) return [];
@@ -523,16 +444,10 @@ function sourcesWithTranscript(project) {
   });
 }
 
-/** Status da análise por fonte, em português (o enum do servidor não vai para a tela). */
 export function analysisStatusLabel(status) {
   return { ready: "transcrita", partial: "parcial", error: "com erro" }[status] || "na fila";
 }
 
-/**
- * Documento da transcrição (antes da proposta de cenas). Enquanto a
- * preparação roda, a pílula "Transcrição parcial" do cabeçalho avisa.
- * Cada fonte entra com as palavras dela assim que essa fonte é salva.
- */
 export function transcriptHtml(project) {
   let html = "";
   for (const source of project.assembly.sources) {
@@ -612,8 +527,6 @@ function renderScene(p, scene, index, selection) {
   html += '<div class="scene-body">';
   if (scene.rationale) html += '<p class="scene-note">' + esc(scene.rationale) + "</p>";
   for (const gap of scene.gaps) html += '<p class="scene-gap">Lacuna: ' + esc(gap) + "</p>";
-  // Âncoras de apoio: índice plano da primeira palavra com tempo de
-  // montagem >= início do apoio; sem palavra depois, cai no fim da cena.
   const flat = [];
   for (const take of scene.takes) {
     for (const word of takeWords(p, scene, take)) {
@@ -644,8 +557,6 @@ function renderScene(p, scene, index, selection) {
       + esc(take.start.toFixed(1).replace(".", ",")) + "–" + esc(take.end.toFixed(1).replace(".", ",")) + " s</span></div>";
   }
   html += chipAt(pos) + "</div>";
-  // Zonas omitidas: resumo com "Incluir trecho" (inclui tudo de uma vez) e
-  // o texto recolhido; palavra a palavra continua no menu ouvir/incluir.
   for (const source of p.assembly.sources) {
     const count = omittedWordCount(p, scene, source.id);
     if (!count) continue;
@@ -673,9 +584,6 @@ function renderCenter(p) {
   dropzone.hidden = true;
   const scroller = texto;
   const top = scroller ? scroller.scrollTop : 0;
-  // Coluna de leitura: o documento (transcrição ou prosa) inteiro dentro do
-  // wrapper .measure; os gestos continuam no #texto, então trocar os filhos
-  // não afeta a delegação.
   texto.innerHTML = '<div class="measure">'
     + transcriptHtml(p)
     + "</div>";
@@ -689,7 +597,6 @@ function wordIndex(root) {
   return wordIndexes.get(root);
 }
 
-/** O índice contém apenas as ocorrências montadas, atualizado por região. */
 function indexWords(root, region, add) {
   const { buttons } = wordIndex(root);
   for (const btn of region.querySelectorAll("button.word")) {
@@ -699,7 +606,6 @@ function indexWords(root, region, add) {
   }
 }
 
-/** Atualiza só as ocorrências cuja marca mudou, sem varrer o documento. */
 function paintSelection(root, selection) {
   const index = wordIndex(root);
   for (const key of index.selected) {
@@ -711,12 +617,6 @@ function paintSelection(root, selection) {
   index.selected = new Set(selection);
 }
 
-/**
- * Cascas permanentes mantêm os ids usados pelo rail e pela faixa. Só a cena
- * visível e suas vizinhas têm conteúdo; ao sair, sua altura medida ocupa o
- * lugar do texto. A seleção continua sendo a mesma Set do estado, inclusive
- * para ocorrências que estão temporariamente fora do DOM.
- */
 function sceneDocument(root, selection, didPaint) {
   const measure = document.createElement("div");
   measure.className = "measure";
@@ -798,8 +698,6 @@ function sceneDocument(root, selection, didPaint) {
     entry.el.replaceChildren();
     entry.el.dataset.sceneMounted = "false";
     entry.mounted = false;
-    // A assinatura pode conter o catálogo omitido inteiro. A remontagem
-    // recalcula esse valor, então não retenha sua cópia fora do DOM.
     entry.signature = null;
   }
 
@@ -813,7 +711,6 @@ function sceneDocument(root, selection, didPaint) {
       return root.clientHeight > 0 && rect.bottom > viewport.top && rect.top < viewport.bottom;
     });
     const wanted = new Set();
-    // Região escondida ou ainda sem layout: começa com duas cenas.
     for (const entry of visible.length ? visible : entries.slice(0, 1)) {
       for (let i = Math.max(0, entry.index - 1); i <= Math.min(entries.length - 1, entry.index + 1); i += 1) wanted.add(entries[i]);
     }
@@ -822,7 +719,6 @@ function sceneDocument(root, selection, didPaint) {
       for (let i = Math.max(0, forced.index - 1); i <= Math.min(entries.length - 1, forced.index + 1); i += 1) wanted.add(entries[i]);
     }
     for (const entry of entries) {
-      // Foco de teclado não desaparece quando a pessoa rola com o ponteiro.
       if (entry.scene.id === restoringFocusScene
         || (entry.mounted && entry.el.contains(document.activeElement))) wanted.add(entry);
       if (wanted.has(entry)) {
@@ -872,7 +768,6 @@ function sceneDocument(root, selection, didPaint) {
   }
 
   root.addEventListener("scroll", onScroll, { passive: true });
-  // toggle não propaga; a captura permite delegar também aos details novos.
   root.addEventListener("toggle", onToggle, true);
   window.addEventListener("resize", schedule);
   const observer = typeof ResizeObserver === "function" ? new ResizeObserver(schedule) : null;
@@ -883,8 +778,6 @@ function sceneDocument(root, selection, didPaint) {
     update(p) {
       const saved = anchor();
       const top = root.scrollTop;
-      // insertBefore pode desfocar o subtree no navegador. Capture antes de
-      // reordenar as cascas, inclusive para mover cena e desfazer.
       const active = document.activeElement;
       const focused = root.contains(active) && active?.dataset?.wordId !== undefined
         ? { scene: active.dataset.scene,
@@ -930,10 +823,6 @@ function sceneDocument(root, selection, didPaint) {
       forcedScene = sceneId;
       refresh();
     },
-    /**
-     * Monta a cena da ocorrência (e abre a zona omitida dela, pelo mesmo
-     * preenchimento do "Ver o texto") e rola até a palavra. Devolve o botão.
-     */
     reveal(key, sourceId = null) {
       const sceneId = key.split("\0")[0];
       const entry = entries.find((item) => item.scene.id === sceneId);
@@ -945,7 +834,6 @@ function sceneDocument(root, selection, didPaint) {
           ? [...entry.el.querySelectorAll("details[data-omitted-source]")].find((item) => item.dataset.omittedSource === sourceId)
           : null;
         sources.add(sourceId);
-        // Desmontada, a zona abre no mount(); montada, abre aqui (o toggle nativo chega depois e não refaz).
         if (details) {
           details.open = true;
           fillOmitted(details, entry.scene);
@@ -958,7 +846,6 @@ function sceneDocument(root, selection, didPaint) {
       btn?.scrollIntoView?.({ block: "center", inline: "nearest" });
       return btn;
     },
-    /** Ordem do documento inteiro, inclusive cenas fora do DOM e omitidos abertos. */
     keys() {
       const keys = [];
       for (const { scene } of entries) {
@@ -985,10 +872,6 @@ function sceneDocument(root, selection, didPaint) {
   };
 }
 
-/**
- * Ocorrências selecionadas com fonte e tempos (para "ouvir" atravessar
- * takes; as ações de corte exigem selectedTake de grupo único).
- */
 function collectSelected(project, selection) {
   const out = [];
   for (const scene of project.scenes) {
@@ -1055,7 +938,6 @@ export function listenTarget(project, selection) {
   };
 }
 
-/** Bandeiras da seleção no formato que menuActionsFor entende (pura). */
 export function selectedFlags(project, selection) {
   const flags = [];
   const cited = citedOf(selection);
@@ -1089,7 +971,6 @@ const WORD_ACTION_LABEL = {
   include: "Incluindo trecho…",
 };
 
-/** Limiar de arraste: até 6px é clique; além disso, intervalo âncora/foco. */
 const DRAG_PX = 6;
 
 /**
@@ -1138,17 +1019,6 @@ export async function deleteScene({ state, api, confirm }, sceneId) {
   return true;
 }
 
-/**
- * Monta a região do texto: renderiza os documentos e instala os gestos
- * Clique em mantida seleciona e busca; riscado restaura na hora; arraste
- * seleciona um intervalo e abre o menu. Setas navegam, Shift estende, e
- * Enter/Shift+F10 abrem ações; cabeçalho move/exclui a cena (excluir
- * pergunta antes, por `confirm`).
- * `ui: "studio"`: clique só seleciona, inclusive em palavra cortada; as
- * ações saem da barra da seleção, e um catálogo novo reconcilia a seleção
- * pelo intervalo de mídia (reconcileSelection). A busca (studio-busca.js)
- * chega pela chave "busca" do estado.
- */
 export function mountTexto({ state, api, player, ui = "legacy", confirm: confirmAction = (message) => window.confirm(message) }) {
   const studio = ui === "studio";
   const root = () => document.getElementById("texto");
@@ -1159,8 +1029,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
   let selectionAnchor = null;
   let selectionFocus = null;
   const tabWords = new Map();
-  // Studio: catálogo anterior (reconciliação), marcas por classe sobre as
-  // ocorrências (busca, alinhando) e o estado da barra da seleção.
   let lastProject = state.get("project") ?? null;
   const marks = new Map();
   const painted = new Map();
@@ -1170,7 +1038,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
   let barSignature = null;
   let barFrame = null;
   let barModelFor = { project: null, keys: null, model: null };
-  // Palavra onde Enter abriu a barra, e o tamanho medido da barra (só muda com o conteúdo).
   let barAnchorKey = null;
   let barSize = null;
 
@@ -1184,7 +1051,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
   });
   const wordForKey = (key) => wordsInDocument().find((btn) => wordKey(btn) === key);
 
-  /** Posição editorial independente dos IDs que o alinhamento substitui. */
   function focusSnapshot(btn) {
     if (!btn) return null;
     return {
@@ -1199,14 +1065,12 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     const words = visibleWords();
     const block = words.filter((btn) => blockKey(btn) === snapshot.block);
     return words.find((btn) => wordKey(btn) === snapshot.key)
-      // Incluir muda a ocorrência de omitido para take, mantendo a palavra.
       || words.find((btn) => btn.dataset.scene === snapshot.scene && btn.dataset.wordId === snapshot.word)
       || block[Math.min(snapshot.offset, block.length - 1)]
       || words.find((btn) => btn.dataset.scene === snapshot.scene)
       || words[Math.max(0, Math.min(snapshot.visibleIndex, words.length - 1))];
   }
 
-  /** Um ponto de Tab por parágrafo; a palavra visitada sobrevive ao render. */
   function paintWordTabs(focused = null) {
     for (const block of root()?.querySelectorAll(".prose") || []) {
       const words = [...block.querySelectorAll("button.word")];
@@ -1222,10 +1086,8 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     }
   }
 
-  // A virtualização tira cenas do DOM; o intervalo segue a ordem editorial inteira.
   const documentKeys = () => prose ? prose.keys() : visibleWords().map(wordKey);
 
-  /** Mesmo intervalo para ponteiro e teclado, sem buracos entre linhas. */
   function selectWord(btn, extend = false, anchor = null) {
     const keys = documentKeys();
     const key = wordKey(btn);
@@ -1251,9 +1113,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     paintMeta(p);
     if (sig === lastSig) {
       const el = root();
-      // Mesmo conteúdo visível pode trazer um catálogo omitido mais recente.
-      // Atualiza a foto e só as regiões cuja assinatura local mudou. Realinhar
-      // omitidos abertos troca IDs sem mudar a assinatura: o foco segue a posição.
       const active = document.activeElement;
       const focused = active?.dataset?.wordId !== undefined && el?.contains(active) ? active : null;
       const snapshot = focused ? focusSnapshot(focused) : null;
@@ -1274,9 +1133,7 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     if (el && !needsEmptyGuide(p) && p.scenes.length > 0) {
       const dropzone = document.getElementById("dropzone");
       if (dropzone) dropzone.hidden = true;
-      // As zonas omitidas abertas ficam no estado do documento, por cena.
       if (!prose) prose = sceneDocument(el, selection, () => {
-        // Cenas e omitidos montados fora do render também ganham um ponto de Tab.
         paintWordTabs(document.activeElement);
         paintCurrentScene();
         paintPlayhead(state.get("playhead"));
@@ -1331,12 +1188,10 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     if (el) paintSelection(el, next);
   }
 
-  /** "Ouvir": a fonte original com 0.7s de contexto (fragmento #t=ini,fim). */
   function listenSelection() {
     const p = state.get("project");
     if (!p) return;
     if (studio) {
-      // Studio: seleção entre trechos ouve a montagem, como a pessoa vê na sequência.
       const target = listenTarget(p, selection());
       if (target?.kind === "montagem") player.playMontage(target.start, target.end);
       else if (target) player.playOriginal(target.sourceId, Math.max(0, target.start - LISTEN_PAD), target.end);
@@ -1387,7 +1242,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
       api.notifyError("Selecione palavras de um mesmo trecho.");
       return;
     }
-    // Na barra do studio, seleção mista envia só as ocorrências a que a ação se aplica.
     const targets = studio ? barActionWords(ordered, action).map((word) => word.id) : wordIds;
     if (!targets.length) return;
     await api.call("project/edit", {
@@ -1400,9 +1254,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     });
   }
 
-  /** "Corrigir": mesmo POST da antiga barra global, com o texto do campo inline. */
-  // Ajuste localizado de fala (#64): seleção explícita da fala + pedido;
-  // a comparação mostra cortes e o impacto de duração antes de aplicar.
   const speechDialog = document.createElement("dialog");
   speechDialog.id = "speechDialog";
   speechDialog.innerHTML = '<h1>Ajustar fala</h1>'
@@ -1500,7 +1351,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     if (res.ok) { paintSpeechDiff(null); }
   };
 
-  /** Banner de proposta pendente no topo do texto (sobrevive a reload). */
   function paintProposalBanner(p, proposal) {
     const el = root();
     if (!el) return;
@@ -1520,8 +1370,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     paintProposalBanner(state.get("project"), proposal);
   });
 
-  // Troca localizada de apoio (#65): diálogo lista os apoios da cena e os
-  // candidatos com origem + evidência; aceitar aplica só a troca escolhida.
   const supportDialog = document.createElement("dialog");
   supportDialog.id = "supportDialog";
   supportDialog.innerHTML = '<h1>Trocar apoio</h1>'
@@ -1581,8 +1429,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
         }),
         label: "Trocando apoio…",
       });
-      // Troca aplicada: a proposta some e a lista de candidatos ficaria
-      // velha — fecha o diálogo; os chips já repintam pela assinatura.
       supportDialog.close();
     } else if (reject) {
       const proposal = state.get("supportSwap");
@@ -1596,7 +1442,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     }
   });
 
-  /** Preenche candidatos/gap da proposta de troca no diálogo. */
   function paintSupportSwap(proposal) {
     if (!supportDialog.open) return;
     const list = supportDialog.querySelector("#supportCandidates");
@@ -1618,7 +1463,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
   }
   state.subscribe("supportSwap", paintSupportSwap);
 
-  /** Envia a correção da seleção; devolve a resposta (ou null, sem envio). */
   async function sendCorrection(text) {
     const p = state.get("project");
     if (!p) return null;
@@ -1652,12 +1496,9 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
   async function submitCorrection(text) {
     const closeSubmittedMenu = closeMenu;
     const res = await sendCorrection(text);
-    // O alinhamento conclui em background; a assinatura de "project"
-    // retoma o render e o bootstrap (page.js) retoma o polling (V3).
     if (res?.ok && closeMenu === closeSubmittedMenu && closeMenu) closeMenu();
   }
 
-  /** Expande o campo inline de correção dentro do próprio menu flutuante. */
   function openCorrectForm(menu, btn) {
     const again = menu.querySelector(".texto-correct input");
     if (again) {
@@ -1679,7 +1520,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     correctionMenu = menu;
     input.focus();
     const send = singleFlight(() => submitCorrection(input.value.trim()).catch(() => {
-      // api.call já apresenta o erro; o formulário conserva a correção para tentar de novo.
     }), (busy) => { input.disabled = busy; apply.disabled = busy; });
     form.onsubmit = (ev) => {
       ev.preventDefault();
@@ -1687,7 +1527,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     };
   }
 
-  /** Mede o menu já no documento e o coloca onde cabe. */
   function placeFloatMenu(menu, anchor, align) {
     menu.style.top = "0px";
     menu.style.left = "0px";
@@ -1708,7 +1547,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     }
   }
 
-  /** Liga um menu flutuante ao documento: fora ou Escape fecham, foco no primeiro item. */
   function attachMenu(menu, trigger, anchor, align) {
     const returnTo = trigger || (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     const returnSnapshot = focusSnapshot(returnTo?.dataset.wordId !== undefined ? returnTo : wordForKey(selectionFocus));
@@ -1726,7 +1564,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
         closeMenu({ keyboard: true });
         return;
       }
-      // O campo de correção conserva setas e atalhos nativos de edição.
       if (!menu.contains(ev.target) || ev.target.closest("input,textarea,select")) return;
       if (ev.key === "Tab" && !correctionMenu) {
         if (closeMenu) closeMenu({ keyboard: true });
@@ -1750,8 +1587,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
       document.removeEventListener("keydown", onKey);
       menu.remove();
       if (trigger?.isConnected) trigger.setAttribute("aria-expanded", "false");
-      // Pelo teclado, o foco volta ao acionador mesmo se a rolagem desmontou sua
-      // cena. Fechar por clique ou atualização não arrasta a leitura de volta.
       const sceneMenu = returnTo?.dataset.sceneMenu;
       const sceneId = sceneMenu ?? returnTo?.dataset.scene ?? returnSnapshot?.scene;
       const remount = keyboard && returnTo && !returnTo.isConnected && sceneId;
@@ -1799,7 +1634,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     attachMenu(menu, btn, rect, "end");
   }
 
-  /** "Incluir trecho": seleciona a zona omitida inteira e inclui (mesmo POST do menu). */
   function includeZone(sceneId, sourceId) {
     const p = state.get("project");
     const scene = p?.scenes.find((item) => item.id === sceneId);
@@ -1847,7 +1681,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
       if (item.danger) btn.className = "danger";
       btn.setAttribute("role", "menuitem");
       if (item.action === "corrigir") {
-        // Corrigir expande o campo inline no próprio menu (sem fechar).
         btn.setAttribute("aria-haspopup", "dialog");
         btn.onclick = () => openCorrectForm(menu, btn);
       } else {
@@ -1877,7 +1710,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
       await deleteScene({ state, api, confirm: confirmAction }, scene);
       return;
     }
-    // No studio, mover pelo menu é a mesma ordem inteira do arraste da faixa.
     if (studio) {
       const ids = p.scenes.map((item) => item.id);
       const ordem = ordemMovida(ids, scene, ids.indexOf(scene) + (sceneAction === "up" ? -1 : 1));
@@ -1934,14 +1766,11 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     }
     const chip = ev.target.closest(".chip-apoio");
     if (chip && el.contains(chip)) {
-      // Chip é localizador, não alça: seleciona a cena (o contexto opera
-      // sobre ela e o pedido NL muda o apoio); sem seek e sem edição.
       selectScene(chip.dataset.scene, Number(chip.dataset.support));
       return;
     }
     const btn = ev.target.closest("button.word");
     if (!btn || !el.contains(btn)) return;
-    // Ativação assistiva sem ponteiro tem o mesmo caminho de Enter.
     if (ev.detail === 0) {
       if (!selection().has(wordKey(btn))) selectWord(btn);
       if (studio) focusBar(btn);
@@ -1951,17 +1780,14 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     selectWord(btn, ev.shiftKey);
     if (ev.shiftKey) return;
     if (studio && btn.classList.contains("riscado")) {
-      // Studio: selecionar nunca muta. Restaurar sai da barra da seleção.
       return;
     }
     if (studio && btn.dataset.take === "") return;
     if (btn.dataset.take === "") {
-      // Zona omitida fora da montagem: clique seleciona e abre o menu.
       openSelectionMenu(btn.getBoundingClientRect(), btn);
       return;
     }
     if (btn.classList.contains("riscado")) {
-      // Clique em cortado restaura na hora, sem seek (spec, Interação 3).
       const found = findWord(btn);
       if (!found) return;
       void api.call("project/edit", {
@@ -1979,7 +1805,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
       });
       return;
     }
-    // Clique em mantida posiciona a seleção e busca na montagem.
     const found = findWord(btn);
     if (!found) return;
     const t = montageTimeOfWord(state.get("project"), found.scene.id, found.take.id, found.word);
@@ -1992,8 +1817,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
 
   function onPointerDown(ev) {
     if (ev.pointerType === "mouse" && ev.button !== 0) return;
-    // Um arraste anterior pode ter terminado fora do #texto (sem click para
-    // consumir a supressão): todo gesto novo começa sem supressão pendente.
     suppressClick = false;
     const word = ev.target.closest("button.word");
     if (!word && ev.target.closest("button,summary,input,textarea,select")) return;
@@ -2014,7 +1837,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
   function onPointerMove(ev) {
     if (!drag || (!drag.moved && Math.hypot(ev.clientX - drag.x, ev.clientY - drag.y) <= DRAG_PX)) return;
     const start = drag.word || nearestWord(drag.x, drag.y);
-    // Touch usa captura implícita: event.target pode continuar na âncora.
     const target = document.elementFromPoint
       ? document.elementFromPoint(ev.clientX, ev.clientY)?.closest("button.word")
       : ev.target.closest("button.word");
@@ -2038,7 +1860,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     const end = wordForKey(selectionFocus);
     if (end) {
       end.focus();
-      // No studio a barra já acompanha a seleção; o foco fica no texto.
       if (!studio) openSelectionMenu(end.getBoundingClientRect(), end);
     }
   }
@@ -2068,7 +1889,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
       const direction = ev.key === "ArrowUp" ? -1 : 1;
       const rows = words.map((word) => ({ word, rect: word.getBoundingClientRect() }))
         .filter((item) => direction * ((item.rect.top + item.rect.bottom) / 2 - y) > rect.height / 2);
-      // Primeira linha visual na direção escolhida, palavra mais perto de x.
       rows.sort((a, b) => direction * (a.rect.top - b.rect.top));
       const row = rows[0]?.rect;
       next = row ? rows.filter((item) => Math.abs(item.rect.top - row.top) < row.height / 2)
@@ -2107,14 +1927,10 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     const pruned = studio ? reconcileSelection(previous, p, selection()) : pruneSelection(p, selection());
     const lost = !sameKeys(pruned, selection());
     const sig = docSignature(p);
-    // Reconciliação de conflito pode mudar outra parte do documento. Enquanto
-    // as palavras seguem válidas, a correção digitada fica disponível para retry.
     if (closeMenu && (lost || (sig !== lastSig && !correctionMenu))) closeMenu();
     if (studio) {
       marks.set("alinhando", aligningKeys(p));
       if (lost) {
-        // As pontas que sumiram passam às do intervalo reconciliado, na mesma
-        // direção: seleção feita de trás para frente segue estendendo pela frente.
         const old = [...selection()];
         const from = old.indexOf(selectionAnchor);
         const to = old.indexOf(selectionFocus);
@@ -2136,9 +1952,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     scheduleBar();
   });
 
-  /* ---- Studio: marcas, barra da seleção e busca ---- */
-
-  /** Marcas por classe: só as ocorrências montadas, repintadas a cada cena montada. */
   function paintMarks() {
     const el = root();
     if (!el || !marks.size) return;
@@ -2155,7 +1968,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     }
   }
 
-  // Em #center: some com o texto fora da Edição, e position:fixed a tira do fluxo.
   const bar = studio ? document.createElement("div") : null;
   if (bar) {
     bar.className = "texto-barra float-menu";
@@ -2169,7 +1981,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     (document.getElementById("center") || document.body).appendChild(bar);
   }
 
-  /** O que a barra mostra para a seleção atual; recalcula só quando projeto ou seleção mudam. */
   function barModel() {
     const p = state.get("project");
     const keys = selection();
@@ -2195,19 +2006,12 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     return { text: "", warn: false };
   }
 
-  /** Pontas preferidas da barra: a palavra do Enter, o foco da seleção e a última selecionada. */
   function anchorKeys(keys) {
     return [barAnchorKey, selectionFocus, [...keys].at(-1)].filter((key) => key != null && keys.has(key));
   }
 
-  /**
-   * Onde a barra se ancora: a primeira ponta preferida montada e visível
-   * dentro do #texto; sem nenhuma, a primeira palavra selecionada visível
-   * (seleção de cena ou de zona inteira não tem foco).
-   */
   function barAnchor(el, keys) {
     const box = el.getBoundingClientRect();
-    // Empilhada (≤900 px) a página rola: a parte visível é o #texto dentro da janela.
     const bounds = { left: box.left, right: box.right, width: box.width,
       top: Math.max(box.top, 0), bottom: Math.min(box.bottom, window.innerHeight || box.bottom) };
     const { buttons } = wordIndex(el);
@@ -2224,7 +2028,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     return null;
   }
 
-  /** Repinta o conteúdo da barra quando ele muda; diz se mudou (então é preciso medir de novo). */
   function renderBar(model) {
     if (barForm && !sameKeys(barForm, selection())) barForm = null;
     const status = barStatus(model);
@@ -2242,7 +2045,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
       btn.dataset.barAction = item.action;
       if (item.danger) btn.className = "danger";
       if (item.action === "corrigir") btn.setAttribute("aria-expanded", String(!!barForm));
-      // Em voo, aria-disabled: desabilitar o botão com foco jogaria o foco no body.
       if (barBusy && item.action !== "ouvir") btn.setAttribute("aria-disabled", "true");
       btn.setAttribute("tabindex", "-1");
       return btn;
@@ -2259,11 +2061,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     return true;
   }
 
-  /**
-   * Mostra, preenche e posiciona a barra; sem seleção visível na Edição, some.
-   * Lê as posições antes de escrever, e só mede a barra quando o conteúdo ou
-   * a largura mudam: rolar com seleção não força layout a cada quadro.
-   */
   function paintBar() {
     barFrame = null;
     if (!bar) return;
@@ -2280,7 +2077,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     const shown = !bar.hidden;
     bar.hidden = false;
     if (changed || !shown || barSize?.maxWidth !== maxWidth) {
-      // Mede fora do caminho e só então coloca, como o menu flutuante.
       bar.style.maxWidth = maxWidth + "px";
       bar.style.top = "0px";
       bar.style.left = "0px";
@@ -2299,10 +2095,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     barFrame = requestAnimationFrame(paintBar);
   }
 
-  /**
-   * Enter, Space e Shift+F10 na palavra: a barra se ancora nela (se está na
-   * seleção) e o foco entra na barra, ou no campo do Corrigir aberto.
-   */
   function focusBar(btn = null) {
     barDismissed = false;
     const key = btn ? wordKey(btn) : null;
@@ -2312,7 +2104,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     (barForm ? bar.querySelector("form input") : bar.querySelector('.barra-acoes [tabindex="0"]'))?.focus();
   }
 
-  /** Devolve o foco à palavra onde a barra se ancora (Esc na barra, fim de uma ação). */
   function focusSelectionWord() {
     const el = root();
     if (!el) return;
@@ -2329,7 +2120,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     if (!model.group?.take) return;
     barForm = selection();
     const input = bar.querySelector("form input");
-    // O campo abre com o texto selecionado, pronto para trocar.
     input.value = model.words.map((word) => word.display || word.text).join(" ");
     barSignature = null;
     paintBar();
@@ -2344,9 +2134,7 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     if (focusCorrect) bar.querySelector('[data-bar-action="corrigir"]')?.focus();
   }
 
-  // Um gesto, uma ação: em voo, a barra não envia outra.
   const barEdit = bar ? singleFlight((action) => runMenuAction(action).catch(() => {
-    // api.call já mostra o erro no status.
   }).finally(() => {
     if (!document.activeElement || document.activeElement === document.body || bar.contains(document.activeElement)) focusSelectionWord();
   }), (busy) => {
@@ -2355,8 +2143,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     paintBar();
   }) : null;
 
-  // O 202 deixa o alinhamento em segundo plano: a barra volta às ações e
-  // mostra o andamento enquanto a correção estiver pendente.
   const barCorrection = bar ? singleFlight(() => {
     const opened = barForm;
     return sendCorrection(bar.querySelector("form input").value.trim()).then((res) => {
@@ -2365,7 +2151,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
         focusSelectionWord();
       }
     }, () => {
-      // api.call já mostra o erro; o campo conserva a correção para tentar de novo.
     });
   }, (busy) => {
     for (const control of bar.querySelectorAll("form input, form button")) control.disabled = busy;
@@ -2410,8 +2195,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
       void barCorrection();
     };
     bar.addEventListener("keydown", onBarKey);
-    // Fora da Edição nada flutua sobre a outra etapa: os menus fecham e a
-    // barra só volta na próxima interação com a seleção.
     state.subscribe("stage", () => {
       if (closeMenu) closeMenu();
       barDismissed = true;
@@ -2419,8 +2202,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
       barSignature = null;
       paintBar();
     });
-    // Busca (studio-busca.js): marcas das ocorrências e a revelação da atual,
-    // inclusive em cena fora da janela virtualizada ou em zona omitida.
     state.subscribe("busca", (busca) => {
       marks.set("busca", new Set(busca?.chaves || []));
       marks.set("busca-omitida", new Set(busca?.omitidas || []));
@@ -2436,7 +2217,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     window.addEventListener("scroll", scheduleBar, { passive: true });
   }
 
-  /** Acende só a palavra sob o playhead: troca duas classes, sem varrer a prosa. */
   function paintPlayhead(playhead) {
     const el = root();
     if (!el || el.hidden) return;
@@ -2466,7 +2246,6 @@ export function mountTexto({ state, api, player, ui = "legacy", confirm: confirm
     document.addEventListener("pointermove", onPointerMove);
     document.addEventListener("pointerup", onPointerUp);
     document.addEventListener("pointercancel", () => { drag = null; });
-    // A barra acompanha a palavra-foco quando o texto rola.
     if (bar) el.addEventListener("scroll", scheduleBar, { passive: true });
   }
   render(state.get("project"));

@@ -35,10 +35,6 @@ async function sourceOf(durationSeconds: number) {
   };
 }
 
-/**
- * Janelas inteiras cobrem o intervalo pedido (senão a lacuna pediria
- * correção); só a janela final, de [60, 60.4), recebe o quadro local [1, end].
- */
 function clientReturning(end: number, sends: { n: number }) {
   return {
     async send(content: unknown[]) {

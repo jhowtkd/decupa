@@ -23,7 +23,6 @@ it("aceita fps 30000/1001 sem arredondar", () => {
   a.fps = { num: 30000, den: 1001 };
   a.tracks[0]!.clips[0]!.durationFrames = 1;
   a.tracks[0]!.clips[0]!.sourceStartSeconds = 0;
-  // 1 frame a 30000/1001 dura 1001/30000 s, bem abaixo dos 3 s da fonte.
   a.tracks[1]!.clips[0]!.durationFrames = 1;
   a.tracks[1]!.clips[0]!.startFrame = 1;
   a.tracks[2]!.clips[0]!.durationFrames = 1;

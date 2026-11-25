@@ -24,7 +24,6 @@ async function waitUntil(label: string, probe: () => Promise<boolean>, timeoutMs
   throw new Error(`timeout waiting for ${label}`);
 }
 
-/** Attach the rejection handler immediately so Windows cannot surface unhandled AbandonedError. */
 function watchAbandoned(run: Promise<unknown>): Promise<unknown> {
   return run.then(
     () => {
@@ -232,7 +231,6 @@ describe("createFileCoordinator", () => {
     await Promise.all([blocker, completedWaiter]);
     expect(getEventListeners(completes.signal, "abort")).toHaveLength(0);
 
-    // Repeat with cancellation while the waiter is polling behind a held slot.
     let releaseAgain!: () => void;
     const heldAgain = new Promise<void>((resolve) => { releaseAgain = resolve; });
     let blockerStarted!: () => void;
@@ -354,8 +352,6 @@ describe("createFileCoordinator", () => {
   it("mantém a ordem de chegada depois de uma espera longa", async () => {
     const root = dir();
     await mkdir(root, { recursive: true });
-    // Lease de 200 ms e espera de 1 s (5 leases, além do limite de 4): com 40 ms
-    // um waiter vivo podia ser tomado por morto numa máquina carregada.
     const coordinator = createFileCoordinator(root, { leaseMs: 200, pollMs: 5 });
     const order: string[] = [];
     const first = coordinator.withSlot({ stage: "rendering" }, () => delay(1_000));
@@ -377,9 +373,6 @@ describe("createFileCoordinator", () => {
   it("waiter deste processo não é descartado por outro mesmo sem renovar a tempo", async () => {
     const root = dir();
     await mkdir(join(root, "slots"), { recursive: true });
-    // A vaga está com outro processo; o relógio falso pula 100 leases sem que o
-    // waiter lento (polling de 1 s) tenha renovado, e a vaga libera. Antes, o
-    // waiter rápido o tomava por morto, regravava a fila sem ele e pegava a vaga.
     await writeFile(join(root, "slots", "0.json"), JSON.stringify({ leaseId: "externo", until: Number.MAX_SAFE_INTEGER }));
     let t = 1_000;
     const order: string[] = [];
@@ -403,8 +396,6 @@ describe("createFileCoordinator", () => {
 
   it("erro transitório ao ler a fila é tentado de novo, sem regravá-la vazia", async () => {
     const root = dir();
-    // Um diretório no lugar do arquivo dá EISDIR, como o EBUSY/EPERM do Windows
-    // durante a troca do arquivo. Ler isso como fila vazia apagava os waiters.
     await mkdir(join(root, "waiters.json"), { recursive: true });
     const coordinator = createFileCoordinator(root, { leaseMs: 200, pollMs: 5 });
     const run = coordinator.withSlot({ stage: "rendering" }, () => "ok");
@@ -509,9 +500,6 @@ describe("createFileCoordinator", () => {
     const clock = { t: 1 };
     const stale = createFileCoordinator(root, { limit: 1, leaseMs: 20, pollMs: 5, now: () => clock.t });
     let published = "";
-    // A execução velha só termina depois que a nova tomou a vaga e rodou:
-    // sem depender de 80 ms de relógio real, que num runner lento passavam
-    // antes de a nova conseguir roubar o lease.
     let freshRan!: () => void;
     const freshTookOver = new Promise<void>((resolve) => { freshRan = resolve; });
     const abandoned = watchAbandoned(stale.run({
@@ -602,7 +590,6 @@ describe("createFileCoordinator", () => {
   it("lote ultrapassado uma vez entra na ordem FIFO e não sofre starvation", async () => {
     const root = dir();
     await mkdir(root, { recursive: true });
-    // Dois clientes independentes exercitam o marcador persistido entre processos.
     const batchClient = createFileCoordinator(root, { limit: 1, pollMs: 5 });
     const interactiveClient = createFileCoordinator(root, { limit: 1, pollMs: 5 });
     const order: string[] = [];
@@ -660,7 +647,6 @@ describe("createFileCoordinator", () => {
     expect(order).toEqual(["interactive-1", "batch", "interactive-2"]);
   });
 
-  /** Se a trava prender, apaga o arquivo para o loop antigo conseguir sair. */
   async function correOuSolta(root: string, windowMs: number): Promise<"done" | "stuck"> {
     const coord = createFileCoordinator(root, { limit: 1, pollMs: 5 });
     const run = coord.run({ id: "tarefa", stage: "speech", build: async () => "ok" });

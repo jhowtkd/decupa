@@ -72,7 +72,7 @@ it.each([401, 403, 429])("inspect HTTP %s mostra causa sem chave e evita repetir
   const result = await runTriage({ ...opts, env: {}, fetchImpl });
   const message = status === 429 ? "visão: cota OpenAI esgotada" : "visão: chave OpenAI recusada";
   expect(result.reviewFlags.map(flag => flag.message)).toEqual([message, message]);
-  expect(inspectCalls).toBe(1); expect(otherCalls).toBe(2); // estrutura e densidade; a segunda unidade não chama de novo
+  expect(inspectCalls).toBe(1); expect(otherCalls).toBe(2);
 });
 
 it("cancelamento de inspect interrompe antes da densidade", async () => {

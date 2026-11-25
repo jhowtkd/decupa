@@ -27,7 +27,6 @@ interface FfprobeOutput {
   streams?: FfprobeStream[];
 }
 
-/** Preserva num/den. "0/0" e lixo viram null. */
 export function parseRate(value: string | undefined): Rate | null {
   if (!value) return null;
   const [num, den] = value.split("/").map(Number);
@@ -35,7 +34,6 @@ export function parseRate(value: string | undefined): Rate | null {
   return { num, den };
 }
 
-/** "25/1" -> 25 · "30000/1001" -> 29.97 */
 function rateToFps(rate: Rate): number {
   return Math.round((rate.num / rate.den) * 100) / 100;
 }
@@ -46,7 +44,6 @@ function isSane(rate: Rate | null): rate is Rate {
   return Number.isFinite(fps) && fps > 0 && fps <= 120;
 }
 
-/** Prefere `r_frame_rate`; cai para `avg_frame_rate` se r ausente/absurdo. */
 export function selectFrameRate(
   rFrameRate: string | undefined,
   avgFrameRate: string | undefined,
@@ -58,12 +55,6 @@ export function selectFrameRate(
   return null;
 }
 
-/**
- * Etiqueta de timecode gravada na mídia: tag do stream de vídeo
- * (`-timecode` do ffmpeg), depois a de qualquer outro stream (a trilha `tmcd`
- * que MOV de câmera/celular carrega à parte) e por fim a tag do container.
- * Lixo/"" viram null — a exportação decide se o valor é legível.
- */
 export function readTimecode(
   video: FfprobeStream | undefined,
   formatTags: Record<string, string | undefined> | undefined,
@@ -75,12 +66,6 @@ export function readTimecode(
   return typeof raw === "string" && raw.trim() !== "" ? raw.trim() : null;
 }
 
-/**
- * Rotação de exibição em graus: `side_data_list` (Display Matrix,
- * `rotation` vira negativo no ffmpeg ≥5) ou a tag legada `rotate`.
- * Valores que não são múltiplos de 90 viram null — meia-rotação
- * arbitrária não muda o formato da entrega.
- */
 export function readRotation(video: FfprobeStream | undefined): number | null {
   const side = video?.side_data_list?.find(
     (item) => item.rotation !== undefined || item.displaymatrix !== undefined,
@@ -95,8 +80,6 @@ export function readRotation(video: FfprobeStream | undefined): number | null {
 export async function probe(path: string): Promise<MediaInfo> {
   let stdout: string;
   try {
-    // Timeout+maxBuffer como em silence.ts: ffprobe travado não pode segurar
-    // o render, e JSON de mídia gigante não pode estourar o default de 1 MiB.
     ({ stdout } = await run("ffprobe", [
       "-v", "error",
       "-print_format", "json",

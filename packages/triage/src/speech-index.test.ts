@@ -63,7 +63,7 @@ describe("parseSpeechIndex", () => {
   });
 
   it("recusa start que não é número, nomeando o campo", () => {
-    const clone = JSON.parse(JSON.stringify(raw)); // clone do fixture: JSON.parse/JSON.stringify
+    const clone = JSON.parse(JSON.stringify(raw));
     clone.units[0].start = "abc";
     expect(() => parseSpeechIndex(clone)).toThrow(/start.*abc/);
   });
@@ -122,7 +122,6 @@ describe("looksLikeDeadAir", () => {
 
 describe("topicSpan", () => {
   it("devolve o menor e o maior index citados por qualquer topic_run", () => {
-    // u003 (index 2) é o menor; u009 (index 8) é o maior
     expect(topicSpan(parseSpeechIndex(raw))).toEqual({ first: 2, last: 8 });
   });
 
@@ -146,7 +145,6 @@ describe("unitsById", () => {
     const index = parseSpeechIndex(raw);
     const byId = unitsById(index);
     expect(byId.size).toBe(index.units.length);
-    // u003 é a primeira unidade do fixture (após a ordenação por `index`)
     expect(byId.get("u003")).toBe(index.units[0]);
   });
 });

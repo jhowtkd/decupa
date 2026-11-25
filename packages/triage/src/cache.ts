@@ -13,18 +13,9 @@ export interface CacheKeyParts {
   unitId?: string;
   framesSha?: string;
   providerId?: string;
-  /** Trecho da triagem em janelas (`<início>-<fim>` em segundos). */
   window?: string;
 }
 
-/**
- * Mandar o vídeo pro modelo custa e demora, e a resposta não é determinística.
- * O cache é o que devolve reprodutibilidade: a mesma entrada dá a mesma
- * decisão, e daqui a seis meses dá para ler o que o modelo disse e por quê.
- *
- * O passe entra na chave para que mudar `--target` re-rode só a densidade.
- * O orçamento de tempo também entra quando o passe é de densidade.
- */
 export function cacheKey(parts: CacheKeyParts): string {
   const elements = [parts.videoSha, parts.indexSha, parts.promptVersion, parts.model, parts.pass];
   if (parts.providerId) elements.push(parts.providerId);

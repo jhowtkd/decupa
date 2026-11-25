@@ -1,4 +1,3 @@
-// tests/redesign-theme.test.ts
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 

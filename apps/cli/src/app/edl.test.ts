@@ -11,7 +11,6 @@ describe("timecode", () => {
   });
 
   it("converte fração de segundo em quadro", () => {
-    // 25,318s × 30 = 759,54 → quadro 760 → 25s + quadro 10
     expect(timecode(25.318, 30)).toBe("00:00:25:10");
   });
 
@@ -21,7 +20,6 @@ describe("timecode", () => {
   });
 
   it("não deixa o quadro chegar ao valor do fps", () => {
-    // 0,999s a 30fps arredonda para 30 quadros, que é 1s exato, não ":30"
     expect(timecode(0.999, 30)).toBe("00:00:01:00");
   });
 });
@@ -33,7 +31,6 @@ describe("buildEdl", () => {
   ];
 
   it("soma o timecode da fonte aos in-points", () => {
-    // 01:00:00:00 a 25 fps são 90000 quadros; o clipe em 1s cai em 01:00:01:00.
     const edl = buildEdl({
       clips: [{ start: 1, end: 2 }],
       fps: 25,
@@ -62,10 +59,6 @@ describe("buildEdl", () => {
   });
 
   it("encadeia o record timecode sem buraco entre eventos", () => {
-    // Números conferidos rodando a conta, não estimados:
-    //   clipe 1: round(28.436×30) − round(25.318×30) = 853 − 760 = 93 quadros
-    //   clipe 2: round(35.141×30) − round(31.956×30) = 1054 − 959 = 95 quadros
-    // O record do evento 2 começa exatamente onde o do evento 1 terminou.
     const linhas = buildEdl({ clips, fps: 30, title: "c" })
       .split("\n").filter((l) => /^\d{3}\s/.test(l));
     expect(linhas[0]).toContain("00:00:00:00 00:00:03:03");
@@ -73,7 +66,6 @@ describe("buildEdl", () => {
   });
 
   it("a duração no record bate com a duração na fonte, quadro a quadro", () => {
-    // Se estes dois divergirem, o Resolve importa com buraco ou sobreposição.
     const linhas = buildEdl({ clips, fps: 30, title: "c" })
       .split("\n").filter((l) => /^\d{3}\s/.test(l));
     const frames = (tc: string) => {
@@ -98,10 +90,6 @@ describe("buildEdl", () => {
   });
 
   it("nomeia o arquivo de origem em cada evento", () => {
-    // `AX` no campo de reel significa "sem reel atribuído": o EDL não diz de
-    // que arquivo os cortes vieram, e o relink na NLE vira apontar na mão.
-    // `* FROM CLIP NAME:` é como o formato carrega isso — o campo de reel tem
-    // 8 caracteres e não cabe nome de arquivo.
     const edl = buildEdl({ clips, fps: 30, title: "c", sourceName: "proxy.mp4" });
     expect(edl.match(/^\* FROM CLIP NAME: proxy\.mp4$/gm)).toHaveLength(2);
   });

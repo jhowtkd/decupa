@@ -123,7 +123,6 @@ it("fragmento menor que um quadro abstém sem apagar o que foi mantido", () => {
 it("canário ritmo mostra tags/Entende e sete tá verbais sem corte automático", async () => {
   const raw = JSON.parse(await readFile(new URL("../../../../../packages/triage/fixtures/ritmo.speech_index.json", import.meta.url), "utf8"));
   const p = fillerProject();
-  // O fixture não contém scores. Alinhamento simulado verifica regras textuais, sem escuta ou qualidade temporal.
   p.assembly.sources[0]!.durationSeconds = 1000;
   p.scenes[0]!.takes[0] = { ...p.scenes[0]!.takes[0]!, start: 0, end: 1000 };
   p.analyses[0]!.speech = raw.units.map((u: { id: string; start: number; end: number; text: string }) => ({ ...u, sourceId: "a" }));

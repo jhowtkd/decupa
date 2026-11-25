@@ -58,7 +58,6 @@ it("runtime close waits for project.json's following ledger write", async () => 
     input: { ...current.input, text: "published before the ledger finishes" },
   }));
   await ledgerEntered;
-  // saveProject publishes project.json before syncProject; the writer is held here.
   const { loadProject } = await import("./store.ts");
   expect((await loadProject(dir)).input.text).toBe("published before the ledger finishes");
 

@@ -17,17 +17,14 @@ export class AbandonedError extends Error {
 export type CoordinatorRunOptions<T> = {
   id: string;
   stage: string;
-  /** Metadado de observação; não participa da identidade nem do single-flight. */
   projectId?: string;
   priority?: TaskPriority;
   signal?: AbortSignal;
-  /** Falhas não são memorizadas: o executor recebe o erro e seguidores podem tentar de novo. */
   build: () => Promise<T> | T;
 };
 
 export type CoordinatorSlotOptions = {
   stage: string;
-  /** Metadado de observação; não participa da identidade nem do single-flight. */
   projectId?: string;
   priority?: TaskPriority;
   signal?: AbortSignal;
@@ -38,7 +35,6 @@ export type FileCoordinatorOptions = {
   leaseMs?: number;
   pollMs?: number;
   now?: () => number;
-  /** Trava sem dono vivo e mais velha que isto é vencida. Padrão: 30 s. */
   staleLockMs?: number;
 };
 
@@ -71,7 +67,6 @@ type Waiter = {
   priority: TaskPriority;
   at: number;
   seenAt: number;
-  /** Já cedeu a vez a uma interação; novas interações passam a respeitar seu FIFO. */
   bypassed?: boolean;
 };
 
@@ -86,13 +81,6 @@ const DEFAULT_LEASE_MS = 30_000;
 const DEFAULT_POLL_MS = 25;
 const DEFAULT_STALE_LOCK_MS = 30_000;
 
-/**
- * Waiters que este processo ainda está atendendo, por pasta de fila. Eles estão
- * vivos por definição: um processo lento (lock disputado, timer atrasado no
- * Windows) não pode ser tomado por morto por outro waiter do mesmo processo e
- * perder o lugar na fila. A expiração por heartbeat continua valendo para os
- * waiters de outros processos.
- */
 const localWaiters = new Map<string, Set<string>>();
 
 function waiterHeartbeatMs(leaseMs: number): number {
@@ -104,7 +92,6 @@ function lockBusy(error: unknown): boolean {
   return code === "EEXIST" || code === "EPERM" || code === "EACCES" || code === "EBUSY" || code === "ENOTEMPTY";
 }
 
-/** PID vivo nesta máquina? EPERM é processo de outro usuário: vivo. */
 function pidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -114,11 +101,6 @@ function pidAlive(pid: number): boolean {
   }
 }
 
-/**
- * A trava guarda `<pid> <host>` de quem a criou. Ela é vencida quando o dono
- * morreu (mesma máquina) ou quando está velha demais para uma seção que dura
- * milissegundos (dono em outra máquina, PID ilegível ou reusado).
- */
 function lockIsStale(content: string, mtimeMs: number, staleMs: number): boolean {
   if (Date.now() - mtimeMs > staleMs) return true;
   const [rawPid, host] = content.trim().split(/\s+/, 2);
@@ -127,11 +109,6 @@ function lockIsStale(content: string, mtimeMs: number, staleMs: number): boolean
   return !pidAlive(pid);
 }
 
-/**
- * O nome do arquivo ainda recebe `.json` e o sufixo temporário de `publishAtomic`,
- * e NAME_MAX é 255 bytes. Um caminho longo como id estouraria esse limite; `=`
- * não sai de `encodeURIComponent`, então o resumo não coincide com um id curto.
- */
 const MAX_ENCODED_TASK_ID = 200;
 
 function taskFileName(id: string): string {
@@ -178,12 +155,6 @@ export function createFileCoordinator(dir: string, opts: FileCoordinatorOptions 
     signal?.addEventListener("abort", onAbort, { once: true });
   });
 
-  /**
-   * Remove a trava de um processo que morreu com ela. Sem isto um `.lock`
-   * órfão travava para sempre toda transcrição seguinte. Confere de novo o
-   * inode e o mtime logo antes de apagar, para não levar a trava nova de
-   * quem acabou de pegá-la.
-   */
   const clearStaleLock = async (): Promise<void> => {
     const before = await stat(paths.lock).catch(() => null);
     if (!before) return;
@@ -220,7 +191,6 @@ export function createFileCoordinator(dir: string, opts: FileCoordinatorOptions 
 
   const taskPath = (id: string): string => join(paths.tasks, taskFileName(id));
 
-  // Tarefas gravadas antes do limite continuam no nome sem resumo; perdê-las refaria a transcrição.
   const readTask = async (id: string): Promise<TaskRecord | null> => {
     for (const path of new Set([taskPath(id), join(paths.tasks, `${encodeURIComponent(id)}.json`)])) {
       const inspection = await inspectArtifact(path);
@@ -237,11 +207,6 @@ export function createFileCoordinator(dir: string, opts: FileCoordinatorOptions 
   const liveHere = localWaiters.get(resolve(dir)) ?? new Set<string>();
   localWaiters.set(resolve(dir), liveHere);
 
-  /**
-   * Só ENOENT é fila vazia. Outro erro de leitura (EBUSY/EPERM do Windows
-   * durante a troca do arquivo) é tentado de novo: devolver [] faria quem leu
-   * regravar a fila só consigo e apagar os demais waiters.
-   */
   const readWaitersText = async (): Promise<string | null> => {
     for (let attempt = 0; ; attempt += 1) {
       try {
@@ -263,8 +228,6 @@ export function createFileCoordinator(dir: string, opts: FileCoordinatorOptions 
       return raw
         .map((waiter) => ({
           ...waiter,
-          // Waiters antigos não tinham heartbeat; o instante de entrada é o
-          // único sinal disponível para lê-los sem quebrar a fila existente.
           seenAt: Number.isFinite(waiter.seenAt) ? waiter.seenAt : waiter.at,
         }))
         .filter((waiter) => waiter.seenAt >= cutoff || liveHere.has(waiter.waiterId));
@@ -304,9 +267,6 @@ export function createFileCoordinator(dir: string, opts: FileCoordinatorOptions 
   };
 
   const afterClaim = (waiters: Waiter[], claimed: Waiter): Waiter[] => {
-    // A preferência interativa vale uma ultrapassagem. O marcador fica em
-    // disco para que clientes/processos diferentes também garantam progresso
-    // dos lotes, sem depender de um contador privado ou de novos limites.
     return waiters.filter((waiter) => waiter.waiterId !== claimed.waiterId).map((waiter) => (
       claimed.priority === "interactive" && waiter.priority === "batch"
         ? { ...waiter, bypassed: true }
@@ -317,8 +277,6 @@ export function createFileCoordinator(dir: string, opts: FileCoordinatorOptions 
   const refreshWaiter = (waiters: Waiter[], waiter: Waiter, t: number): boolean => {
     const current = waiters.find((candidate) => candidate.waiterId === waiter.waiterId);
     if (!current) {
-      // O arquivo pode ter sido perdido ou o registro pode ter expirado
-      // durante a espera. Reentra com a ordem original, não como o último.
       waiters.push({ ...waiter, seenAt: t });
       return true;
     }
@@ -341,9 +299,6 @@ export function createFileCoordinator(dir: string, opts: FileCoordinatorOptions 
         return { kind: "done", result: existing.result };
       }
       if (existing?.status === "running" && existing.leaseUntil > now()) {
-        // Segue o resultado sem disputar vaga nem segurar a cabeça da fila.
-        // Na falha/expiração, reentra com o instante e a prioridade preservados,
-        // mas só disputa uma vaga a partir do próximo poll.
         const waiters = await readWaiters();
         const queued = waiters.find((w) => w.waiterId === waiter.waiterId);
         if (queued) {
@@ -513,7 +468,7 @@ export function createFileCoordinator(dir: string, opts: FileCoordinatorOptions 
             } finally {
               await freeSlot(claimed.index, claimed.leaseId);
             }
-          }).catch(() => undefined); // Erro de limpeza não substitui o desfecho do build.
+          }).catch(() => undefined);
         }
       }
     },
@@ -579,7 +534,6 @@ function cancelled(reason?: unknown): CancelledError {
   return error;
 }
 
-/** Vincula observabilidade sem trocar chave, prioridade, lease ou cancelamento. */
 export function coordinatorForProject(coordinator: FileCoordinator | undefined, projectId: string): FileCoordinator | undefined {
   if (!coordinator) return undefined;
   return {

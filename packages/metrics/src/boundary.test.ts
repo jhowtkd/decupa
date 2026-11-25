@@ -19,8 +19,6 @@ describe("boundaryError", () => {
   });
 
   it("calcula p50 e p90 sobre os erros ordenados", () => {
-    // erros: 0,1,2,3,4,5,6,7,8,92 (verdade 900 casa com 808, não com 1000)
-    // nearest-rank: p50 = índice ceil(5)-1 = 4 -> 4 · p90 = índice ceil(9)-1 = 8 -> 8
     const truth = [0, 100, 200, 300, 400, 500, 600, 700, 800, 900];
     const predicted = [0, 101, 202, 303, 404, 505, 606, 707, 808, 1000];
     const result = boundaryError({ predicted, truth, toleranceMs: 200 });

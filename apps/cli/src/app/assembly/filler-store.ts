@@ -27,7 +27,6 @@ export function validateFillerCuts(raw: unknown, take: SpeechTake): SpeechTake["
   }) };
 }
 
-/** Exceção obsoleta é dado descartável: não torna um projeto ilegível. */
 export function pruneFillerExceptions(project: Project, raw: unknown): NonNullable<Project["fillerExceptions"]> {
   if (raw === undefined) return [];
   if (!Array.isArray(raw)) throw Error("fillerExceptions precisa ser um array");

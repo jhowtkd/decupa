@@ -1,13 +1,3 @@
-/**
- * Léxico PT-BR de fala com operador/editor — a pessoa não está falando
- * com quem assiste.
- *
- * Case-insensitive. `foi?` só casa como enunciado quase inteiro, para não
- * pegar "foi" no meio de conteúdo.
- *
- * `\b` em JS é ASCII: falha depois de `í`/`ã`. Depois de acento, `(?!\w)`.
- */
-
 const DIRECTOR_CUE_PATTERNS: RegExp[] = [
   /\bcorta\s+(essa|aí|isso)(?!\w)/i,
   /\bvou\s+(repetir|falar\s+de\s+novo|começar\s+de\s+novo)\b/i,
@@ -20,7 +10,6 @@ const DIRECTOR_CUE_PATTERNS: RegExp[] = [
   /\besqueci\b/i,
   /\b(perdão|desculpa)(?!\w)/i,
   /\bagora\s+vai\b/i,
-  // "Ih, foi!" / "foi?" como fala quase inteira — não "foi" no meio da frase.
   /^\s*(ih[,!]?\s*)?foi\s*[?!]?\s*$/i,
 ];
 

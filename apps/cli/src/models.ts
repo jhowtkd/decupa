@@ -7,7 +7,6 @@ type Execute = (command: string, args: string[], cwd: string) => Promise<void>;
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const SPEECH_DIR = join(REPO_ROOT, "services", "speech");
 
-/** Executa um comando mostrando os logs do preparo sem poluir o stdout. */
 function execute(command: string, args: string[], cwd: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { cwd, stdio: "inherit", shell: false });

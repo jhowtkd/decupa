@@ -7,7 +7,6 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 export interface StagingPart { number: number; size: number; etag: string }
 export interface StagingObject { size: number; etag: string }
 
-/** O runtime mantém identidade, validação e recibos; o adaptador só acessa R2. */
 export interface R2Staging {
   create(key: string): Promise<string>;
   signPart(key: string, upload: string, number: number): Promise<string>;
@@ -35,7 +34,6 @@ export function createR2Staging(env: Record<string, string | undefined>, client?
   const s3 = client ?? new S3Client({
     region: "auto", endpoint: `https://${account}.r2.cloudflarestorage.com`,
     credentials: { accessKeyId, secretAccessKey },
-    // R2 usa a integridade do transporte. Não exigir checksums AWS opcionais.
     requestChecksumCalculation: "WHEN_REQUIRED", responseChecksumValidation: "WHEN_REQUIRED",
     requestHandler: { connectionTimeout: 10_000, socketTimeout: 60_000 },
   });

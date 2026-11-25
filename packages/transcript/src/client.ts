@@ -8,13 +8,10 @@ const SPEECH_DIR = resolve(
   "../../../services/speech",
 );
 
-/** Prefixo das linhas de progresso que o `worker.py` escreve no stderr. */
 export const PROGRESS_PREFIX = "DECUPA_PROGRESS ";
 
-/** Sem nenhuma linha de progresso por este tempo, o worker é dado como travado. */
 export const DEFAULT_WATCHDOG_MS = 10 * 60_000;
 
-/** Fechamento/cancelamento solicitado; falhas do processo continuam sendo erros. */
 export class SpeechWorkerInterruptedError extends Error {
   readonly name = "SpeechWorkerInterruptedError";
 }
@@ -33,20 +30,16 @@ export type SpeechSpawner = (
 export type ResidentSpeechClient = {
   transcribe: (req: SpeechWorkerRequest) => Promise<SidecarResult>;
   cancel: (taskId: string) => void;
-  /** Encerra o processo atual; o próximo pedido sobe um worker novo. */
   restart: () => void;
-  /** Encerramento terminal: rejeita também pedidos enfileirados e futuros. */
   close: () => Promise<void>;
 };
 
 type Waiter = {
   resolve: (value: SidecarResult) => void;
   reject: (error: Error) => void;
-  /** Linha de progresso desta tarefa: rearma o watchdog e vai para a tela. */
   progress: (line: string) => void;
 };
 
-/** `{"taskId","stage","percent"}` → "transcrevendo 42%". Lixo vira null. */
 function parseProgress(raw: string): { taskId: string; line: string } | null {
   let parsed: unknown;
   try {
@@ -62,24 +55,11 @@ function parseProgress(raw: string): { taskId: string; line: string } | null {
   return { taskId: rec.taskId, line: `${rec.stage}${percent}` };
 }
 
-/**
- * Um processo `worker.py --serve` para vários arquivos. `transcribe.py`
- * continua sendo o CLI de processo único.
- *
- * Os pedidos vão um por vez, então cancelar ou vencer o watchdog encerra o
- * processo inteiro: o WhisperX só conferia o cancelamento entre etapas, e
- * uma etapa leva minutos. O próximo pedido sobe um worker novo.
- */
 export function createResidentSpeechClient(opts: {
   spawn?: SpeechSpawner;
   speechDir?: string;
   onStderr?: (chunk: string) => void;
-  /** Tempo máximo sem linha de progresso da tarefa em andamento. */
   watchdogMs?: number;
-  /**
-   * Dispositivo do modelo. Sem ele o worker usa CPU: GPU nunca é escolhida
-   * sozinha, então `cuda` só chega quando o operador pede (DECUPA_SPEECH_DEVICE).
-   */
   device?: "cpu" | "cuda";
 } = {}): ResidentSpeechClient {
   const spawnFn = opts.spawn ?? spawn;
@@ -130,7 +110,6 @@ export function createResidentSpeechClient(opts: {
     onStderr(`${line}\n`);
   };
 
-  /** Mata o processo atual e rejeita quem esperava por ele. */
   const stop = (error: Error): void => {
     const proc = child;
     child = null;
@@ -152,8 +131,6 @@ export function createResidentSpeechClient(opts: {
     child = proc;
     proc.stderr?.on("data", (chunk: Buffer | string) => {
       if (child !== proc) return;
-      // Buffer por linha: a linha de progresso pode chegar partida em dois
-      // chunks, e metade dela não pode vazar para o terminal nem se perder.
       const parts = (errBuffer + String(chunk)).split(/\r?\n|\r/);
       errBuffer = parts.pop() ?? "";
       for (const line of parts) {
@@ -226,8 +203,6 @@ export function createResidentSpeechClient(opts: {
         }, watchdogMs);
       };
       const onAbort = (): void => {
-        // Fechar e subir de novo: o cancelamento do worker só vale entre
-        // etapas, e a transcrição de um vídeo longo é uma etapa só.
         stop(new SpeechWorkerInterruptedError(`tarefa cancelada: ${req.taskId}`));
       };
       const done = (): void => {

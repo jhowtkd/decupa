@@ -1,7 +1,3 @@
-// Lógica pura de montagem (sem DOM): espelhos das funções de words.ts do
-// servidor mais os tempos de montagem usados pelas regiões do editor.
-// Recebe `project` como argumento; nunca lê estado global.
-
 /**
  * Catálogos por objeto de projeto. Cada resposta do servidor traz um objeto
  * novo, e o mesmo objeto nunca é alterado depois: a chave por identidade não
@@ -24,12 +20,6 @@ function memo(cache, project, deps, build) {
 
 const wordCache = new WeakMap();
 
-/**
- * Catálogo efetivo de palavras da fonte (espelho de effectiveWords do
- * servidor): o reconhecido com as correções `aligned` substituídas no
- * intervalo corrigido. Correções `pending`/`error` não alteram o catálogo.
- * O array devolvido é compartilhado entre chamadas: não altere.
- */
 export function effectiveWords(project, sourceId) {
   /** @type {Map<string, ReturnType<typeof buildEffectiveWords>>} */
   const bySource = memo(wordCache, project, [project.analyses, project.corrections], () => new Map());
@@ -56,7 +46,6 @@ function buildEffectiveWords(project, sourceId) {
   return words.sort((a, b) => a.start - b.start || a.end - b.end);
 }
 
-/** Primeiro índice com `start >= t` num catálogo ordenado por início. */
 function firstStartingAt(words, t) {
   let lo = 0;
   let hi = words.length;
@@ -83,7 +72,6 @@ export function normalizeRanges(ranges) {
   return merged;
 }
 
-/** Intervalos retidos de um take: o take menos as remoções. */
 export function retainedOfTake(take) {
   const bounds = [{ start: take.start, end: take.end }];
   const inside = (take.removed || [])
@@ -112,11 +100,6 @@ export function retainedDuration(take) {
   return retainedOfTake(take).reduce((sum, range) => sum + (range.end - range.start), 0);
 }
 
-/**
- * Posição na montagem (segundos) do início de uma palavra: soma das
- * durações retidas dos takes anteriores na ordem das cenas mais o deslocamento
- * da palavra dentro do próprio take (descontando remoções anteriores).
- */
 export function montageTimeOfWord(project, sceneId, takeId, word) {
   let elapsed = 0;
   for (const scene of project.scenes) {
@@ -134,10 +117,6 @@ export function montageTimeOfWord(project, sceneId, takeId, word) {
   return null;
 }
 
-/**
- * Intervalos ordenados, fundindo só os que se sobrepõem de fato (encostar não
- * funde): a sobreposição de uma palavra com eles fica igual à da lista crua.
- */
 function disjointRanges(ranges) {
   const merged = [];
   for (const range of [...ranges].sort((a, b) => a.start - b.start || a.end - b.end)) {
@@ -148,12 +127,10 @@ function disjointRanges(ranges) {
   return merged;
 }
 
-/** Mesma varredura para a contagem fechada e o catálogo aberto. */
 function scanOmitted(project, scene, sourceId, visit) {
   const retained = disjointRanges(scene.takes
     .filter((take) => take.sourceId === sourceId)
     .flatMap((take) => retainedOfTake(take)));
-  // Palavras e intervalos em ordem: um ponteiro só, sem varrer os intervalos por palavra.
   let count = 0;
   let j = 0;
   for (const word of effectiveWords(project, sourceId)) {
@@ -180,7 +157,6 @@ export function omittedWordCount(project, scene, sourceId) {
   return sources.get(sourceId);
 }
 
-/** Palavras da fonte fora da seleção atual da cena (para inclusão). */
 export function omittedWords(project, scene, sourceId) {
   const out = [];
   scanOmitted(project, scene, sourceId, (word) => out.push(word));
@@ -205,7 +181,6 @@ export function takeWords(project, scene, take) {
 function buildTakeWords(project, scene, take) {
   const kept = [];
   const words = effectiveWords(project, take.sourceId);
-  // O catálogo é ordenado por início: começa na primeira palavra do take.
   for (let i = firstStartingAt(words, take.start); i < words.length && words[i].start <= take.end; i += 1) {
     const word = words[i];
     if (word.end > take.end) continue;
@@ -214,8 +189,6 @@ function buildTakeWords(project, scene, take) {
     keptWord.protected = take.protected ? inRanges(take.protected, word.start, word.end) : false;
     kept.push(keptWord);
   }
-  // O catálogo acima já reflete as correções alinhadas; IDs de correção
-  // têm o formato `${sourceId}:${sha}:c:${correctionId}:wNNNNNN`.
   return kept.map((word) => ({
     ...word,
     corrected: word.id.includes(":c:"),
@@ -225,7 +198,6 @@ function buildTakeWords(project, scene, take) {
 
 const blockCache = new WeakMap();
 
-/** Blocos da faixa (cena e apoio) no tempo da montagem; calculados uma vez por projeto. Não altere. */
 export function timelineBlocks(project) {
   return memo(blockCache, project, [project.scenes, project.analyses, project.assembly],
     () => buildTimelineBlocks(project));
@@ -253,11 +225,6 @@ function buildTimelineBlocks(project) {
   return blocks;
 }
 
-/**
- * Trechos retidos na ordem da montagem, para o waveform da faixa: cada
- * intervalo retido de cada take vira um segmento com a posição na fonte e
- * na montagem. Apoio não entra (não tem áudio próprio).
- */
 export function retainedSegments(project) {
   const segments = [];
   let cursor = 0;
@@ -286,12 +253,6 @@ export function montageDuration(project) {
 
 const timeCache = new WeakMap();
 
-/**
- * Tabela de tempos da montagem, calculada uma vez por objeto de projeto:
- * `starts` leva `cena\0take\0palavra` ao início na montagem (o mesmo valor de
- * montageTimeOfWord), e `spans` guarda as palavras retidas ordenadas por
- * início, com o maior fim acumulado para a busca do playhead.
- */
 export function montageWordTimes(project) {
   return memo(timeCache, project, [project.scenes, project.analyses, project.corrections],
     () => buildWordTimes(project));
@@ -321,18 +282,12 @@ function buildWordTimes(project) {
       elapsed += retainedDuration(take);
     }
   }
-  // Ordenação estável: no empate de início vence a última na ordem da montagem.
   spans.sort((a, b) => a.start - b.start);
   const maxEnd = [];
   for (const span of spans) maxEnd.push(Math.max(maxEnd.length ? maxEnd[maxEnd.length - 1] : -Infinity, span.end));
   return { starts, spans, maxEnd };
 }
 
-/**
- * Palavra retida sob o playhead da montagem (pura). Usa o mesmo eixo de
- * montageTimeOfWord: a prosa acende o botão cujo intervalo contém t; com
- * palavras sobrepostas, vence a de início mais tarde.
- */
 export function wordAtPlayhead(project, playhead) {
   if (typeof playhead !== "number" || !Number.isFinite(playhead) || !project) return null;
   const { spans, maxEnd } = montageWordTimes(project);
@@ -343,7 +298,6 @@ export function wordAtPlayhead(project, playhead) {
     if (spans[mid].start <= playhead) lo = mid + 1;
     else hi = mid;
   }
-  // Da última que começa até t para trás, enquanto alguma ainda pode conter t.
   for (let i = lo - 1; i >= 0 && maxEnd[i] > playhead; i -= 1) {
     const span = spans[i];
     if (playhead < span.end) return { sceneId: span.sceneId, takeId: span.takeId, wordId: span.wordId };
@@ -353,9 +307,7 @@ export function wordAtPlayhead(project, playhead) {
 
 const visualCache = new WeakMap();
 
-/** Um apoio visual contínuo pode ocupar vários spans de análise. */
 export function supportGroups(project, scene) {
-  // O catálogo de trechos visuais é montado uma vez por projeto, não por cena.
   const catalog=memo(visualCache,project,[project.analyses],()=>new Map(project.analyses.flatMap(a=>a.visual).map(v=>[v.id,v])));
   const fps=project.assembly.fps.num/project.assembly.fps.den,groups=[];
   for(const [index,entry] of scene.support.map((e,i)=>[i,e]).sort((a,b)=>a[1].offsetFrames-b[1].offsetFrames)) {

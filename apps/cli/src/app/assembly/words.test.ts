@@ -79,7 +79,6 @@ it("remove corta a mídia e restore devolve a seleção anterior", () => {
   expect(removed.scenes[0]!.takes[0]!.removed).toEqual([
     { start: 0.1, end: 0.7 },
   ]);
-  // Catálogo textual intacto: remover não destrói a transcrição.
   expect(removed.analyses[0]!.words).toEqual(before.analyses[0]!.words);
   const restored = applyTextEdit(removed, { type: "restore", sceneId: "s1", takeId: "t1", wordIds: ["w1", "w2"] });
   expect(restored.scenes[0]!.takes[0]!.removed).toEqual([]);
@@ -88,14 +87,12 @@ it("remove corta a mídia e restore devolve a seleção anterior", () => {
 
 it("remove de palavras não contíguas preserva a palavra do meio", () => {
   const before = project();
-  // w1: [0.1, 0.4], w3: [0.72, 0.8]. w2 [0.42, 0.7] fica no meio.
   const removed = applyTextEdit(before, { type: "remove", sceneId: "s1", takeId: "t1", wordIds: ["w1", "w3"] });
   expect(removed.scenes[0]!.takes[0]!.removed).toEqual([
     { start: 0.1, end: 0.4 },
     { start: 0.72, end: 0.8 },
   ]);
   const retained = retainedRanges(removed.scenes[0]!.takes[0]!);
-  // Preserva [0, 0.1], o meio [0.4, 0.72] (que contém w2) e [0.8, 2]
   expect(retained).toEqual([
     { start: 0, end: 0.1 },
     { start: 0.4, end: 0.72 },
@@ -227,12 +224,10 @@ it("effectiveWords mantém o original com correção pendente", () => {
 });
 
 it("snapWordCuts prende aos vizinhos e aproveita pausa anterior", () => {
-  // 2s a 16kHz; hop padrão de 10ms.
   const flat = new Int16Array(32000).fill(10000);
   const cuts = snapWordCuts(flat, [{ start: 1.0, end: 1.5 }, { start: 1.6, end: 1.9 }]);
   expect(cuts[0]!.start).toBeCloseTo(1.0, 6);
   expect(cuts[0]!.end).toBeLessThanOrEqual(1.6);
-  // Vale de silêncio em 0.9–1.0s: o corte do ataque recua para a pausa.
   const pcm = new Int16Array(32000).fill(10000);
   pcm.fill(0, 14400, 16000);
   const dipped = snapWordCuts(pcm, [{ start: 1.0, end: 1.5 }]);
@@ -253,7 +248,6 @@ it("remove a primeira palavra do take clamba o corte acústico ao início do tak
   expect(removed.scenes[0]!.takes[0]!.removed).toEqual([{ start: 0.1, end: 0.4 }]);
 });
 
-// ICE3-07: cena só com w4 retida, para incluir w1..w3 sem colisão.
 function projectComW4(): Project {
   const p = project();
   return {
@@ -276,7 +270,6 @@ it("include de palavras não-contíguas cria um take por run", () => {
   expect(ordenados[1]).toMatchObject({ start: 0.72, end: 0.8 });
   for (const take of novos) {
     for (const range of retainedRanges(take)) {
-      // Nenhum take novo cobre w2 [0.42, 0.7].
       expect(range.start >= 0.7 || range.end <= 0.42).toBe(true);
     }
   }

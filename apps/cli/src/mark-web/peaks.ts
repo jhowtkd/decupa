@@ -2,20 +2,10 @@ const INT16_MAX = 32_768;
 
 export interface Peaks {
   bucketsPerSecond: number;
-  /** Vale de cada balde, normalizado para -1..0. */
   min: Float32Array;
-  /** Pico de cada balde, normalizado para 0..1. */
   max: Float32Array;
 }
 
-/**
- * Reduz o PCM a pares min/max por balde, que é o que a tela precisa para
- * desenhar a onda. Um balde por pixel de largura mantém o desenho barato e
- * preserva o ataque — a subida de energia que o olho procura.
- *
- * Baldes incompletos no fim são descartados para que
- * `min.length / bucketsPerSecond` nunca ultrapasse a duração real.
- */
 export function computePeaks(
   pcm: Int16Array,
   opts: { sampleRate: number; bucketsPerSecond: number },

@@ -8,7 +8,6 @@ const DEFAULT_MAX_RETRIES = 2;
 export type VisualPoolOptions = {
   ffmpegLimit: number;
   networkLimit: number;
-  /** Janelas em extração, espera, resposta ou publicação, somadas. */
   windowLimit?: number;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -32,7 +31,6 @@ export type VisualPools = {
 };
 
 export function isVisualRetryable(error: unknown): boolean {
-  // O transporte OpenAI já consumiu sua política limitada e Retry-After.
   if (error && typeof error === "object" && "retryHandled" in error && error.retryHandled === true) return false;
   const message = error instanceof Error ? error.message : String(error);
   return /HTTP 429|HTTP 529/.test(message);
@@ -44,12 +42,10 @@ function backoffMs(attempt: number, random: () => number): number {
 
 const DEFAULT_FFMPEG_LIMIT = 2;
 const DEFAULT_NETWORK_LIMIT = 2;
-// Duas requisições + até duas janelas antecipadas, sem acumular o vídeo todo.
 const DEFAULT_WINDOW_LIMIT = 4;
 
 let shared: VisualPools | undefined;
 
-/** Orçamento de processo compartilhado entre janelas visuais e inspect. */
 export function sharedVisualPools(): VisualPools {
   shared ??= createVisualPools({
     ffmpegLimit: DEFAULT_FFMPEG_LIMIT,
@@ -105,8 +101,6 @@ export function createVisualPools(opts: VisualPoolOptions): VisualPools {
       let nextIndex = 0;
       let failed = false;
       let firstError: unknown;
-      // Cancela só a admissão desta chamada; mappers ativos conservam seu
-      // sinal original e precisam terminar antes da rejeição do mapeamento.
       const admission = new AbortController();
       const admissionSignal = runOpts?.signal
         ? AbortSignal.any([runOpts.signal, admission.signal])
@@ -118,9 +112,6 @@ export function createVisualPools(opts: VisualPoolOptions): VisualPools {
         admission.abort(error);
       };
 
-      // Poucos workers pegam a próxima janela só após publicar a anterior.
-      // A fila é do pool, não da chamada: fontes simultâneas dividem o teto.
-      // Não cadastramos uma promise/listener por janela da fonte inteira.
       const worker = async (): Promise<void> => {
         while (!failed && nextIndex < windows.length) {
           try {
@@ -132,8 +123,6 @@ export function createVisualPools(opts: VisualPoolOptions): VisualPools {
               try {
                 return await mapper(windows[index]!, index);
               } catch (error) {
-                // Registra antes de liberar o slot, pois a fila pode admitir
-                // outro worker desta chamada antes do catch externo rodar.
                 fail(error);
                 throw error;
               }
@@ -143,8 +132,6 @@ export function createVisualPools(opts: VisualPoolOptions): VisualPools {
           }
         }
       };
-      // Drena os mappers já admitidos antes de devolver erro/cancelamento:
-      // nenhum trabalho desta chamada continua publicando após seu término.
       await Promise.all(Array.from({ length: Math.min(windowLimit, windows.length) }, worker));
       if (failed) throw firstError;
       return results;

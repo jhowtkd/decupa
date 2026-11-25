@@ -27,7 +27,6 @@ function executor(): Executor {
         await mkdir(join(work, "out"), { recursive: true });
         await writeFile(join(work, "out", "speech_index.json"), `${JSON.stringify(INDEX)}\n`);
       }
-      // Extração de frames da descrição visual: -t N + destino %03d.
       const dest = call.args.find((arg) => arg.includes("%03d"));
       const secondsIdx = call.args.indexOf("-t");
       if (dest && secondsIdx >= 0) {
@@ -87,7 +86,6 @@ async function analyzeAll(base: string, project: ProjectView): Promise<ProjectVi
   return (await res.json() as { project: ProjectView }).project;
 }
 
-/** Pedido de correção do requestValidated: último bloco aponta a validação. */
 function isRepair(content: unknown[]): boolean {
   return /não passou na validação/.test((content.at(-1) as { text?: string }).text ?? "");
 }
@@ -100,7 +98,6 @@ it("troca de apoio: candidatos com evidência, aplicação, desfazer (#65)", asy
   for (const target of [speech, apoio, extra]) {
     await copyFile(join(FIXTURES, "clip.mp4"), target);
   }
-  // describe por chamada: apoio → extra (fonte de fala não é descrita no analyze).
   const spansByCall: { id: string; start: number; end: number; text: string; confidence?: string; tags?: string[] }[][] = [
     [{ id: "v0", start: 0, end: 1, text: "apoio antigo", confidence: "observed", tags: [] }],
     [
@@ -115,7 +112,6 @@ it("troca de apoio: candidatos com evidência, aplicação, desfazer (#65)", asy
     allowPaidVisual: true,
     describeClient: {
       async send(content: unknown[]) {
-        // A correção de lacuna repete a resposta da mesma fonte, sem avançar.
         const spans = spansByCall[isRepair(content) ? describeCalls - 1 : describeCalls++] ?? [];
         return JSON.stringify({ spans });
       },
@@ -124,7 +120,6 @@ it("troca de apoio: candidatos com evidência, aplicação, desfazer (#65)", asy
   stop = app.close;
   const base = `http://127.0.0.1:${app.port}`;
 
-  // Papéis: só a primeira fonte é speech; as outras viram apoio.
   const opened = (await view(base)).project;
   const [speechSrc, apoioSrc, extraSrc] = opened.assembly.sources;
   const roles = await post(base, "/project/source-role", {
@@ -142,7 +137,6 @@ it("troca de apoio: candidatos com evidência, aplicação, desfazer (#65)", asy
   const apoioVisual = analyzed.analyses.find((a) => a.sourceId === apoioSrc!.id)!.visual[0]!.id;
   const fps = analyzed.assembly.fps.num / analyzed.assembly.fps.den;
 
-  // Cena com take de fala + 1s do apoio antigo.
   await post(base, "/project/propose", {
     baseRevision: analyzed.revision,
     proposal: {
@@ -160,7 +154,6 @@ it("troca de apoio: candidatos com evidência, aplicação, desfazer (#65)", asy
   })).json() as { project: ProjectView }).project;
   expect(applied.scenes[0]!.support).toHaveLength(1);
 
-  // Proposta de troca: candidatos com origem e evidência.
   const proposed = await post(base, "/project/support-swap", {
     baseRevision: applied.revision, sceneId: "s1", supportIndex: 0, request: "troca o apoio",
   });
@@ -173,7 +166,6 @@ it("troca de apoio: candidatos com evidência, aplicação, desfazer (#65)", asy
   expect(swap.gap).toBeNull();
   const chosen = swap.candidates[0]!;
 
-  // Aceitar: só o apoio muda; falas/cortes/demais apoios intactos.
   const accept = await post(base, "/project/support-swap-accept", {
     baseRevision: applied.revision, proposalId: swap.id, candidateId: chosen.id,
   });
@@ -186,7 +178,6 @@ it("troca de apoio: candidatos com evidência, aplicação, desfazer (#65)", asy
   expect(scene.support[0]!.visualId).not.toBe(apoioVisual);
   expect(scene.support[0]!.offsetFrames).toBe(Math.round(0.5 * fps));
 
-  // Desfazer recupera o apoio anterior.
   const undone = await post(base, "/project/undo", {
     baseRevision: afterAccept.project.revision, revision: applied.revision,
   });
@@ -202,7 +193,6 @@ it("sem candidato adequado a montagem é preservada e a lacuna explicada (#65)",
   await copyFile(join(FIXTURES, "clip.mp4"), speech);
   await copyFile(join(FIXTURES, "clip.mp4"), apoio);
   let describeCalls = 0;
-  // Só o apoio é descrito: a fonte de fala não passa pelo describe no analyze.
   const spansByCall: { id: string; start: number; end: number; text: string; confidence?: string; tags?: string[] }[][] = [
     [{ id: "v0", start: 0, end: 1, text: "único trecho", confidence: "observed", tags: [] }],
   ];
@@ -249,7 +239,6 @@ it("sem candidato adequado a montagem é preservada e a lacuna explicada (#65)",
     baseRevision: analyzed.revision, proposalId: "prop-1",
   })).json() as { project: ProjectView }).project;
 
-  // O único trecho da única fonte de apoio já está em uso: não há candidato.
   const proposed = await post(base, "/project/support-swap", {
     baseRevision: applied.revision, sceneId: "s1", supportIndex: 0, request: "troca",
   });
@@ -261,7 +250,6 @@ it("sem candidato adequado a montagem é preservada e a lacuna explicada (#65)",
   expect(current.project.revision).toBe(applied.revision);
   expect(current.project.scenes[0]!.support[0]!.visualId).toBe(apoioVisual);
 
-  // Aceitar sem candidato é recusado; rejeitar fecha a proposta intacta.
   const accept = await post(base, "/project/support-swap-accept", {
     baseRevision: applied.revision, proposalId: swap.id, candidateId: "inexistente",
   });

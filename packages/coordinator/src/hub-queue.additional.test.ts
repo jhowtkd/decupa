@@ -62,7 +62,6 @@ it("retorna metadados e posições FIFO para projetos, preservando entradas sem 
     expect(queue[0]?.at).toEqual(expect.any(Number));
     expect(queue[1]?.at).toEqual(expect.any(Number));
 
-    // A caller using the old API remains visible, with no fabricated project id.
     const legacyController = new AbortController();
     const legacy = coordinator.withSlot({ stage: "legacy", signal: legacyController.signal }, () => "legacy");
     await waitUntil("legacy waiter", async () => (await coordinator.queue()).length === 3);

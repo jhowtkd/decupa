@@ -1,27 +1,6 @@
-// Cobertura de reprodução real da prévia (pura, sem DOM; #103). A prévia só
-// conta como assistida quando os trechos tocados de fato cobrem a revisão
-// inteira. A prova de que um trecho tocou vem do próprio player
-// (HTMLMediaElement.played): cada leitura credita só a interseção do avanço
-// desde a leitura anterior com os ranges de played. Salto (seek) não entra,
-// voltar zera a contagem e trocar de src também. A cobertura é guardada aqui,
-// e não lida direto de played, porque played não zera quando se volta. O
-// contexto.js só alimenta estas funções com os eventos do player;
-// watched.js continua recebendo { revision, ended }.
-
-/**
- * Teto de avanço por leitura, em segundos de mídia a 1×, multiplicado pela
- * velocidade em vigor desde a leitura anterior. O timeupdate chega a cada
- * 15–250 ms (cerca de 1 s numa aba em segundo plano), e 2 s cobrem isso e uma
- * página travada por um instante. A prova de reprodução é o played; o teto só
- * impede um salto sem evento de recreditar, depois de voltar, um trecho que o
- * played ainda lembra de antes.
- */
 export const STEP = 2;
-/** Recuo que conta como voltar e zera a contagem (o mesmo limiar de antes). */
 export const BACK = 0.25;
-/** Folga nas bordas: o primeiro e o último timeupdate caem até uma leitura (250 ms) do 0 e da duração. */
 export const EDGE = 0.25;
-/** Trechos a menos disto um do outro são o mesmo trecho (arredondamento). */
 const JOIN = 1e-3;
 
 /**
@@ -65,7 +44,6 @@ export function playbackReading(coverage, time, { played = [], rate = 1, seek = 
   }
   const step = time - coverage.at;
   let spans = coverage.spans;
-  // O teto usa a velocidade da leitura anterior: 16× lido agora não retroage.
   if (!seek && step > 0 && step <= STEP * coverage.rate) {
     for (const [start, end] of played) {
       const from = Math.max(coverage.at, start);

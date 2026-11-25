@@ -1,17 +1,4 @@
-// Fila de Materiais do studio (DECUPA_EDITOR_UI=studio). Este módulo não toca
-// o DOM: studio-materiais.js desenha o que `criarFila` devolve e entrega os
-// transportes de hoje (ResumableMediaUpload + project/media no modo equipe,
-// POST project/import no local). Todo arquivo escolhido entra na fila na hora,
-// com o estado real; o envio anda um por vez, na ordem da escolha.
-//
-// O `File` não sobrevive a uma recarga. O manifesto (decupa.materiais.v1, por
-// projeto) guarda o que a fila precisa para, depois de recarregar, mostrar o
-// que concluiu, o que ficou parcial e o que nunca começou, e para reconhecer
-// na nova seleção o que já está no projeto. Ele não substitui o
-// decupa.uploads.v1 do media-upload.js, que segue dono da retomada dos bytes.
-
 export const MANIFESTO = "decupa.materiais.v1";
-/** Teto de entradas por projeto: concluídos mais antigos saem primeiro. */
 export const MAX_ITENS = 200;
 const MAX_PROJETOS = 30;
 const SHA = /^[0-9a-f]{64}$/;
@@ -30,7 +17,6 @@ function entradaValida(entrada) {
   };
 }
 
-/** Manifesto (puro sobre o storage): ausente, ilegível ou corrompido vira vazio. */
 export function lerManifesto(storage) {
   let data = null;
   try {
@@ -50,7 +36,6 @@ export function lerManifesto(storage) {
   return projetos;
 }
 
-/** Concluídos mais antigos saem primeiro; só então, se ainda passar, os pendentes mais antigos. */
 export function aparar(itens, maximo = MAX_ITENS) {
   let lista = [...itens];
   while (lista.length > maximo) {
@@ -61,10 +46,6 @@ export function aparar(itens, maximo = MAX_ITENS) {
   return lista.length > maximo ? lista.slice(-maximo) : lista;
 }
 
-/**
- * Grava as entradas de um projeto só. Relê o storage antes, então outra aba
- * que gravou outro projeto não é apagada. Falha do storage não chega à fila.
- */
 export function gravarManifesto(storage, projeto, itens) {
   const projetos = lerManifesto(storage);
   projetos.delete(projeto);
@@ -75,23 +56,17 @@ export function gravarManifesto(storage, projeto, itens) {
     if (recentes.length) storage?.setItem(MANIFESTO, JSON.stringify({ projetos: Object.fromEntries(recentes) }));
     else storage?.removeItem(MANIFESTO);
   } catch {
-    // Sem storage a fila segue; só não lembra depois de recarregar.
   }
 }
 
-/** A Reserva de Edição passou para outra aba ou pessoa no meio da fila. */
 export const RESERVA_PERDIDA = "A edição passou para outra aba ou pessoa. O envio parou; assuma a edição e retome.";
-/** Mesma impressão (nome, tamanho e data) de um arquivo que já está na fila. */
 export const IMPRESSAO_REPETIDA = "Outro arquivo com o mesmo nome, tamanho e data já está na fila. Renomeie um deles para enviar.";
-/** Nova seleção de um concluído: a impressão casa, o conteúdo não é conferido. */
 export const IMPRESSAO_CONCLUIDA = "Mesmo nome, tamanho e data de um arquivo já enviado. Se for outro arquivo, renomeie-o para enviar.";
 
-/** O fetch rejeita com TypeError quando a requisição nem chega: a conexão caiu. */
 export function quedaDeConexao(erro) {
   return erro?.name === "TypeError";
 }
 
-/** Erro de envio → texto. */
 export function mensagemDeErro(erro, modo) {
   const status = erro?.status;
   if (quedaDeConexao(erro)) {
@@ -107,7 +82,6 @@ export function mensagemDeErro(erro, modo) {
   return erro?.message || "Não foi possível enviar este arquivo.";
 }
 
-/** Recusa só o que nem precisa ir ao servidor: arquivo vazio, texto ou imagem. */
 export function motivoInvalido(arquivo) {
   if (!arquivo?.size) return "Arquivo vazio: escolha um vídeo ou um áudio.";
   if (/^(image|text)\//.test(arquivo.type || "")) return "Não é vídeo nem áudio: escolha outro arquivo.";
@@ -118,7 +92,6 @@ function pct(valor) {
   return Math.max(0, Math.min(100, Math.round(Number(valor) || 0)));
 }
 
-/** Texto de estado de um item da fila. */
 export function textoDoItem(item, { pausado, modo }) {
   switch (item.estado) {
     case "aguardando": return pausado ? "Aguardando · envio pausado" : "Aguardando envio";
@@ -142,7 +115,6 @@ export function textoDoItem(item, { pausado, modo }) {
   }
 }
 
-/** Ações que cada item oferece agora (o que a tela desenha como botão). */
 export function acoesDoItem(item) {
   if (item.estado === "pronto" || item.estado === "adicionando") return [];
   if (item.estado === "enviando") return ["remover"];
@@ -153,7 +125,6 @@ export function acoesDoItem(item) {
   return acoes;
 }
 
-/** Frase de resumo: quantos estão no projeto, o que corre e o que espera o arquivo. */
 export function textoDoResumo(visao) {
   const { total, prontos, semArquivo, erros } = visao.contagem;
   if (!total) return "";
@@ -198,10 +169,8 @@ export function criarFila({
 }) {
   let itens = [];
   let ativo = null;
-  // A limpeza usa a impressão do arquivo: outro envio dela só pode começar depois.
   const cancelando = new Set();
   let pausado = false;
-  /** Por que a fila parou sozinha (conexão, Reserva); null quando foi a pessoa. */
   let motivoDaPausa = null;
   let restaurada = false;
   let repetidos = 0;
@@ -256,7 +225,6 @@ export function criarFila({
   }
 
   function persistir() {
-    // Antes da restauração a fila não conhece o manifesto: gravar agora o apagaria.
     if (!restaurada) return;
     const lista = entradas();
     const serial = JSON.stringify(lista);
@@ -277,8 +245,6 @@ export function criarFila({
     onChange(instantanea());
   }
 
-  // Único ponto que inicia envios: respeita a pausa, a fila de um por vez e
-  // espera o primeiro projeto (o envio precisa da revisão e das fontes).
   function proximo() {
     if (pausado || ativo || !restaurada) return;
     const seguinte = itens.find((item) => item.estado === "aguardando" && !cancelando.has(item.chave));
@@ -288,7 +254,6 @@ export function criarFila({
   async function iniciar(item) {
     ativo = item;
     Object.assign(item, { mensagem: null, fase: null });
-    // Enviado ao acervo e ainda fora do projeto: só falta associar, sem bytes.
     if (item.mediaId) {
       await associar(item);
       return;
@@ -307,7 +272,6 @@ export function criarFila({
     if (modo === "equipe") {
       item.mediaId = resultado.mediaId;
       item.reuso = resultado.deduplicado ? "acervo" : null;
-      // O arquivo já está no acervo: um retry só repete a associação.
       item.arquivo = null;
       await associar(item);
       return;
@@ -325,8 +289,6 @@ export function criarFila({
       if (item.removido) return;
       if (ativo === item) ativo = null;
       if (erro?.dono || quedaDeConexao(erro)) {
-        // Sem Reserva ou sem conexão os próximos falhariam igual: a fila para e
-        // o Retomar só associa este (o arquivo já está no acervo).
         pararSozinha(item, mensagemDeErro(erro, modo));
       } else {
         item.estado = "erro";
@@ -352,7 +314,6 @@ export function criarFila({
     proximo();
   }
 
-  /** Conexão caiu ou a Reserva se perdeu: os próximos falhariam igual. A fila para e espera o Retomar. */
   function pararSozinha(item, mensagem) {
     item.estado = "pausado";
     item.mensagem = mensagem;
@@ -366,8 +327,6 @@ export function criarFila({
     item.fase = null;
     if (modo !== "equipe") item.percent = null;
     if (erro?.name === "UploadPausedError") {
-      // A rejeição chega quando a requisição em voo volta: se a fila já foi
-      // retomada nesse meio-tempo, o item volta à vez dele em vez de ficar preso.
       item.estado = pausado ? "pausado" : "aguardando";
     } else if (erro?.dono || quedaDeConexao(erro)) {
       pararSozinha(item, mensagemDeErro(erro, modo));
@@ -379,15 +338,9 @@ export function criarFila({
     proximo();
   }
 
-  /**
-   * Arquivos escolhidos (seletor ou arraste). Todos entram na lista já; o que
-   * já está no projeto pela mesma impressão é reconhecido e não sobe de novo.
-   * Devolve quantos vão de fato para o envio.
-   */
   function adicionarArquivos(arquivos) {
     let novos = 0;
     const nestaEscolha = new Set();
-    /** A impressão é a identidade do parcial no decupa.uploads.v1: dois arquivos com a mesma não podem subir juntos. */
     function repetido(arquivo, chave) {
       repetidos += 1;
       itens.push({
@@ -410,7 +363,6 @@ export function criarFila({
             existente.mensagem = IMPRESSAO_CONCLUIDA;
             continue;
           }
-          // A fonte saiu do projeto: volta a ser um arquivo como outro qualquer.
           Object.assign(existente, novoItem(arquivo, chave));
           novos += 1;
           continue;
@@ -418,15 +370,12 @@ export function criarFila({
         if (existente.estado === "sem-arquivo" || existente.estado === "erro" || existente.estado === "pausado") {
           if (existente.invalido) continue;
           existente.arquivo = arquivo;
-          // Enviado ao acervo só precisa associar; o resto volta para a vez dele.
           if (existente.estado !== "pausado" || pausado === false) {
             Object.assign(existente, { estado: "aguardando", mensagem: null });
           }
           novos += 1;
           continue;
         }
-        // Aguardando, enviando ou adicionando: outro arquivo com a mesma impressão
-        // retomaria o parcial deste. Fica à vista, sem envio.
         repetido(arquivo, chave);
         continue;
       }
@@ -441,11 +390,6 @@ export function criarFila({
     return novos;
   }
 
-  /**
-   * Primeira resposta do projeto: o manifesto vira fila. Concluído só vale se
-   * o sha256 ainda for fonte do projeto; o resto espera o arquivo (o parcial
-   * mostra quanto já subiu e retoma pelo decupa.uploads.v1).
-   */
   function restaurar() {
     if (restaurada || fontes() == null) return;
     restaurada = true;
@@ -465,12 +409,10 @@ export function criarFila({
         itens.push({ ...base, estado: "sem-arquivo", percent: ja == null ? null : pct(ja) });
       }
     }
-    // Concluídos cuja fonte saiu do projeto deixam o manifesto aqui.
     notificar();
     proximo();
   }
 
-  /** Projeto novo da resposta ou do polling: concluído cuja fonte saiu deixa a fila. */
   function sincronizar() {
     if (fontes() == null) return;
     if (!restaurada) {
@@ -494,7 +436,6 @@ export function criarFila({
     if (!ativo && !pendente) return;
     pausado = true;
     motivoDaPausa = motivo;
-    // O envio em voo para; no modo equipe o parcial fica e o Retomar segue pelo offset.
     if (ativo && ativo.estado === "enviando") pausarEnvio(ativo);
     notificar();
   }
@@ -513,7 +454,6 @@ export function criarFila({
     try {
       await cancelar(item);
     } catch {
-      // Remover continua tirando o item da fila mesmo se a limpeza falhar.
     } finally {
       cancelando.delete(item.chave);
       proximo();
@@ -525,7 +465,6 @@ export function criarFila({
     if (!item || item.estado === "adicionando") return;
     item.removido = true;
     if (ativo === item) ativo = null;
-    // Para o envio e apaga o parcial no servidor; o que já está no acervo ou no projeto fica.
     if (!item.mediaId && item.estado !== "pronto" && !item.invalido && !cancelando.has(item.chave)) {
       cancelando.add(item.chave);
       void cancelarEnvio(item);
@@ -535,7 +474,6 @@ export function criarFila({
     proximo();
   }
 
-  /** Tentar de novo (erro com arquivo) ou adicionar ao projeto (já no acervo). */
   function tentarDeNovo(chave) {
     const item = itens.find((outro) => outro.chave === chave);
     if (!item || item.invalido) return;
@@ -546,7 +484,6 @@ export function criarFila({
     proximo();
   }
 
-  /** Concluídos saem da lista e do manifesto; uma nova seleção deles volta a enviar. */
   function limparConcluidos() {
     itens = itens.filter((item) => item.estado !== "pronto");
     notificar();
@@ -562,7 +499,6 @@ export function criarFila({
     remover,
     tentarDeNovo,
     limparConcluidos,
-    /** Há bytes indo ou por ir agora (aviso de saída, Reserva no modo local). */
     emAndamento: () => Boolean(ativo),
   };
 }

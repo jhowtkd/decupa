@@ -37,8 +37,6 @@ it("seleção toda protegida troca preservar por liberar", () => {
 });
 
 it("seleção mista mantida+removida não oferece tirar (ambíguo: documentado)", () => {
-  // Tirar cortaria só metade e restaurar devolveria a outra: o menu omite
-  // tirar na mistura em vez de adivinhar a intenção.
   expect(actionsOf([mantida(), mantida({ removed: true })]))
     .toEqual(["ouvir", "preservar", "corrigir"]);
 });

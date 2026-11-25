@@ -129,12 +129,10 @@ it("exportApproved includes a pending upload reservation in its shared-volume ca
   const uploadDir = join(root, ".tmp", uploadId);
   await mkdir(uploadDir, { recursive: true });
   await writeFile(join(uploadDir, "state.json"), JSON.stringify({ reserva: true, tamanhoTotal: 256 * 1024 * 1024 }));
-  // Plenty for this small export alone, but less than the upload's two volume claims.
   statfsState.bavail = 15 * 1024 ** 3 + 64 * 1024 * 1024;
 
   await expect(exportApproved(project, dir)).rejects.toThrow(/não há espaço suficiente/);
   expect(statfsState.paths).toContain(join(root, ".tmp"));
-  // Claims em .tmp e pool estão no mesmo dispositivo e são agregadas numa consulta.
   expect(statfsState.paths).toHaveLength(1);
   await expect(access(join(dir, "exports", "1"))).rejects.toMatchObject({ code: "ENOENT" });
 });
@@ -180,7 +178,6 @@ it("readmits a failed hardlink before copying and preserves the previous export 
   statfsState.copiedSources = [];
   statfsState.failLink = true;
   const referenceBytes = await (await import("node:fs/promises")).stat(join(dir, project.previewArtifact!.relativePath)).then(info => info.size);
-  // Cabe a referência e os metadados da exportação; o arquivo fonte grande não cabe.
   statfsState.bavail = 15 * 1024 ** 3 + referenceBytes + 1024 * 1024 + 128;
 
   await expect(exportApproved(project, dir)).rejects.toThrow(/não há espaço suficiente/);
@@ -216,7 +213,6 @@ it("lifecycle leaves pending exports active and gates eligibility on live work a
   const mediaSha = project.assembly.sources[0]!.sha256;
   await withResourceWork(dir, "export", [{ sha256: mediaSha }], async () => {
     expect((await deriveLifecycle(dir, delivered, { now: () => now, env: zeroDayEnv })).state).toBe("entregue");
-    // Explicit busy protection also overrides an elapsed configured retention.
     expect((await deriveLifecycle(dir, delivered, { now: () => now, busy: true, env: zeroDayEnv })).state).toBe("entregue");
     expect(await ledger.hasWork(dir)).toBe(true);
   });
@@ -255,7 +251,7 @@ it("does not infer delivery from a confirmed export for an older revision", asyn
   const { dir } = await projectFixture();
   const projectPath = join(dir, "project.json");
   const stored = JSON.parse(await readFile(projectPath, "utf8"));
-  delete stored.lifecycle; // simulate legacy project without persisted lifecycle
+  delete stored.lifecycle;
   stored.revision = 2;
   stored.finalApprovedRevision = 2;
   await writeFile(projectPath, JSON.stringify(stored));

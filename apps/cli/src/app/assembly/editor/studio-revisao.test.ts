@@ -1,7 +1,3 @@
-// PR 6: os cinco dados da Revisão (blocosDaRevisao e o DOM do painel), a regra
-// de que prévia antiga nunca libera entrega nova e que cada arquivo da Entrega
-// é da revisão que o item indica. Regras de servidor ficam em
-// resolve-drp-revisao.test.ts; o gate puro do assistido já tem watched.test.ts.
 import { afterEach, expect, it, vi } from "vitest";
 import { deliveryItems } from "./rail.js";
 import { createState } from "./state.js";
@@ -31,8 +27,6 @@ const exibida = (revisao: number | null, original: string | null = null) => ({ r
 const medida = (revision: number, ratio: number, label = "") => ({ revision, ratio, label, covered: 0, duration: 10, complete: ratio >= 1 });
 const verificacao = (revision: number, extra: Over = {}) => ({ revision, status: "pendente", package: true, legendas: { status: "pronto" }, ...extra });
 
-// ---- 1. Os cinco dados separados ----
-
 it("lista os cinco blocos na ordem, cada um com id próprio", () => {
   const blocos = blocosDaRevisao({ project: projeto(), exibida: exibida(6) });
   expect(blocos.map((item) => item.id)).toEqual(["montagem", "previa", "cobertura", "aprovada", "entrega"]);
@@ -45,7 +39,6 @@ it("prévia exibida: atual, anterior, nenhuma e Original", () => {
   expect(atual.valor).toBe("v6");
   expect(atual.tom).toBe("ok");
 
-  // Player ainda com a v5 e previewRevision null (v6 renderizando): prévia anterior.
   const antiga = projeto({ previewRevision: null });
   const anterior = bloco(blocosDaRevisao({ project: antiga, exibida: exibida(5), gerando: true }), "previa");
   expect(anterior.valor).toBe("v5");
@@ -79,7 +72,6 @@ it("cobertura: nesta sessão, parcial vs completa, e não conta para a versão n
   expect(completa.detalhe).toContain("vista até o fim");
   expect(completa.tom).toBe("ok");
 
-  // Prévia v5 no player enquanto a v6 é a atual: a cobertura é da v5 e não conta.
   const antiga = bloco(blocosDaRevisao({
     project: projeto({ previewRevision: null }), exibida: exibida(5), coverage: medida(5, 1),
   }), "cobertura");
@@ -87,7 +79,6 @@ it("cobertura: nesta sessão, parcial vs completa, e não conta para a versão n
   expect(antiga.detalhe).toContain("não conta para a v6");
   expect(antiga.tom).toBe("aviso");
 
-  // Cobertura medida de outra revisão que não a exibida não aparece.
   const alheia = bloco(blocosDaRevisao({ project: projeto(), exibida: exibida(6), coverage: medida(5, 1) }), "cobertura");
   expect(alheia.valor).toBe("—");
   expect(alheia.detalhe).toContain("nesta sessão");
@@ -123,7 +114,6 @@ it("entrega: bloqueada, a preparar, disponível e legendas indisponíveis", () =
   const preparar = bloco(blocosDaRevisao({ project: aprovado, exibida: exibida(6) }), "entrega");
   expect(preparar.valor).toBe("A preparar");
 
-  // Verificação de revisão antiga não vale: segue a preparar.
   const velha = bloco(blocosDaRevisao({ project: aprovado, exibida: exibida(6), verificacao: verificacao(5) }), "entrega");
   expect(velha.valor).toBe("A preparar");
 
@@ -142,7 +132,6 @@ it("entrega: bloqueada, a preparar, disponível e legendas indisponíveis", () =
 
 function painel(over: { project?: Over | null; view?: string; data?: Over; stage?: string } = {}) {
   const document = installDom('<div id="stage"></div>');
-  // O painel só pinta na etapa Revisão.
   const state = createState({ stage: over.stage ?? "revisao" });
   const video = document.createElement("video");
   const rev = (over.data?.rev as string | undefined) ?? "6";
@@ -160,7 +149,6 @@ function painel(over: { project?: Over | null; view?: string; data?: Over; stage
 
 it("o painel do DOM mostra os cinco blocos e acompanha o estado", () => {
   const t = painel();
-  // No palco, logo depois do #stage (e da linha da legenda, quando existe), fora dele.
   const stage = t.document.getElementById("stage")!;
   expect(stage.contains(t.el())).toBe(false);
   const irmaos = stage.parentElement!.children;
@@ -202,7 +190,6 @@ it("fora da etapa Revisão o painel não recalcula; entrar nela repinta com o es
   const repinta = vi.spyOn(dados, "replaceChildren");
   expect(repinta).not.toHaveBeenCalled();
 
-  // "Reprodução" na Edição: cobertura, projeto e verificação mudam sem tocar no DOM do painel.
   for (let segundo = 1; segundo <= 8; segundo += 1) t.state.set("watchCoverage", medida(6, segundo / 10, segundo * 10 + "% assistido"));
   t.state.set("project", projeto({ finalApprovedRevision: 6 }));
   t.state.set("verificacao", verificacao(6));
@@ -211,7 +198,6 @@ it("fora da etapa Revisão o painel não recalcula; entrar nela repinta com o es
   expect(repinta).not.toHaveBeenCalled();
   expect(dados.children).toHaveLength(0);
 
-  // Trocar de etapa N vezes fora da Revisão também não repinta.
   for (const etapa of ["materiais", "edicao", "entrega", "edicao", "materiais"]) t.state.set("stage", etapa);
   expect(repinta).not.toHaveBeenCalled();
 
@@ -221,7 +207,6 @@ it("fora da etapa Revisão o painel não recalcula; entrar nela repinta com o es
   expect(t.bloco("aprovada").valor).toBe("v6");
   expect(t.bloco("entrega").valor).toBe("v6");
 
-  // Na Revisão volta a acompanhar o estado; ao sair, congela de novo no último texto.
   t.state.set("watchCoverage", medida(6, 0.9, "90% assistido"));
   expect(t.bloco("cobertura").valor).toBe("90%");
   const chamadas = repinta.mock.calls.length;
@@ -233,10 +218,6 @@ it("fora da etapa Revisão o painel não recalcula; entrar nela repinta com o es
   expect(t.bloco("cobertura").valor).toBe("100%");
 });
 
-// ---- 2. Prévia antiga nunca libera entrega nova ----
-// Servidor: approve-final/export recusam em resolve-drp-revisao.test.ts,
-// revisions.test.ts e export.test.ts.
-
 it("prévia de revisão anterior trava o gate, o botão e a etapa Entrega", () => {
   const antigo = projeto({ previewRevision: 5, finalApprovedRevision: null });
   const status = watchedState(antigo, { revision: 5, ended: true });
@@ -245,7 +226,6 @@ it("prévia de revisão anterior trava o gate, o botão e a etapa Entrega", () =
   const botao = approveButtonView(antigo, status, false);
   expect(botao).toMatchObject({ disabled: true, locked: true, approved: false });
   expect(stepperState(antigo, "revisao").find((etapa) => etapa.id === "entrega")!.locked).toBe(true);
-  // Aprovação de revisão anterior também não destrava.
   expect(stepperState(projeto({ finalApprovedRevision: 5 }), "revisao").find((etapa) => etapa.id === "entrega")!.locked).toBe(true);
   expect(stepperState(projeto({ finalApprovedRevision: 6 }), "revisao").find((etapa) => etapa.id === "entrega")!.locked).toBe(false);
 });
@@ -260,11 +240,8 @@ it("deliveryItems fica bloqueado sem aprovação da revisão atual, mesmo com ve
       expect(item.detail).toContain("v6");
     }
   }
-  // Aprovada, mas a verificação é de outra revisão: nada disponível ainda.
   for (const item of deliveryItems(projeto({ finalApprovedRevision: 6 }), verificacao(5))) expect(item.state).toBe("preparar");
 });
-
-// ---- 3. Download é da revisão indicada ----
 
 it("todo href leva a revisão do item e todo download leva decupa-r<rev>", () => {
   const caps = { resolve: true, primary: "package" };

@@ -40,8 +40,6 @@ async function fixture(handle, externalFetch = async () => { throw new Error("PU
   activeServers.add(server);
   const address = server.address();
   const base = `http://127.0.0.1:${address.port}`;
-  // Control-plane requests use Node's real fetch over HTTP. Only the signed
-  // object-store URL is intercepted, which keeps the client itself unmocked.
   const fetchImpl = (url, init) => String(url).startsWith("https://r2.test/")
     ? externalFetch(url, init)
     : fetch(new URL(url, base), init);

@@ -177,8 +177,6 @@ it("retoma o download do TAR por Range e recompõe bytes idênticos, inclusive e
   ]));
   expect(entries.some(entry => entry.name === "1-fala.mp4")).toBe(true);
 
-  // A primeira fatia termina no meio de um cabeçalho. A segunda cruza a
-  // fronteira entre cabeçalho e conteúdo do primeiro arquivo.
   const cut = 173;
   const first = await fetch(`${base}/project/output/${project.revision}/package`, {
     headers: { range: `bytes=0-${cut - 1}` },

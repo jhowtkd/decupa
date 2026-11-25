@@ -17,8 +17,6 @@ describe("buildSrt", () => {
   ];
 
   it("remapeia as palavras na timeline de saída, pulando o que saiu", () => {
-    // Clipe 1: 0–1s da fonte. Clipe 2: 3–4s. O vão de 1–3s foi cortado —
-    // na saída, "a prosa" começa em 1.000ms, não em 3.000ms.
     const srt = buildSrt({ clips: [{ start: 0, end: 1 }, { start: 3, end: 4 }], words });
     expect(srt).toContain("00:00:00,000 --> 00:00:00,600");
     expect(srt).toContain("o corte é");
@@ -31,7 +29,6 @@ describe("buildSrt", () => {
     const srt = buildSrt({ clips: [{ start: 0, end: 3 }], words: gap });
     expect(srt).toContain("antes");
     expect(srt).toContain("depois");
-    // duas cues, não uma só atravessando o silêncio
     expect(srt.match(/-->/g)).toHaveLength(2);
   });
 

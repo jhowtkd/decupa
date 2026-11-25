@@ -55,17 +55,11 @@ type FakeOpts = {
   failRender?: boolean;
   describeShort?: boolean;
   failVisual?: boolean;
-  /** Resposta visual por janela (segundos da fonte); {throw} simula falha. */
   describeImpl?: (start: number, end: number) => { spans: { start: number; end: number; text: string }[] } | { throw: string };
-  /** Grava palavras no transcript do fake para edições por palavra. */
   withWords?: boolean;
-  /** Proposta enlatada alternativa (padrão: cena nova sc-1 via speechId). */
   proposalJson?: string;
-  /** Proxy com o clipe real, para o probe aceitar e o waveform chegar a rodar. */
   validProxy?: boolean;
-  /** Segura cada extração de frames até `frames.release`. */
   paceFrames?: boolean;
-  /** Segura cada request visual até `describes.release`. */
   paceDescribes?: boolean;
 };
 type Calls = { ingest: number; asrBySource: Record<string, number>; ffmpeg: number; render: number; propose: number; describe: number };
@@ -211,7 +205,6 @@ function makeFakes(opts: FakeOpts = {}): {
         return { code: 0, stdout: " V..... libx264            libx264 H.264\n", stderr: "" };
       }
       const dest = call.args[call.args.length - 1];
-      // Extração de frames: um JPEG por segundo solicitado, no padrão de saída.
       if (dest && dest.includes("%03d")) {
         frameFlight += 1;
         frameMax = Math.max(frameMax, frameFlight);
@@ -564,7 +557,6 @@ describe("runPreparation", () => {
     const analyses = Object.fromEntries(done.analyses.map((a) => [a.sourceId, a.status]));
     expect(analyses).toMatchObject({ fala: "ready" });
     expect(done.analyses.find((a) => a.sourceId === "apoio")?.status).toBe("error");
-    // Barreira anterior à proposta: nada de proposta, cena ou prévia parcial.
     expect(calls.propose).toBe(0);
     expect(calls.render).toBe(0);
     expect(done.scenes).toHaveLength(0);
@@ -829,8 +821,6 @@ describe("runPreparation", () => {
       deps,
       ctrl(),
     );
-    // Edição pós-snapshot (a proposta já foi calculada sobre a base antiga):
-    // o percurso não a sobrescreve — interrompe retomável com ela intacta.
     await vi.waitFor(async () => {
       expect(calls.propose).toBe(1);
     }, { timeout: 10_000 });
@@ -879,7 +869,6 @@ describe("runPreparation", () => {
     await saveProject(dir, before.revision, (p) =>
       applyTextEdit(p, { type: "correct", sourceId: "fala", start: 0, end: 1, text: "olá corrigido" }));
     gate.release();
-    // P4 libera o slot após o áudio; o job assenta independentemente da proposta.
     await vi.waitFor(async () => {
       expect((await loadProject(dir)).preparation?.stage).toBe("proposal");
     }, { timeout: 10_000 });
@@ -916,10 +905,7 @@ describe("runPreparation", () => {
     const wordId = prepared.analyses.find((analysis) => analysis.sourceId === "fala")?.words[0]?.id;
     expect(takeId).toMatch(/^sc-1:/);
     expect(wordId).toMatch(/:w000000$/);
-    // Força re-análise lenta: sem cache, o áudio volta a passar pelo executor.
     await rm(join(dir, "analysis"), { recursive: true, force: true });
-    // A proposta ecoa a cena existente só-com-id: o percurso não reescreve
-    // takes (a edição segue byte-a-byte igual) e termina ready.
     const second = makeFakes({
       withWords: true,
       proposalJson: JSON.stringify({
@@ -946,10 +932,7 @@ describe("runPreparation", () => {
       applyTextEdit(p, { type: "remove", sceneId: "sc-1", takeId: takeId!, wordIds: [wordId!] }));
     gate.release();
     const done = await run;
-    // O rebase salvou a análise sobre a revisão editada (sem o rebase o
-    // percurso rejeitava com "revisão desatualizada" e nada persistia).
     expect(done.analyses.find((analysis) => analysis.sourceId === "fala")?.status).toBe("ready");
-    // A edição segue intacta: o corte e a revisão dela sobreviveram.
     expect(done.scenes[0]?.takes[0]?.removed).toHaveLength(1);
     expect(done.preparation?.status).toBe("ready");
     expect(done.revision).toBe(prepared.revision + 2);
@@ -966,8 +949,6 @@ describe("runPreparation", () => {
       deps,
       ctrl(),
     );
-    // Espera o áudio começar (fase de mídia concluída): a remoção chega com
-    // a primeira análise já produzida, que o interrupted deve preservar.
     await vi.waitFor(async () => {
       expect(calls.ingest).toBeGreaterThan(0);
     }, { timeout: 5000 });
@@ -986,7 +967,6 @@ describe("runPreparation", () => {
     expect(done.preparation?.status).toBe("interrupted");
     expect(done.preparation?.error).toMatch(/fonte removida.*apoio/);
     expect(done.analyses.find((analysis) => analysis.sourceId === "fala")?.status).toBe("ready");
-    // Retomável: a tentativa seguinte conclui sem refazer o áudio (cache).
     const retry = makeFakes();
     const resumed = await runPreparation(
       dir,
@@ -1010,7 +990,6 @@ describe("runPreparation", () => {
       deps,
       ctrl(),
     );
-    // Gate: resposta parcial produz propose=render=0, sem cena nem prévia.
     expect(done.preparation?.sources.fala?.visual).toBe("pending");
     expect(done.preparation?.sources.fala?.error).toMatch(/2s–3s/);
     expect(calls.propose).toBe(0);
@@ -1018,8 +997,6 @@ describe("runPreparation", () => {
     expect(done.scenes).toHaveLength(0);
     expect(done.previewRevision).toBeNull();
     expect(done.preparation?.status).toBe("interrupted");
-    // Retomada com resposta complementar (só 2–3s, mesma posição 0):
-    // conserva 0–2s, fecha a cobertura e permite exatamente uma proposta/prévia.
     const retry = makeFakes({
       describeImpl: () => ({ spans: [{ start: 2, end: 3, text: "trecho faltante" }] }),
     });
@@ -1030,7 +1007,6 @@ describe("runPreparation", () => {
       retry.deps,
       ctrl(),
     );
-    // Só a janela incompleta foi solicitada de novo; o válido foi conservado.
     expect(retry.calls.describe).toBe(1);
     expect(retry.calls.propose).toBe(1);
     expect(retry.calls.render).toBe(1);
@@ -1043,9 +1019,6 @@ describe("runPreparation", () => {
       "pessoa falando",
       "trecho faltante",
     ]);
-    // Terceira execução reutiliza o cache completo sem outra chamada visual.
-    // (A proposta enlatada idêntica é rejeitada para preservar cortes —
-    // comportamento esperado; o gate aqui é só o reuso do cache.)
     const third = makeFakes();
     const again = await runPreparation(
       dir,
@@ -1095,7 +1068,6 @@ describe("runPreparation", () => {
       second.deps,
       ctrl(),
     );
-    // Mesma configuração: zero novas chamadas visuais, mesmos IDs, apoio válido.
     expect(second.calls.describe).toBe(0);
     expect(again.analyses.find((item) => item.sourceId === "fala")?.visual.map((span) => span.id))
       .toEqual(beforeIds);
@@ -1120,7 +1092,6 @@ describe("runPreparation", () => {
       first.deps,
       ctrl(),
     );
-    // [20,21) voltou vazia: uma correção automática, ainda vazia, fica parcial.
     expect(first.calls.describe).toBe(3);
     expect(done.preparation?.status).toBe("interrupted");
     expect(done.scenes).toHaveLength(0);
@@ -1136,7 +1107,6 @@ describe("runPreparation", () => {
       retry.deps,
       ctrl(),
     );
-    // [0,20) veio do cache: só [20,21) foi solicitada de novo.
     expect(retry.calls.describe).toBe(1);
     expect(resumed.preparation?.status).toBe("ready");
     expect(resumed.previewRevision).toBe(resumed.revision);
@@ -1313,8 +1283,6 @@ describe("runPreparation", () => {
         expect(mid.preparation?.stage).toBe("audio");
         expect(mid.preparation?.sources.fala).toMatchObject({ media: "ready", audio: "pending", visual: "pending" });
         expect(mid.preparation?.note).toBeUndefined();
-        // A etapa ainda está na preparação; o estado running só é publicado após
-        // o trabalho da fila terminar e o resultado ser salvo.
         expect(fakes.liveExec()).toBeGreaterThan(0);
       }, { timeout: 5000 });
       expect(fakes.calls.describe).toBe(0);

@@ -1,4 +1,3 @@
-// tests/redesign-contracts.test.ts
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 
@@ -58,7 +57,6 @@ it("monitor estreito tem abrir/fechar + reduced-motion", async () => {
 });
 
 it("nenhuma concatenação presa dentro de literal de aspas simples", async () => {
-  // '<p>x: " + expr + "</p>' renderiza o código em vez do valor.
   for (const file of [PAGEJS, RAIL, CONTEXTO, TEXTO, SEQ]) {
     const src = await read(file);
     expect(src.match(/'[^'\n]*" \+ [^'\n]*\+ "[^'\n]*'/)?.[0], file).toBeUndefined();
@@ -66,7 +64,6 @@ it("nenhuma concatenação presa dentro de literal de aspas simples", async () =
 });
 
 it("palavra tocando no texto tem destaque no CSS", async () => {
-  // U2 troca só a palavra anterior e a atual, sem varrer a prosa.
   expect(await read(TEXTO)).toMatch(/\.classList\.(?:add|toggle)\("ativa"/);
   expect(await read(CSS)).toMatch(/\.word\.ativa\s*\{/);
 });

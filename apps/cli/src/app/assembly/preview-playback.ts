@@ -9,8 +9,6 @@ import type { Executor } from "../pipeline.ts";
 import { runHeavy } from "../heavy-work.ts";
 import { mediaWork } from "./media-work.ts";
 
-// A referência continua sendo o artefato aprovado/exportado. Este derivado
-// pode ser apagado e refeito sem alterar a revisão ou a aprovação.
 const PROFILE = "playback-v1";
 const CONFIG_KEY = cacheConfigKey({ profile: PROFILE, video: "h264", audio: "aac", maxDimension: 960, crf: 26, maxrate: "1500k" });
 const conversions = createLimitedQueue(1);
@@ -23,7 +21,6 @@ function validPlayback(info: MediaInfo, reference: MediaInfo): boolean {
     && info.durationMs > 0 && Math.abs(info.durationMs - reference.durationMs) <= 100;
 }
 
-/** Cache por conteúdo, junto à revisão para acompanhar a retenção do projeto. */
 export async function ensurePreviewPlayback(
   reference: string,
   exec: Executor,
@@ -33,7 +30,6 @@ export async function ensurePreviewPlayback(
   const started = performance.now();
   let buildStarted = started, built = false;
   let outcome: CacheMetric["outcome"] = "error";
-  // A rota já registra o hash no artefato; um Range não precisa reler a referência inteira.
   const sha = opts.sha256 && /^[a-f0-9]{64}$/.test(opts.sha256) ? opts.sha256 : await hashFile(reference);
   const cacheDir = opts.cacheDir ?? dirname(reference);
   const dest = join(cacheDir, `${PROFILE}-${sha}.mp4`);
@@ -44,7 +40,6 @@ export async function ensurePreviewPlayback(
     if (!original.hasVideo) { outcome = "not-applicable"; return reference; }
     const cached = await probe(dest).catch(() => null);
     opts.signal?.throwIfAborted();
-    // Uma cópia já pronta não espera outra conversão na fila.
     if (cached && validPlayback(cached, original)) { outcome = "hit"; return dest; }
     const result = await conversions.run(build, { key: dest, signal: opts.signal });
     outcome = built ? "built" : "hit-or-shared";
@@ -56,7 +51,6 @@ export async function ensurePreviewPlayback(
 
   async function build(signal?: AbortSignal): Promise<string> {
     signal?.throwIfAborted();
-    // Outra requisição/processo pode ter preenchido o cache durante a espera.
     const cached = await probe(dest).catch(() => null);
     if (cached && validPlayback(cached, original)) return dest;
     await mkdir(cacheDir, { recursive: true });

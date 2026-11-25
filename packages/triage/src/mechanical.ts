@@ -1,9 +1,3 @@
-/**
- * Passe 0 da triagem: retakes, ar morto e fala com o operador.
- *
- * Puro sobre o speech_index. visual_index entra só se o mapa for passado. Sem LLM.
- */
-
 import { acceptedDropIds, verifyClaims, type StructureClaim } from "./claims.ts";
 import { hasDirectorCue } from "./cues.ts";
 import { keepListFrom } from "./keeplist.ts";
@@ -32,10 +26,6 @@ export function mechanicalClaims(
   return claims;
 }
 
-/**
- * Só ocupa unidade de alegação aceita. Rejeitada (retake que não confere, pré-rolo
- * com buraco) deixa o id livre para ar morto / cue na etapa seguinte.
- */
 function appendVerified(
   claims: StructureClaim[],
   occupied: Set<string>,

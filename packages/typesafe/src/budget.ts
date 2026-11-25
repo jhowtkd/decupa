@@ -22,14 +22,12 @@ export class TypeSafeBudgetExceededError extends Error {
 }
 
 function duration(value: number): number {
-  // Os timers de Node aceitam até 2^31 - 1 ms; valores maiores viram 1 ms.
   if (!Number.isFinite(value) || value < 0 || value > 2 ** 31 - 1) {
     throw new RangeError("prazo deve ser finito, não negativo e caber em um timer");
   }
   return value;
 }
 
-/** O race também encerra adaptadores que ignoram AbortSignal. */
 function withDeadline<T>(
   work: (signal: AbortSignal) => Promise<T>,
   deadline: { timeoutMs: number; error: () => Error } | undefined,
@@ -51,8 +49,6 @@ function withDeadline<T>(
       if (settled) return;
       settled = true;
       cleanup();
-      // Rejeitar antes de abortar preserva a causa mesmo se o transporte
-      // responder ao abort imediatamente com um AbortError genérico.
       reject(error);
       controller.abort(error);
     };
@@ -82,14 +78,6 @@ export type TypeSafeBudgetOptions = {
   now?: () => number;
 };
 
-/** Compartilhe a instância entre proposta, reparo JSON e lotes de decisão.
- * O relógio começa no primeiro run/withinTime e inclui intervalos/backoffs;
- * não há reset. Texto e reparo usam runCalls: só contam chamadas, com prazo
- * imposto pelo próprio transporte. Cada run/runCalls reserva uma chamada
- * antes de iniciar o trabalho, inclusive em erro.
- * Transportes com retry devem chamar onAttempt antes de cada fetch: a primeira
- * tentativa já está reservada; as seguintes consomem o mesmo orçamento.
- */
 export class TypeSafeBudget {
   private readonly maxDurationMs: number;
   private readonly maxCalls: number;
@@ -119,7 +107,6 @@ export class TypeSafeBudget {
     this.usedCalls += 1;
   }
 
-  /** Conta tentativas sem iniciar o relógio; o transporte impõe seus prazos. */
   async runCalls<T>(work: (signal: AbortSignal, onAttempt: () => void) => Promise<T>, signal?: AbortSignal): Promise<T> {
     if (signal?.aborted) throw new CancelledError();
     this.reserveCall();
@@ -146,7 +133,6 @@ export class TypeSafeBudget {
     }), signal, timeoutMs);
   }
 
-  /** Limita um workflow (incluindo backoff), sem contar outra chamada remota. */
   async withinTime<T>(work: (signal: AbortSignal) => Promise<T>, signal?: AbortSignal, timeoutMs?: number): Promise<T> {
     if (signal?.aborted) throw new CancelledError();
     if (timeoutMs !== undefined) duration(timeoutMs);

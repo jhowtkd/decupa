@@ -1,8 +1,3 @@
-// Materiais do studio (DECUPA_EDITOR_UI=studio): a fila de envios no rail.
-// O modelo é o studio-fila.js; aqui ficam os transportes de hoje, sem mudar
-// protocolo (ResumableMediaUpload + POST project/media no modo equipe, POST
-// project/import no local), o desenho da lista e o arraste sobre o rail.
-// Nada aqui roda sozinho: só o arquivo escolhido pela pessoa sobe.
 import { ResumableMediaUpload, UploadPausedError, uploadFingerprint } from "./media-upload.js";
 import { RESERVA_PERDIDA, criarFila } from "./studio-fila.js";
 import { projectHeaders, projectPath } from "../project-path.js";
@@ -22,25 +17,14 @@ function projetoAtual() {
     || globalThis.location?.pathname || "";
 }
 
-/** Arquivo que só existe no manifesto: mesma impressão que o media-upload.js calcula. */
 function arquivoSalvo(item) {
   return { name: item.nome, size: item.tamanho, lastModified: item.ultimaModificacao };
 }
 
-/** Erro de HTTP com o status preservado, como o media-upload.js faz; `dono` marca a Reserva perdida. */
 function httpError(status, message, dono = null) {
   return Object.assign(new Error(message), { status }, dono ? { dono } : {});
 }
 
-/**
- * Monta a fila no rail de Materiais. `setStage` leva à etapa onde a fila
- * aparece; `onAtividade` diz ao bootstrap o que mostrar no status e se o
- * envio local está em voo (ui.importing segura edições, como na legacy).
- * `onConflitoDeReserva` repassa o 409 com dono do POST local (que não passa
- * pelo api.call) à UI da Reserva, que entra em Modo Leitura na hora.
- * Devolve `adicionar(arquivos)`, a porta de entrada do seletor e do arraste,
- * e `pausarPorReserva()`, que o bootstrap chama ao entrar em Modo Leitura.
- */
 export function mountMateriais({
   state, api, setStage = () => {}, teamMode = false, mediaEnabled = false,
   readOnly = () => false, onAtividade = () => {}, onConflitoDeReserva = () => {},
@@ -49,16 +33,12 @@ export function mountMateriais({
   fetchImpl = (url, init) => fetch(url, init),
 }) {
   const modo = teamMode && mediaEnabled ? "equipe" : "local";
-  /** Envio em voo por item: o cliente retomável e a promessa do start (equipe) ou o abort do POST (local). */
   const envios = new Map();
 
   async function importar(item, tentativa = 0) {
     const arquivo = item.arquivo;
     const revision = state.get("project").revision;
-    // A URL vai inteira no template: o rastreador de recursos dos testes HTTP
-    // lê `import` seguido de aspas como um import de módulo.
     const url = projectPath(`project/import?baseRevision=${revision}&name=${encodeURIComponent(arquivo.name)}`);
-    // Pausar e Remover interrompem o corpo; o servidor apaga o .part do que não chegou inteiro.
     const controle = new AbortController();
     envios.set(item.chave, { abortar: () => controle.abort() });
     let res;
@@ -75,12 +55,10 @@ export function mountMateriais({
     } finally {
       envios.delete(item.chave);
     }
-    // Reserva perdida: repetir mandaria o arquivo inteiro de novo para outro 409.
     if (res.status === 409 && body.dono) {
       onConflitoDeReserva(body);
       throw httpError(409, body.error || RESERVA_PERDIDA, body.dono);
     }
-    // Revisão andou entre um arquivo e outro: reconcilia e tenta uma vez.
     if (res.status === 409 && tentativa === 0) {
       await api.call("project").catch(() => {});
       return importar(item, 1);
@@ -115,7 +93,6 @@ export function mountMateriais({
         body: JSON.stringify({ baseRevision: state.get("project").revision, mediaId }),
         label: "Adicionando Mídia…",
       });
-      // O api.call já levou o 409 com dono à UI da Reserva; o dono marca o erro para a fila parar.
       if (!res.ok) throw httpError(res.status, body?.error || "erro " + res.status, body?.dono);
       return { sha256: body.source?.sha256 ?? mediaId, reaproveitada: body.reused === true };
     },
@@ -133,14 +110,11 @@ export function mountMateriais({
       }
       if (vivo?.upload) {
         await vivo.upload.cancel(alvo);
-        // O POST de criação pode ainda estar em voo (sem id para apagar): quando o
-        // start assentar, o id existe e a sessão e o decupa.uploads.v1 são limpos também.
         await vivo.inicio.catch(() => {});
         if (vivo.upload.uploadId) await vivo.upload.cancel(alvo);
         return;
       }
       if (modo !== "equipe") return;
-      // Depois de recarregar não há cliente vivo: o id salvo diz o que apagar no servidor.
       const upload = criarEnvio({ storage });
       upload.uploadId = upload.readSaved(alvo)?.id ?? null;
       await upload.cancel(alvo);
@@ -153,8 +127,6 @@ export function mountMateriais({
     },
     onChange: (visao) => render(visao),
   });
-
-  /* ---- Desenho ---- */
 
   const section = document.createElement("section");
   section.id = "filaMateriais";
@@ -180,7 +152,6 @@ export function mountMateriais({
   let ultimaAtividade = { importando: false, rotulo: null };
 
   function definirTexto(element, texto) {
-    // Regravar o mesmo texto reanuncia a região viva a cada progresso.
     if (element.textContent !== texto) element.textContent = texto;
   }
 
@@ -207,7 +178,6 @@ export function mountMateriais({
     definirTexto(msg, item.mensagem || "");
     msg.hidden = !item.mensagem;
     const acoes = li.querySelector(".fila-item-acoes");
-    // Os botões só são refeitos quando as ações mudam: o foco do teclado fica.
     const assinatura = item.acoes.join(",");
     if (acoes.dataset.acoes !== assinatura) {
       const focada = acoes.contains(document.activeElement) ? document.activeElement.dataset.acao : null;
@@ -233,7 +203,6 @@ export function mountMateriais({
 
   function render(visao) {
     section.hidden = visao.itens.length === 0;
-    // Projeto ainda vazio com arquivos na fila: o studio.css troca o guia de importar pela fila.
     if (visao.itens.length) document.body.dataset.fila = "ativa";
     else delete document.body.dataset.fila;
     definirTexto(resumo, visao.resumo);
@@ -248,7 +217,6 @@ export function mountMateriais({
       li.remove();
       linhas.delete(chave);
     }
-    // appendChild move o nó que já existe: a ordem segue a da fila sem recriar linhas.
     let anterior = null;
     for (const item of visao.itens) {
       const li = linha(item);
@@ -264,7 +232,6 @@ export function mountMateriais({
       importando: modo === "local" && ativo?.estado === "enviando",
       rotulo: ativo ? "Enviando " + posicao + "/" + visao.itens.length + " · " + ativo.nome + "…" : null,
     };
-    // Só avisa o bootstrap quando muda: o progresso não pisa no rótulo de outra ação.
     if (atividade.importando !== ultimaAtividade.importando || atividade.rotulo !== ultimaAtividade.rotulo) {
       ultimaAtividade = atividade;
       onAtividade(atividade);
@@ -277,12 +244,9 @@ export function mountMateriais({
   }
 
   function atualizarAvisoDeSaida(emVoo) {
-    // Recarregar no meio do envio não perde o que concluiu, mas interrompe o arquivo em voo.
     if (emVoo) window.addEventListener("beforeunload", avisarAoSair);
     else window.removeEventListener("beforeunload", avisarAoSair);
   }
-
-  /* ---- Eventos ---- */
 
   lista.addEventListener("click", (event) => {
     const button = event.target.closest("button[data-acao]");
@@ -297,7 +261,6 @@ export function mountMateriais({
   escolher.addEventListener("click", () => document.getElementById("filePicker")?.click());
   limpar.addEventListener("click", () => fila.limparConcluidos());
 
-  // Em Materiais o texto (onde a legacy recebe arrastes) fica fora da vista: o rail recebe.
   const rail = document.getElementById("rail");
   rail?.addEventListener("dragover", (event) => {
     if (!event.dataTransfer?.types?.includes?.("Files")) return;
@@ -317,7 +280,6 @@ export function mountMateriais({
   state.subscribe("project", () => fila.sincronizar());
   fila.sincronizar();
 
-  /** Porta de entrada do seletor e do arraste no studio. */
   function adicionar(arquivos) {
     if (readOnly() || !arquivos.length) return;
     if (!state.get("project")) {
@@ -325,13 +287,11 @@ export function mountMateriais({
       return;
     }
     fila.adicionarArquivos(arquivos);
-    // A fila mora em Materiais: o diálogo de Mídia sai da frente e a etapa vai até ela.
     const dialog = document.getElementById("mediaDialog");
     if (dialog?.open) dialog.close();
     setStage("materiais");
   }
 
-  /** Modo Leitura: a fila para (no modo equipe, a parte em voo também) e diz por quê. */
   function pausarPorReserva() {
     fila.pausar({ motivo: RESERVA_PERDIDA });
   }

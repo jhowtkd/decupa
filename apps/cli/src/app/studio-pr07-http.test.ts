@@ -1,6 +1,3 @@
-// PR 7 pelo servidor real: as telas fora da Montagem (login, Limpar arquivos,
-// Configurações, Limpeza de fala e Receitas) na legacy, byte a byte, e no
-// studio com o shell próprio ou derivado, sempre com os mesmos ids e scripts.
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +13,6 @@ const SENHA = { DECUPA_AUTH_PASSWORD: "senha-ficticia-do-teste", DECUPA_SESSION_
 
 async function limpa(...dirs: string[]) { for (const d of dirs) await rm(d, { recursive: true, force: true }); }
 
-/** Raiz com o Projeto de montagem `alpha` e o de Limpeza `limpeza` (mídia fictícia). */
 async function seedComLimpeza() {
   const { root } = await seedRaiz();
   const limpeza = join(root, "limpeza");
@@ -44,7 +40,6 @@ async function sobeAvulso(variante: Variante, env: Record<string, string> = {}) 
   return { app, base: `http://127.0.0.1:${app.port}`, dir, cfg };
 }
 
-/** O que o runtime da Limpeza faz com page.html: o jobId vem do próprio servido. */
 function limpezaEsperada(page: string, servido: string, prefix: string, css?: string): string {
   const jobId = /\|\|\s*"([0-9a-f-]{36})"/.exec(servido)?.[1];
   expect(jobId, "jobId no HTML servido").toBeDefined();
@@ -54,8 +49,6 @@ function limpezaEsperada(page: string, servido: string, prefix: string, css?: st
 
 const ids = (html: string) => new Set([...html.matchAll(/\sid=["']([^"']+)["']/g)].map((m) => m[1]!));
 const consultados = (js: string) => [...new Set([...js.matchAll(/\$\(\s*["']([A-Za-z][\w-]*)["']\s*\)/g)].map((m) => m[1]!))].sort();
-
-// ---------- legacy: byte a byte, sem a variável ----------
 
 it("legacy (Raiz): /cleanup, /settings, /login e a Limpeza de fala são os de hoje e nenhuma CSS do studio existe", async () => {
   const { app, base, root, cfg } = await sobeRaiz("legacy");
@@ -69,7 +62,6 @@ it("legacy (Raiz): /cleanup, /settings, /login e a Limpeza de fala são os de ho
     for (const css of ["/hub/cleanup-studio.css", "/login/studio.css", "/settings/studio.css", "/studio.css", "/projects/limpeza/studio.css"]) {
       expect((await fetch(`${base}${css}`)).status, css).not.toBe(200);
     }
-    // As CSS comuns seguem servidas.
     for (const css of ["/hub/cleanup.css", "/login.css", "/settings/tokens.css"]) expect((await fetch(`${base}${css}`)).status, css).toBe(200);
   } finally { await app.close(); await limpa(root, cfg); }
 });
@@ -112,7 +104,6 @@ it("legacy: valor desconhecido de DECUPA_EDITOR_UI também serve a tela de hoje,
     const base = `http://127.0.0.1:${app.port}`;
     expect(await (await fetch(`${base}/cleanup`)).text()).toBe(await ler("hub/cleanup.html"));
     expect((await fetch(`${base}/hub/cleanup-studio.css`)).status).not.toBe(200);
-    // As outras telas também servem a legacy sem ler a variável de novo.
     expect(await (await fetch(`${base}/settings`)).text()).toBe(await ler("settings.html"));
     expect(await (await fetch(`${base}/login`)).text()).toBe(await ler("login/page.html"));
     expect(await (await fetch(`${base}/projects/limpeza/`)).text()).not.toContain("decupa-editor-ui");
@@ -123,8 +114,6 @@ it("legacy: valor desconhecido de DECUPA_EDITOR_UI também serve a tela de hoje,
     await limpa(root, cfg);
   }
 });
-
-// ---------- studio: shell próprio ou derivado ----------
 
 it("studio (Raiz): /cleanup é cleanup-studio.html, as CSS dão 200 e a Limpeza de fala na Raiz é a derivada com o link prefixado", async () => {
   const { app, base, root, cfg } = await sobeRaiz("studio");
@@ -148,7 +137,6 @@ it("studio (Raiz): /cleanup é cleanup-studio.html, as CSS dão 200 e a Limpeza 
     expect(lc.status).toBe(200);
     expect(await lc.text()).toBe(await ler("studio.css"));
 
-    // Entrega limpar arquivos e Receitas: os tokens vêm daqui.
     expect((await fetch(`${base}/settings/tokens.css`)).status).toBe(200);
     expect((await fetch(`${base}/templates`)).status).toBe(200);
   } finally { await app.close(); await limpa(root, cfg); }
@@ -189,7 +177,6 @@ it("studio (avulso): Limpeza de fala derivada com /studio.css, /settings derivad
     expect(await css.text()).toBe(await ler("studio.css"));
     expect(await (await fetch(`${base}/settings`)).text()).toBe(withStudioShell(await ler("settings.html"), "/settings/studio.css"));
     expect((await fetch(`${base}/settings/studio.css`)).status).toBe(200);
-    // O corpo e o script da Limpeza não mudam: só o <head> ganha a meta e o link.
     const legacy = limpezaEsperada(await ler("page.html"), servido, "");
     expect(servido.slice(servido.indexOf("<body"))).toBe(legacy.slice(legacy.indexOf("<body")));
   } finally { await app.close(); await limpa(dir, cfg); }
@@ -211,7 +198,6 @@ it.each([["Raiz", true], ["avulso", false]] as const)("studio (%s com senha): /l
     expect(doHtml.has("error")).toBe(true);
     expect(html).toMatch(/<input[^>]*name="nome"/);
     expect(html).toMatch(/<input[^>]*name="senha"/);
-    // Sem sessão o resto continua protegido, inclusive as CSS do studio e os tokens.
     const protegidas = ["/settings", "/settings/studio.css", "/settings/tokens.css",
       ...(raiz ? ["/hub/cleanup-studio.css", "/projects/limpeza/studio.css"] : ["/studio.css"])];
     for (const caminho of protegidas) {
@@ -245,8 +231,6 @@ it("studio: /settings/tokens.css também sai no projeto único, que entrega as R
     expect(await (await fetch(`${base}/templates`)).text()).toContain("/settings/tokens.css");
   } finally { await app.close(); await limpa(root); }
 });
-
-// ---------- paridade de ações (estática) ----------
 
 type Acoes = { controles: string[]; links: string[]; scripts: string[] };
 function acoesDe(html: string): Acoes {

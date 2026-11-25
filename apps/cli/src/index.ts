@@ -103,17 +103,6 @@ function envWithNetworkFlags(values: NetworkFlagValues): Record<string, string |
   };
 }
 
-/**
- * Segura o servidor até um sinal de encerramento. Ctrl+C, `kill` e fechar a
- * janela do terminal (SIGHUP) passam pelo mesmo shutdown; `process.on` com a
- * flag `closing` faz o segundo sinal — o launcher repassando, o terminal
- * mandando de novo — ser ignorado em vez de matar o processo no meio do
- * close(). O evento `exit` cobre a saída que não veio de sinal (erro fatal):
- * lá só o trecho síncrono roda, e é nele que close() derruba os filhos, que
- * são líderes de grupo e sobreviveriam ao processo. No caminho por sinal o
- * close() espera os filhos saírem (SIGKILL para quem ignora SIGTERM) antes do
- * process.exit; um timer solto morreria com ele.
- */
 function serveUntilShutdown(app: { close(): Promise<void>; killChildren(): void }): Promise<void> {
   return new Promise<void>((resolve) => {
     let closing = false;
@@ -127,14 +116,10 @@ function serveUntilShutdown(app: { close(): Promise<void>; killChildren(): void 
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
       process.on(signal, () => { void shutdown(); });
     }
-    // Sem sinal (erro fatal) só o trecho síncrono roda: o close() já mandou
-    // SIGTERM e não dá para esperar a escalada, então quem sobrar leva SIGKILL.
     process.on("exit", () => { void shutdown(); app.killChildren(); });
   });
 }
 
-/** `listen` ocupado chega como `EADDRINUSE` cru; quem abriu o app só precisa
- *  saber que a porta está em uso e como escolher outra. */
 function friendlyError(error: unknown): string {
   const err = error as NodeJS.ErrnoException & { port?: number };
   if (err?.code === "EADDRINUSE") return `porta ${err.port ?? "pedida"} ocupada; use --port`;
@@ -453,7 +438,6 @@ async function main(argv: string[]): Promise<number> {
     const url = `http://${host}:${app.port}/projects/${projectId}/`;
     console.log(`tela de limpeza aberta em ${url}`);
     console.log("Ctrl+C para encerrar");
-    // Abre o navegador; falhar aqui não é motivo para derrubar o servidor.
     if (!appEnv.DECUPA_NO_BROWSER && isLoopbackBind(app.address)) openBrowser(url);
     await serveUntilShutdown(app);
     return 0;
@@ -538,8 +522,6 @@ async function main(argv: string[]): Promise<number> {
 try {
   process.exitCode = await main(process.argv.slice(2));
 } catch (error) {
-  // Uma falha esperada (arquivo ausente, terminal errado) deve sair com uma
-  // frase, não com pilha de chamadas. A pilha só aparece se DECUPA_DEBUG=1.
   console.error(`erro: ${friendlyError(error)}`);
   if (process.env.DECUPA_DEBUG === "1" && error instanceof Error) {
     console.error(error.stack);

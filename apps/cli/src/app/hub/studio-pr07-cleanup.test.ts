@@ -1,6 +1,3 @@
-// Limpar arquivos (PR 7): o mesmo cleanup.js roda sobre a legacy e sobre o shell
-// do studio. A lista do que sai aparece antes e a remoção só é pedida depois
-// das confirmações.
 import { readFile } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { installDom, type El } from "../assembly/editor/fake-dom.test-helper.ts";
@@ -36,7 +33,6 @@ describe.each(VARIANTES)("%s", (_nome, arquivo) => {
     vi.stubGlobal("fetch", fetchFalso);
     (document.getElementById("plan") as unknown as { scrollIntoView: () => void }).scrollIntoView = () => {};
     vi.resetModules();
-    // O cleanup.js é script de página, sem tipos de módulo.
     const caminho = "./cleanup.js";
     await import(/* @vite-ignore */ caminho);
     await flush();
@@ -51,7 +47,6 @@ describe.each(VARIANTES)("%s", (_nome, arquivo) => {
     expect(el(document, "plan").hidden).toBe(false);
     expect(el(document, "items").children.map((c) => c.textContent).join()).toContain("exports/1/x.mp4");
     expect(el(document, "confirm").disabled).toBe(true);
-    // Tentar enviar antes de marcar não pede nada ao servidor.
     el(document, "confirmation").dispatchEvent({ type: "submit" });
     await flush();
     expect(chamadas.some((c) => c.url.endsWith("/confirm"))).toBe(false);
@@ -64,7 +59,6 @@ describe.each(VARIANTES)("%s", (_nome, arquivo) => {
     const post = chamadas.find((c) => c.url.endsWith("/confirm"));
     expect(post).toMatchObject({ method: "POST", url: "/api/cleanup/projects/alpha/confirm" });
     expect(JSON.parse(post!.body!)).toEqual({ planId: "plano-1", confirmed: true, acknowledgeOffline: false });
-    // Concluída a limpeza o plano some e o confirmar volta a ficar desabilitado.
     expect(el(document, "plan").hidden).toBe(true);
     expect(el(document, "confirm").disabled).toBe(true);
   });

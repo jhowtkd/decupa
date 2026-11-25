@@ -14,11 +14,6 @@ function fpsToken(fps: number): string {
   return fps.toFixed(6).replace(/0+$/, "").replace(/\.$/, "").replace(".", "p");
 }
 
-/**
- * MP4 com exatamente `frames` quadros a `fps` (vídeo + AAC).
- * Cache em tests/fixtures/generated/, gravado em temporário e renomeado:
- * os workers do vitest geram o mesmo arquivo em paralelo.
- */
 export function exactReferenceMp4(frames: number, fps: number): Promise<string> {
   if (!Number.isInteger(frames) || frames <= 0) {
     return Promise.reject(new Error(`quadros inválidos: ${frames}`));
@@ -85,7 +80,6 @@ type EngineDoc = {
   tracks?: { clips?: EngineClip[] }[];
 };
 
-/** Duração da timeline do motor: max(timeline_start + end − start), em quadros. */
 export function spanFromEngineTimeline(doc: unknown): { frames: number; fps: number } {
   if (typeof doc !== "object" || doc === null) throw new Error("timeline inválida");
   const root = doc as EngineDoc;
@@ -104,11 +98,6 @@ export function spanFromEngineTimeline(doc: unknown): { frames: number; fps: num
   return { frames: Math.max(0, Math.round(end * fps)), fps };
 }
 
-/**
- * Se a chamada é um render (`--timeline`), grava reference.mp4 com a duração
- * da timeline. Timeline vazia não ganha o clipe de 3 s. Sem `--timeline`,
- * devolve false e o chamador mantém o comportamento anterior.
- */
 export async function writeTimelineReference(call: {
   args: readonly string[];
   cwd?: string;
@@ -128,10 +117,6 @@ export async function writeTimelineReference(call: {
   return true;
 }
 
-/**
- * MP4 minúsculo (16×16, sem áudio) com duração de container igual a `seconds`.
- * Serve de proxy longo: o encode stillimage não cresce com a duração.
- */
 export function stillDurationMp4(seconds: number): Promise<string> {
   if (!Number.isInteger(seconds) || seconds <= 0) {
     return Promise.reject(new Error(`duração inválida: ${seconds}`));
@@ -182,7 +167,6 @@ async function writeStill(seconds: number): Promise<string> {
   return dest;
 }
 
-/** MP4 cuja duração é a da montagem (max startFrame + durationFrames). */
 export function referenceForAssembly(assembly: {
   fps: { num: number; den: number };
   tracks: { clips: { startFrame: number; durationFrames: number }[] }[];

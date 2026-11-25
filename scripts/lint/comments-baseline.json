@@ -1,0 +1,109 @@
+{
+  "apps/cli/src/app/assembly/editor/cobertura.js": [
+    "dd96eab9f9ab114d"
+  ],
+  "apps/cli/src/app/assembly/editor/contexto.js": [
+    "44a701d6630533a9",
+    "da977b5f641c0e16",
+    "e937c7b2c63973bb"
+  ],
+  "apps/cli/src/app/assembly/editor/montage.js": [
+    "154634041e7cd032",
+    "7f027ad534454f79",
+    "83530528dc0bd532",
+    "c57dcda0cbd94f72"
+  ],
+  "apps/cli/src/app/assembly/editor/playback.js": [
+    "19c0621b20b360a5",
+    "215bf1a0ed6eddff",
+    "36801e8897591877",
+    "5d01c5fc14dc6a4b",
+    "7492f5ae2fb6d822",
+    "7ca94bb5624da65c",
+    "94195fbef69227dd",
+    "9e645169deab3e63"
+  ],
+  "apps/cli/src/app/assembly/editor/progress.js": [
+    "932238df8c157284"
+  ],
+  "apps/cli/src/app/assembly/editor/rail.js": [
+    "37139e512ebc56a1",
+    "41fee546afc75fa4",
+    "5c713f7920e697b4",
+    "72f4020da22c8865",
+    "af49879ed3ce3a9f",
+    "c4d1523e2d7263f9"
+  ],
+  "apps/cli/src/app/assembly/editor/sequencia.js": [
+    "07b98e9c76623f65",
+    "338abf876c880c91",
+    "455c5d659865c6e4",
+    "54de32a9bb6d43a5",
+    "7b5da58b238fdb9d",
+    "938ec7eeafa600be",
+    "aa637362e7aa7cdc",
+    "ad393822c773e5e1",
+    "bbc88d2a86204f05"
+  ],
+  "apps/cli/src/app/assembly/editor/studio-busca.js": [
+    "05f98734f1b16f78"
+  ],
+  "apps/cli/src/app/assembly/editor/studio-fila.js": [
+    "151324e51ec07c1e",
+    "5bde79542253d0bf"
+  ],
+  "apps/cli/src/app/assembly/editor/studio-renomear.js": [
+    "fc38243596e695cc"
+  ],
+  "apps/cli/src/app/assembly/editor/studio-revisao.js": [
+    "c19d0899b7314b70"
+  ],
+  "apps/cli/src/app/assembly/editor/texto.js": [
+    "0f782dce7715ef91",
+    "0ff3af88b44fb3dc",
+    "1611e7b8db6ffbd6",
+    "61575b251dcd3bd8",
+    "6fe87307c5d2dd4e",
+    "72518a538beed521",
+    "7781486261436ef4",
+    "b0b1c8d2652f3ef6",
+    "c8ee8c5b91d32c70",
+    "da0431fa5f98f125",
+    "e788d2eb12b99d3e",
+    "ee1d879755224497"
+  ],
+  "apps/cli/src/app/assembly/page.js": [
+    "06b429fe446e7a9b",
+    "157beda454920988",
+    "8b3ea14774ea4451"
+  ],
+  "apps/cli/src/app/edit-reservation-ui.js": [
+    "04a6d4b6da03cd04",
+    "93f86d2d3af90c42"
+  ],
+  "apps/cli/src/app/hub/batch.js": [
+    "c722bf511e149d0d",
+    "cff71e5f0d1d4324"
+  ],
+  "apps/cli/src/app/hub/gaveta.js": [
+    "6e64f7446bcdea38"
+  ],
+  "apps/cli/src/app/keeplist.js": [
+    "132f726cb2a15544",
+    "2287f7681e3bb61e",
+    "2287f7681e3bb61e",
+    "71cc2e480310093c",
+    "74c5c0cb7742c4e8",
+    "74c5c0cb7742c4e8",
+    "ffc7ea49dc54181a"
+  ],
+  "apps/cli/src/app/project-path.js": [
+    "759697e5b4005f1f",
+    "81ecb24be45e28b9"
+  ],
+  "scripts/setup.mjs": [
+    "e41bc717616f347d",
+    "ecb8d2ce4146be40",
+    "f946a7768f7f585f"
+  ]
+}

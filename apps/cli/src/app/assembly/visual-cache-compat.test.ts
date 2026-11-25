@@ -26,7 +26,6 @@ it("Montagem reaproveita envelope e identidade visual do Luna (OpenAI) sem chama
   const stored = { openaiApiKey: "fake" };
   await writeCredentials(dir, stored);
   const source = { ...fixtureAssembly().sources[0]!, path: join(dir, "missing.mp4") };
-  // Forma literal da identidade atual, sem usar o resolvedor novo para gravar.
   const identityKey = await cacheWith(dir, source.sha256, { providerKey: OPENAI_BASE, model: OPENAI_VISUAL_MODEL,
     payloadProfile: payloadProfileKey({ profile: "openai-reasoning-none", model: OPENAI_VISUAL_MODEL, baseUrl: OPENAI_BASE, apiKey: "x" } as never) });
   let calls = 0;

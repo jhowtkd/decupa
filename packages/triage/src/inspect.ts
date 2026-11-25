@@ -17,7 +17,6 @@ export interface InspectFlag {
 }
 
 export interface InspectOutcome {
-  /** Só entra claim com take substituto que `verifyClaims` aceita. */
   claims: StructureClaim[];
   flags: InspectFlag[];
 }
@@ -28,7 +27,6 @@ function motorBetween(a: IndexUnit, b: IndexUnit): number | null {
   return null;
 }
 
-/** Take posterior na janela de retake que ainda fica. Sem isso, inspect não dropa. */
 function laterSubstitute(
   unit: IndexUnit,
   index: SpeechIndex,
@@ -60,10 +58,6 @@ export function normalizeInspectVerdict(raw: unknown, unitId: string): InspectVe
   };
 }
 
-/**
- * Confirma faixa ambígua. Drop automático só com retake substituto que confere;
- * sem substituto, só flag.
- */
 export function applyInspect(
   verdicts: InspectVerdict[],
   index: SpeechIndex,
@@ -117,7 +111,6 @@ export function applyInspect(
   return { claims, flags };
 }
 
-/** Visual ruim ou ambíguo que não saiu: olhe isto, não corte. */
 export function flagsWithoutSubstitute(
   visual: VisualUnitFlags[],
   dropped: Set<string>,

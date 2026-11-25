@@ -1,4 +1,3 @@
-/** Respostas fora de ordem e polls durante um clique pendente não desfazem a seleção. */
 export function reviewGeneration() {
   let submitted = 0, applied = 0;
   const pending = new Set();

@@ -1,7 +1,3 @@
-/**
- * Grava ~/.decupa/credentials a partir do ambiente da máquina.
- * Não imprime a chave. Luna da empresa só é gravado na primeira configuração.
- */
 import { homedir } from "node:os";
 import { installCompanyCredentials } from "../packages/triage/src/company-credentials.ts";
 

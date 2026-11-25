@@ -1,25 +1,16 @@
-// Busca no texto do studio (DECUPA_EDITOR_UI=studio): palavras e frases sobre
-// o modelo editorial (cenas, takes e o material que ficou fora da montagem),
-// nunca sobre o DOM, que a virtualização de texto.js monta só em parte.
-// Abrir, digitar e navegar não chamam a API nem mexem na seleção: a lista vai
-// pela chave "busca" do estado, e o texto destaca as ocorrências e revela a
-// atual (monta a cena, abre a zona omitida e rola até a palavra).
 import { ICON } from "./icons.js";
 import { effectiveWords, normalizeRanges, takeWords } from "./montage.js";
 import { selectionKey } from "./texto.js";
 
-/** Texto comparável (puro): sem caixa, acento nem pontuação, com espaços simples. */
 export function normalizarBusca(text) {
   return String(text ?? "").normalize("NFD").replace(/\p{M}+/gu, "").toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
-/** Trecho pesquisável: o texto comparável e, por palavra, onde começa, onde termina e a ocorrência. */
 function novoTrecho(cena, tipo, fonte, sourceId) {
   return { cena, tipo, fonte, sourceId, inicio: Infinity, texto: "", de: [], ate: [], chaves: [] };
 }
 
-// Termos já normalizados: o vocabulário falado é pequeno e se repete muito.
 const termos = new Map();
 const MAX_TERMOS = 50_000;
 
@@ -44,7 +35,6 @@ function acrescentar(trecho, chave, word) {
   trecho.inicio = Math.min(trecho.inicio, word.start);
 }
 
-/** Cena cujo take da Mídia fica mais perto do intervalo; no empate, a primeira. */
 function cenaMaisPerto(usos, start, end) {
   let melhor = 0;
   let distancia = Infinity;
@@ -67,10 +57,6 @@ function construirIndice(project) {
     }
     trechos.push(trecho);
   });
-  // Cada zona omitida lista a Mídia inteira menos a fala da própria cena, então
-  // a mesma palavra aparece em toda zona. A busca conta uma vez só o que nenhum
-  // take usa, na zona da cena mais perto no tempo, em sequências que param onde
-  // um take começa (a frase não atravessa material usado).
   project.assembly.sources.forEach((source, fonte) => {
     const usos = [];
     project.scenes.forEach((scene, cena) => {
@@ -94,20 +80,12 @@ function construirIndice(project) {
     }
     fechar();
   });
-  // Ordem do documento: por cena, a fala antes das zonas, que seguem a ordem das Mídias.
   trechos.sort((a, b) => a.cena - b.cena || a.tipo - b.tipo || a.fonte - b.fonte || a.inicio - b.inicio);
   const posicoes = new Map();
   for (const trecho of trechos) for (const chave of trecho.chaves) posicoes.set(chave, posicoes.size);
   return { trechos, posicoes };
 }
 
-/**
- * O que muda as palavras pesquisáveis. Cada resposta traz um objeto de
- * projeto novo, mesmo sem mudar o texto (poll, prévia); cenas e cortes só
- * mudam com revisão nova, e o que muda na mesma revisão (correção que
- * termina em segundo plano, transcrição que chega) aparece no status e na
- * contagem.
- */
 function chaveDeConteudo(project) {
   return [
     project.id, project.revision,
@@ -119,12 +97,6 @@ function chaveDeConteudo(project) {
 
 let ultimoIndice = { chave: null, valor: null };
 
-/**
- * Trechos pesquisáveis na ordem do documento e a posição de cada ocorrência
- * (puro, reaproveitado enquanto o conteúdo não muda): a fala de cada cena,
- * com palavras mantidas e cortadas, e o material de cada Mídia que nenhum
- * take usa. Palavra que encosta num take não conta como não usada.
- */
 export function indiceDeBusca(project) {
   const chave = chaveDeConteudo(project);
   if (ultimoIndice.chave === chave) return ultimoIndice.valor;
@@ -149,7 +121,6 @@ export function ocorrencias(project, consulta) {
     let k = 0;
     let at = trecho.texto.indexOf(termo);
     while (at >= 0) {
-      // No meio de uma palavra não conta; a procura segue um caractere adiante.
       if (at > 0 && trecho.texto[at - 1] !== " ") {
         at = trecho.texto.indexOf(termo, at + 1);
         continue;
@@ -165,25 +136,18 @@ export function ocorrencias(project, consulta) {
   return out;
 }
 
-/** Contador (puro): "n de m", com a marca de fora da montagem na atual. */
 export function contadorDaBusca(consulta, lista, atual) {
   if (!normalizarBusca(consulta)) return "";
   if (!lista.length) return "Nenhuma ocorrência";
   return (atual + 1) + " de " + lista.length + (lista[atual]?.omitida ? " · fora da montagem" : "");
 }
 
-/**
- * Liga o botão "Buscar" do cabeçalho do texto e a caixa logo abaixo dele.
- * Enter e Shift+Enter navegam, Esc fecha e deixa o foco na palavra da
- * ocorrência atual; Ctrl/Cmd+F abre quando o foco está no cartão do texto.
- */
 export function mountBusca({ state, head = document.getElementById("textoHead"), texto = document.getElementById("texto") }) {
   const center = texto?.parentElement;
   if (!head || !texto || !center) return;
   const toggle = document.createElement("button");
   toggle.type = "button";
   toggle.className = "quiet small texto-busca-toggle";
-  // data-busca: buscar só lê, então segue liberado no Modo Leitura.
   toggle.dataset.busca = "";
   toggle.setAttribute("aria-expanded", "false");
   toggle.setAttribute("aria-controls", "textoBusca");
@@ -207,8 +171,6 @@ export function mountBusca({ state, head = document.getElementById("textoHead"),
   let aberta = false;
   let lista = [];
   let atual = -1;
-  // Ocorrência de onde a busca parte: a primeira selecionada ao abrir, depois
-  // a atual. A posição fica junto para quando a chave some (correção nela).
   let ancora = null;
   let ancoraPosicao = null;
 
@@ -238,7 +200,6 @@ export function mountBusca({ state, head = document.getElementById("textoHead"),
     if (!lista.length) atual = -1;
     else if (exata !== undefined) atual = Math.max(0, lista.findIndex((item) => posicao(item) >= exata));
     else if (ancoraPosicao != null) {
-      // A ocorrência de antes sumiu: segue na mais perto de onde ela estava.
       atual = 0;
       for (const [i, item] of lista.entries()) {
         if (Math.abs(posicao(item) - ancoraPosicao) < Math.abs(posicao(lista[atual]) - ancoraPosicao)) atual = i;
@@ -255,7 +216,6 @@ export function mountBusca({ state, head = document.getElementById("textoHead"),
     publicar(true);
   }
 
-  /** A busca parte da primeira palavra selecionada que ela conhece; sem seleção, do começo. */
   function ancorarNaSelecao() {
     const project = state.get("project");
     const selecao = state.get("selection");
@@ -284,7 +244,6 @@ export function mountBusca({ state, head = document.getElementById("textoHead"),
     input.select?.();
   }
 
-  /** Fecha; com `focar`, o texto põe o foco na palavra da ocorrência atual. */
   function fechar(focar = true) {
     if (!aberta) return;
     const corrente = lista[atual];
@@ -320,8 +279,6 @@ export function mountBusca({ state, head = document.getElementById("textoHead"),
       passo(ev.shiftKey ? -1 : 1);
     }
   });
-  // Ctrl/Cmd+F no texto: a busca do navegador não vê as cenas virtualizadas.
-  // Com o texto escondido (a Entrega ocupa o cartão), o atalho segue com o navegador.
   document.addEventListener("keydown", (ev) => {
     if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.key?.toLowerCase() !== "f" || toggle.hidden) return;
     if (head.hidden || texto.hidden || !center.contains(ev.target)) return;
@@ -332,12 +289,9 @@ export function mountBusca({ state, head = document.getElementById("textoHead"),
   function paintToggle(project) {
     toggle.hidden = !project?.scenes?.length;
     if (toggle.hidden) fechar(false);
-    // Edição, correção ou poll: refaz a lista e segue na mesma ocorrência, sem rolar.
     else if (aberta && normalizarBusca(input.value)) buscar(false);
   }
   state.subscribe("project", paintToggle);
-  // Fora da Edição o texto some: a busca fecha, como a barra da seleção, e
-  // nenhum projeto novo refaz a lista sem ninguém ver.
   state.subscribe("stage", (stage) => {
     if (stage !== "edicao") fechar(false);
   });

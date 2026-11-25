@@ -49,7 +49,7 @@ it("relatório usa a receita congelada no aceite, não a versão da biblioteca",
   ] });
   const report = buildTemplateReport(p);
   expect(report.recipe).toEqual({ id: recipe().id, revision: 3, name: "Evento" });
-  expect(report.rules).toHaveLength(2); // regra desabilitada não entra
+  expect(report.rules).toHaveLength(2);
   expect(report.rules[0]).toMatchObject({ ruleId: "r1", status: "applied", sceneIds: ["s1"] });
   expect(report.rules[1]).toMatchObject({ ruleId: "r2", status: "adapted", sceneIds: null });
 });

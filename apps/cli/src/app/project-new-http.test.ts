@@ -259,9 +259,6 @@ it("aguarda a análise de Mídia e o journal antes de fechar e apagar a Montagem
     releaseMetricsClose();
     await metricsCloseFinished;
     await closing;
-    // Só dê tempo para a gravação antiga terminar se as capturas já provaram
-    // que close resolveu antes do worker ou do journal. No caminho correto,
-    // a remoção acontece imediatamente após confirmar o flush abaixo.
     if (closeFinishedWhileBlocked || !journalStillBlocking) {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
@@ -325,7 +322,6 @@ it("aceita Mídias do acervo na criação de Montagem e serve a fonte dentro do 
     expect(project.assembly.sources).toHaveLength(1);
     expect(project.assembly.sources[0]).toMatchObject({ sha256: mediaId, name: "gravacao.mp4" });
 
-    // A mesma Mídia pedida duas vezes (o hash em qualquer caixa) vira uma fonte só.
     const twice = await (await fetch(`${base}/project/new`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -363,7 +359,6 @@ it("ao abrir a Limpeza criada na Raiz, coloca o preparo na fila global", async (
   const holder = createFileCoordinator(coordinatorDir, { limit: 1 });
   const held = holder.withSlot({ stage: "transcribing" }, () => {
     acquired();
-    // O slot só libera quando o Projeto já demonstrou que ficou aguardando.
     return new Promise<void>((resolve) => { release = resolve; });
   });
   await acquiredPromise;

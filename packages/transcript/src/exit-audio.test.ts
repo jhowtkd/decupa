@@ -5,8 +5,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 
 it("process.exit no meio da transcrição apaga o WAV temporário", async () => {
-  // O finally de transcribe() não roda no process.exit. O hook de exit é
-  // quem apaga a pasta; sem ele o WAV de uma hora fica em /tmp.
   const url = pathToFileURL(fileURLToPath(new URL("./transcribe.ts", import.meta.url))).href;
   const script = `
     import { writeFileSync } from "node:fs";

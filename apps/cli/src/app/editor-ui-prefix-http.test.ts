@@ -11,7 +11,6 @@ afterEach(() => { vi.restoreAllMocks(); });
 
 const ASSEMBLY = new URL("./assembly/", import.meta.url);
 
-/** Módulos editor/*.js que o page.js importa, extraídos do próprio fonte. */
 async function editorModules(): Promise<string[]> {
   const js = await readFile(new URL("page.js", ASSEMBLY), "utf8");
   const names = [...js.matchAll(/projectPath\("(editor\/[^"]+\.js)"\)/g)].map((m) => m[1]!);
@@ -70,7 +69,6 @@ it("studio: o HTML liga page.css e depois studio.css, os dois com o prefixo do P
     const html = await (await fetch(`${base}/projects/alpha/`)).text();
     const links = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map((m) => m[1]);
     expect(links).toEqual(["/projects/alpha/page.css", "/projects/alpha/studio.css"]);
-    // Sem @import: os dois CSS saem em paralelo, sem ida e volta em série.
     expect(await (await fetch(`${base}/projects/alpha/studio.css`)).text()).not.toMatch(/@import/);
   });
 });
@@ -125,7 +123,6 @@ it("legacy: o corpo de / é idêntico com env ausente, vazio, legacy e valor inv
       expect(corpo).not.toContain("studio.css");
     }
     expect(corpos[0]).toContain('href="/projects/alpha/page.css"');
-    // Só o valor inválido avisa, uma vez por boot.
     const avisos = aviso.mock.calls.filter(([msg]) => String(msg).includes("DECUPA_EDITOR_UI"));
     expect(avisos).toHaveLength(1);
     expect(String(avisos[0]![0])).toContain("novo");

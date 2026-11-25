@@ -40,8 +40,6 @@ describe("runCondensePrep", () => {
   });
 
   it("passa o idioma pedido adiante", async () => {
-    // O motor trata inglês e chinês nativamente; o que é PT-BR é o léxico.
-    // Transcrever em pt um material em inglês erra antes de o motor começar.
     const capturado: Capturado = { silences: 0 };
     const out = join(await mkdtemp(join(tmpdir(), "decupa-prep-")), "transcript.json");
     await runCondensePrep({ input: "/vid/talk.mp4", out, language: "en" }, deps(capturado));

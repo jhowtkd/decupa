@@ -2,7 +2,6 @@ import { expect, it } from "vitest";
 import { analysisClientOptions, assemblyTextClientOptions } from "./analysis-client.ts";
 import { OPENAI_ASSEMBLY_TEXT_BASE, OPENAI_ASSEMBLY_TEXT_MODEL, OPENAI_BASE, OPENAI_TEXT_MODEL } from "./provider.ts";
 
-// Sem rede: só a montagem das opções.
 it("texto e imagem: sempre OpenAI, Luna, perfil sem raciocínio", () => {
   expect(analysisClientOptions({ env: { OPENAI_API_KEY: "k" } })).toMatchObject({
     apiKey: "k", baseUrl: OPENAI_BASE, model: OPENAI_TEXT_MODEL, profile: "openai-reasoning-none", who: "a OpenAI",
@@ -29,7 +28,6 @@ it("arquivo antigo: a apiKey antiga NUNCA vira chave da OpenAI e a mensagem expl
   const stored = { legacyProvider: true as const };
   const error = (() => { try { analysisClientOptions({ stored, env: {} }); } catch (e) { return e as Error; } })();
   expect(error?.message).toMatch(/credenciais antigas \(outro provedor\) não são mais usadas/);
-  // Mesmo que o objeto traga os campos antigos por engano, eles não são lidos.
   expect(() => analysisClientOptions({ stored: { legacyProvider: true, apiKey: "chave-antiga", preset: "zai" } as never, env: {} })).toThrow(/OPENAI_API_KEY/);
 });
 

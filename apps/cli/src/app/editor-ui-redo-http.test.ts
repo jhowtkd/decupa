@@ -52,7 +52,6 @@ it.each(VARIANTES)("%s: desfazer, recarregar, refazer e recarregar de novo prese
       await s.app.close();
     }
 
-    // Reinício do servidor: o Refazer vem do disco.
     s = await sobe(root, variante);
     let revisaoRefeita: number;
     try {
@@ -81,7 +80,6 @@ it.each(VARIANTES)("%s: desfazer, recarregar, refazer e recarregar de novo prese
       expect({ revision: final.project.revision, cortes: removidos(final.project), redoRevision: final.redoRevision })
         .toEqual({ revision: revisaoRefeita, cortes: expect.arrayContaining([{ start: 1, end: 2 }]), redoRevision: null });
       expect(removidos(final.project)).toHaveLength(2);
-      // O Desfazer do refeito volta a existir.
       expect(final.undoRevision).not.toBeNull();
     } finally {
       await s.app.close();

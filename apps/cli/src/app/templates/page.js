@@ -5,8 +5,6 @@ const stages={media:"Conferindo referência",audio:"Analisando áudio",visual:"A
 const labels={narrative:"Estrutura narrativa",speech:"Falas e sequência",broll:"Imagens de apoio",rhythm:"Ritmo",format:"Formato",duration:"Durações",animation:"Animações"};
 async function api(path,method="GET",data){const res=await fetch("/templates/api"+path,{method,headers:{"content-type":"application/json"},...(data?{body:JSON.stringify(data)}:{})});const value=await res.json();if(!res.ok)throw Error(value.error||"Falha na operação");return value;}
 async function act(work){if(busy)return;busy=true;$("message").textContent="Processando…";try{if(await work()!==false)$("message").textContent="Atualizado.";}catch(error){$("message").textContent=error.message;}finally{busy=false;}}
-// Só a referência escolhida chega à API de templates. Cancelar ou falhar no
-// envio deixa o formulário e a receita salvos exatamente como estavam.
 function selectReference(){return new Promise(resolve=>{
  const dialog=document.createElement("dialog");dialog.id="referencePicker";
  dialog.setAttribute("aria-labelledby","referencePickerTitle");dialog.style.maxWidth="min(560px, 90vw)";
@@ -53,8 +51,6 @@ function show(r){clearTimeout(poll);current=r;dirty=false;$("detail").hidden=fal
  const running=r.analysis.status==="running";const step=["media","audio","visual","synthesis"].indexOf(r.analysis.stage);$("analysisProgress").hidden=!running;$("analysisStep").textContent=`Etapa ${step+1} de 4 — ${stages[r.analysis.stage]}`;$("analysisBar").value=Math.max(0,step);$("analysisDetail").textContent={media:"Conferindo o arquivo e a duração do vídeo.",audio:"Transcrevendo as falas da referência.",visual:"Examinando imagens do vídeo para identificar cenas e elementos visuais. Esta etapa pode levar alguns minutos.",synthesis:"Reunindo narrativa, ritmo e orientações para sua revisão."}[r.analysis.stage]||"Processando referência…";$("name").disabled=running;for(const input of $("rules").querySelectorAll("input,textarea"))input.disabled=running;$("cancel").hidden=!running;for(const id of ["save","analyze","relink"])$(id).disabled=running;$("approve").disabled=r.analysis.status!=="ready"||r.status==="approved";
  if(running)schedulePoll(r.id);
 }
-// Tick que cai durante outra ação (act ocupado) ou que falha não encerra o
-// acompanhamento: reagenda enquanto a mesma receita segue em análise.
 function schedulePoll(id){clearTimeout(poll);poll=setTimeout(async function tick(){if(current?.id!==id)return;if(busy){poll=setTimeout(tick,1000);return;}let shown=false;await act(async()=>{show((await api("/"+id)).recipe);shown=true;});if(!shown&&current?.id===id&&current.analysis.status==="running")poll=setTimeout(tick,1000);},1000);}
 $("reference").onerror=()=>{$("message").textContent="Referência indisponível. Use Religar vídeo para localizar o original.";};
 $("create").onsubmit=e=>{e.preventDefault();act(async()=>{if(dirty)throw Error("Salve suas alterações antes de criar outro template.");const name=$("newName").value;const mediaId=await selectReference();if(!mediaId){$("message").textContent="Seleção cancelada. Rascunho preservado.";return false;}const data=await api("","POST",{name,mediaId});if(data.recipe){show(data.recipe);await library();}});};

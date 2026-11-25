@@ -127,7 +127,6 @@ describe("chave da transcrição", () => {
   });
 
   it("sem taskId o worker recebe o caminho", async () => {
-    // Guarda: o padrão já era o caminho da fonte.
     const seen: string[] = [];
     await transcribe(
       { input: "/vid/aula.mp4" },
@@ -144,7 +143,6 @@ describe("chave da transcrição", () => {
 });
 
 describe("vazio já registrado e requireSpeech", () => {
-  /** Uma pasta com a fonte, o coordenador compartilhado e um worker que conta. */
   async function cenario(respostas: ("vazio" | "fala")[]) {
     const root = await mkdtemp(join(tmpdir(), "decupa-taskid-fala-"));
     const input = join(root, "aula.mp4");
@@ -181,8 +179,6 @@ describe("vazio já registrado e requireSpeech", () => {
   }
 
   it("vazio gravado como completed pela montagem não vence a limpeza: o worker roda de novo e estoura", async () => {
-    // Hoje o coordenador devolve o completed vazio, o worker nem é chamado e a
-    // mensagem "não foi guardado" sai por outro caminho (e é falsa).
     const { taskIds, ingerir } = await cenario(["vazio", "vazio"]);
     await ingerir("montagem");
     expect(taskIds).toHaveLength(1);

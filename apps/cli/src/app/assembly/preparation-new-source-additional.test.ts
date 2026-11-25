@@ -369,9 +369,6 @@ describe("barreira de fonte incluída depois da captura", () => {
 
       aborter.abort();
       gateReached = true;
-      // Let the abort path run while the terminal save is held. Depending on
-      // whether the principal catch already owns the write, run may finish or
-      // wait for this gate; the test does not choose a winning terminal state.
       await Promise.race([run, new Promise<void>((resolve) => setTimeout(resolve, 75))]);
     } finally {
       releaseCheckpoint();

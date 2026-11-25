@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 
-// A ponte roda onde o Resolve roda (POSIX: fcntl + python3); no Windows
-// o runner não tem python3 e o script importa fcntl — skip.
 describe.skipIf(process.platform === "win32")("davinci-delivery bridge", () => {
   it("entrada inválida não conecta ao Resolve", () => {
     const r = spawnSync("python3", ["scripts/davinci-delivery.py", "--request", "/inexistente/request.json"], { encoding: "utf8" });

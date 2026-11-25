@@ -1,15 +1,3 @@
-/**
- * Controle de ritmo (#66): dois perfis documentados — "natural" preserva a
- * respiração do locutor, "direto" enxuga pausas. A escolha gera uma proposta
- * comparável (mesmo trecho, efeito nas pausas, amostra auditável renderizada
- * pela própria linha de prévia) e a aplicação vai pelo mecanismo de revisão
- * existente: bump único, prévia/aprovação invalidadas, desfazer pelo
- * histórico. Palavras e proteções nunca entram no corte — a aplicação só
- * toca os vazios entre palavras alinhadas; fonte sem alinhamento é
- * informada e pulada, sem microcortes. Trocar de perfil não acumula: cada
- * take guarda o que o ritmo removeu (`take.rhythm.removed`), e a nova
- * aplicação desfaz a camada anterior antes de somar a do perfil escolhido.
- */
 import { randomUUID } from "node:crypto";
 import { compileScenes } from "./scenes.ts";
 import type { Assembly, Project, Scene, SourceRange, SpeechTake } from "./types.ts";
@@ -20,21 +8,12 @@ export type RhythmProfileId = "natural" | "direto";
 export type RhythmProfile = {
   id: RhythmProfileId;
   name: string;
-  /** Descrição do comportamento, definida por escuta. */
   description: string;
-  /** Pausas menores que isso ficam intactas. */
   minPauseSeconds: number;
-  /** Pausa maior que o mínimo é reduzida para este restante. */
   keepSeconds: number;
-  /** Respiro de borda em cada lado do corte, fora do keep. */
   edgeSeconds: number;
 };
 
-/**
- * Parâmetros por escuta: natural corta só o que soa parado demais (pausas
- * acima de 0,9s encolhem para ~0,45s, suficiente para respirar); direto
- * pressiona tudo (pausas acima de 0,35s viram ~0,15s, quase sem respiro).
- */
 export const RHYTHM_PROFILES: Record<RhythmProfileId, RhythmProfile> = {
   natural: {
     id: "natural",
@@ -61,20 +40,11 @@ export function rhythmProfile(id: string): RhythmProfile {
 }
 
 export type RhythmPause = SourceRange & {
-  /** Duração original da pausa em segundos. */
   duration: number;
-  /** Quanto sobra depois do corte (0 = pausa some). */
   keep: number;
-  /** Se alguma parte da pausa é protegida, a parte protegida não é cortada. */
   protectedPart: boolean;
 };
 
-/**
- * Pausas entre palavras alinhadas dentro do take: o intervalo cortável fica
- * entre o fim acústico de uma palavra e o início da próxima, recuado pelo
- * edge do perfil e preso ao take. Sem `wordsStatus === "ready"` na fonte,
- * não há alinhamento — retorna null para o chamador informar e pular.
- */
 export function rhythmPauses(
   project: Project,
   take: SpeechTake,
@@ -89,7 +59,6 @@ export function rhythmPauses(
   for (let i = 1; i < words.length; i++) {
     const prev = words[i - 1]!;
     const next = words[i]!;
-    // Bordas acústicas quando existem: corta o vazio real, não dentro da fala.
     const gapStart = Math.max(take.start, prev.cutEnd ?? prev.end);
     const gapEnd = Math.min(take.end, next.cutStart ?? next.start);
     const duration = gapEnd - gapStart;
@@ -135,17 +104,14 @@ type RhythmTakePlan = {
   removedSeconds: number;
 };
 
-/** Proposta revisável de ritmo: comparação por take + amostra do trecho. */
 export type RhythmProposal = {
   id: string;
   baseRevision: number;
   profileId: RhythmProfileId;
   takes: RhythmTakePlan[];
-  /** Takes pulados por falta de alinhamento — informados, sem microcortes. */
   unaligned: { takeId: string; sourceId: string }[];
   beforeSeconds: number;
   afterSeconds: number;
-  /** Trecho escolhido para a amostra comparativa (antes/depois). */
   sample: { sceneId: string; takeId: string; start: number; end: number } | null;
 };
 
@@ -154,11 +120,6 @@ const rangesDuration = (ranges: SourceRange[]): number =>
 
 const SAMPLE_SECONDS = 15;
 
-/**
- * Materializa a proposta do perfil contra a montagem atual: calcula pausas
- * por take alinhado, lista as puladas por falta de alinhamento e escolhe o
- * trecho com mais pausa reduzida para a amostra.
- */
 export function buildRhythmProposal(
   project: Project,
   profileId: RhythmProfileId,
@@ -177,9 +138,6 @@ export function buildRhythmProposal(
         unaligned.push({ takeId: take.id, sourceId: take.sourceId });
         continue;
       }
-      // A camada de ritmo anterior sai da conta: o projeto compara sempre
-      // a montagem sem a camada anterior com o novo perfil — trocar não
-      // empilha cortes.
       const base = subtractRanges(take.removed, take.rhythm?.removed ?? []);
       const afterRemoved = normalizeRanges([...base, ...plan.cuts]);
       beforeSeconds += take.end - take.start - rangesDuration(take.removed);
@@ -220,10 +178,6 @@ export function buildRhythmProposal(
   };
 }
 
-/**
- * Aplica o perfil ao projeto: substitui a camada de ritmo anterior em cada
- * take (sem acumular), protege `protected` e devolve montagem recompilada.
- */
 export function applyRhythmProposal(project: Project, proposal: RhythmProposal): Project {
   if (proposal.baseRevision !== project.revision) {
     throw new Error(`proposta com revisão desatualizada: base ${proposal.baseRevision}, atual ${project.revision}`);
@@ -235,8 +189,6 @@ export function applyRhythmProposal(project: Project, proposal: RhythmProposal):
   }
   const cut = applyRhythmCuts(project, updates, profile.id);
   if (cut === project) return project;
-  // Um único bump: prévia e aprovação antiga caem, a nova prévia deve
-  // corresponder a esta revisão.
   const next = invalidatePreview(cut);
   return {
     ...next,
@@ -248,11 +200,6 @@ export function applyRhythmProposal(project: Project, proposal: RhythmProposal):
   };
 }
 
-/**
- * Aplica cortes de ritmo nos takes: a camada anterior de ritmo (se houver)
- * é removida antes de somar os novos cortes — o perfil nunca empilha
- * remoções irreversíveis. `protected` continua subtraído no caminho.
- */
 export function applyRhythmCuts(
   project: Project,
   updates: { sceneId: string; takeId: string; cuts: SourceRange[] }[],
@@ -296,12 +243,6 @@ export function applyRhythmCuts(
   };
 }
 
-/**
- * Montagem de um só take para a amostra comparativa: o trecho do
- * `proposal.sample` compilado isolado — "antes" mantém os removed atuais,
- * "depois" troca a camada de ritmo anterior pela do perfil proposto.
- * Renderizada pela mesma linha da prévia completa (renderAssembly).
- */
 export function rhythmSampleAssembly(
   project: Project,
   proposal: RhythmProposal,

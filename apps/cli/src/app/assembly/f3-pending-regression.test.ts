@@ -63,7 +63,6 @@ it("R2: assentamento em background e retomada gastam no máximo uma proposta tex
   let textual = 0;
   const deps = { exec, proposeSend: async () => {
     textual += 1;
-    // Reprodução R2: na base defeituosa a correção assenta durante a chamada paga.
     if (textual === 1) await settle();
     return proposal;
   } };
@@ -75,15 +74,13 @@ it("R2: assentamento em background e retomada gastam no máximo uma proposta tex
   await vi.waitFor(async () => {
     expect((await loadProject(dir)).preparation?.stage).toBe("proposal");
   }, { timeout: 10_000 });
-  // Folga além do teto de assentamento: o prazo do worker só começa quando o save de "proposal" termina.
   for (let elapsed = 0; elapsed <= 4 * CORRECTION_SETTLE_TIMEOUT_MS && !finished; elapsed += 250) {
     await vi.advanceTimersByTimeAsync(250);
-    await loadProject(dir); // Deixa a recarga real em disco avançar junto do relógio falso.
+    await loadProject(dir);
   }
   await vi.waitFor(() => { expect(finished).toBe(true); });
   const first = await run;
   vi.useRealTimers();
-  // Com a barreira, o worker pode assentar após a interrupção sem edição humana.
   await settle();
   const second = await runPreparation(dir, first.revision, request, deps, control());
   expect(second.preparation?.status).toBe("ready");
@@ -116,7 +113,6 @@ it("close do cliente residente mantém pending e o próximo GET relança o alinh
     await fetch(url);
     await started;
     await client.close();
-    // Um runtime novo simula a reabertura com worker saudável. GET inicia o retry.
     await runtime.close();
     const worker = vi.fn(async () => ({ language: "pt", words: [
       { text: "fala", startMs: 100, endMs: 400, confidence: 0.9, sentenceIndex: 0 },

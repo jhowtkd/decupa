@@ -1,6 +1,3 @@
-// Renomear a montagem no studio: o aviso antes de confirmar (puro e no DOM do
-// studio.html real), o POST único e o estado depois. Também prova que abrir
-// Materiais e o diálogo de renomear não dispara nada pago nem de processamento.
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createState } from "./state.js";
@@ -148,7 +145,6 @@ describe("diálogo de renomear no studio.html", () => {
     const { document, state, api, chamadas } = montar();
     api.call.mockImplementation(async (rota: string, opcoes?: { method?: string; body?: string }) => {
       chamadas.push({ rota, opcoes });
-      // O servidor sobe a revisão e zera prévia e aprovação; o api.js real publica o projeto no state.
       state.set("project", projeto({
         revision: 4, previewRevision: null, finalApprovedRevision: null,
         assembly: { ...projeto().assembly, name: "Montagem nova" },
@@ -160,7 +156,6 @@ describe("diálogo de renomear no studio.html", () => {
     document.getElementById("renameInput")!.value = "  Montagem nova ";
     const form = document.getElementById("renameForm")!;
     form.dispatchEvent({ type: "submit" });
-    // Segundo envio enquanto o primeiro corre: ignorado.
     form.dispatchEvent({ type: "submit" });
     await flush();
     form.dispatchEvent({ type: "submit" });
@@ -182,7 +177,6 @@ describe("diálogo de renomear no studio.html", () => {
   it("num 409 mostra o erro e repinta o aviso com a revisão nova", async () => {
     const { document, state, api } = montar();
     api.call.mockImplementation(async () => {
-      // Outra aba subiu a revisão: o aviso já deve citar v7→v8 depois do erro.
       state.set("project", projeto({ revision: 7, previewRevision: 7, finalApprovedRevision: null }));
       return { res: { ok: false, status: 409 }, body: { error: "revisão" } };
     });
@@ -204,18 +198,14 @@ describe("recusas do POST", () => {
   const antes = { revision: 3 };
 
   it("mensagemDeRecusa separa o 409 de Reserva, o de revisão que andou e o sintético de envio em curso", () => {
-    // Reserva perdida: o texto do servidor.
     expect(mensagemDeRecusa(409, { dono: { nome: "Ana" }, error: "Projeto reservado por Ana" }, antes as never, { revision: 3 } as never))
       .toBe("Projeto reservado por Ana");
-    // Revisão andou (o call() reconciliou): pede para conferir os avisos.
     expect(mensagemDeRecusa(409, { error: "revisão" }, antes as never, { revision: 5 } as never))
       .toMatch(/^A montagem mudou enquanto você renomeava/);
-    // Mesma revisão: o 409 sintético do call() ("Aguarde o envio…") fala por si.
     expect(mensagemDeRecusa(409, { error: "Aguarde o envio terminar" }, antes as never, { revision: 3 } as never))
       .toBe("Aguarde o envio terminar");
     expect(mensagemDeRecusa(500, { error: "falhou" }, antes as never, { revision: 3 } as never)).toBe("falhou");
     expect(mensagemDeRecusa(500, {}, antes as never, { revision: 3 } as never)).toBe("Não foi possível renomear.");
-    // dono sem texto cai no padrão da Reserva.
     expect(mensagemDeRecusa(409, { dono: { nome: "Ana" } }, antes as never, { revision: 3 } as never)).toBe("Projeto reservado para edição");
   });
 

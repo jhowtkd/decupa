@@ -20,8 +20,6 @@ export type SpaceClaim = { path: string; bytes: number; materializedPath?: strin
 type Reservation = { id: string; pid: number; sessionId?: string; claims: SpaceClaim[] };
 const roots = new Set<string>();
 const devices = new Map<string, string>();
-// Todos os consumidores do mesmo filesystem passam pela mesma exclusão, até
-// quando pool, Projetos e .tmp são diretórios diferentes do mesmo volume.
 let capacityTurn: Promise<unknown> = Promise.resolve();
 export async function withCapacityLock<T>(fn: () => Promise<T>): Promise<T> {
   const turn = capacityTurn.then(fn, fn);
@@ -92,7 +90,6 @@ export function createSpaceManager(rootPath: string) {
   }
   async function assertClaims(extra: SpaceClaim[], candidate?: { id: string; total: number }, exclude?: string) {
     const needed = new Map<string, { path: string; bytes: number }>();
-    // Materialização já diminui bavail: abate ANTES de ler statfs (P5).
     const claims = [...await allClaims(candidate, exclude), ...extra];
     const measured = await mapDisk(claims, async claim => {
       if (!Number.isSafeInteger(claim.bytes) || claim.bytes < 0) throw new Error("reserva inválida");
@@ -130,7 +127,6 @@ export function createSpaceManager(rootPath: string) {
     },
   };
 }
-/** Tamanho físico uma vez por inode, inclusive hardlinks de pool/ e exports/. */
 export async function uniqueFileBytes(paths: string[]): Promise<number> {
   const seen = new Set<string>(); let bytes = 0;
   for (const path of paths) {

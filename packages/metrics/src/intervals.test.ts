@@ -21,7 +21,6 @@ describe("scoreIntervals", () => {
   });
 
   it("calcula sobreposição parcial por milissegundo", () => {
-    // predito 0..200, verdade 100..300 => interseção 100 ms, união 300 ms
     const score = scoreIntervals({
       predicted: [{ startMs: 0, endMs: 200 }],
       truth: [{ startMs: 100, endMs: 300 }],
@@ -34,7 +33,6 @@ describe("scoreIntervals", () => {
   });
 
   it("penaliza predição que corta demais", () => {
-    // predito 0..1000 cobre toda a verdade 100..300, mas sobra muito
     const score = scoreIntervals({
       predicted: [{ startMs: 0, endMs: 1000 }],
       truth: [{ startMs: 100, endMs: 300 }],

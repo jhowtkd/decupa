@@ -1,6 +1,3 @@
-// A legenda por revisão (GET project/subtitles/<rev>/<vtt|srt|json>): a rota
-// entrega o que a exportação grava, a prévia antiga leva a legenda dela ou
-// 404 com motivo, e corte, correção e reordenação mudam a legenda.
 import { createHash } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -42,11 +39,6 @@ const palavra = (i: number, start: number, text: string): Word => ({
   id: `w${i}`, sourceId: "a", start, end: start + 0.3, text, confidence: 0.9,
 });
 
-/**
- * Duas cenas da mesma fonte: "s1" fala `alfa beta gama.` e "s2" fala
- * `delta epsilon zeta.` (segundos 0–1.5 e 5–6.5 da fonte). Fps fracionário e
- * quadro 1920×1080 para a prova do formato.
- */
 async function montar(dir: string): Promise<void> {
   const p = await loadProject(dir);
   const fonte = fixtureAssembly().sources[0]!;
@@ -97,7 +89,6 @@ async function editar(base: string, baseRevision: number, action: unknown): Prom
   return (await res.json() as { project: Project }).project.revision;
 }
 
-/** Grava a prévia da revisão atual como o fluxo real: sha da montagem guardada. */
 async function gravarPrevia(dir: string): Promise<number> {
   const p = await loadProject(dir);
   const assemblySha256 = createHash("sha256").update(JSON.stringify(p.assembly)).digest("hex");
@@ -113,7 +104,6 @@ it("a rota entrega o mesmo texto que a exportação grava (subtitleRecord), o js
   const { dir, base } = await boot();
   await montar(dir);
   const projeto = await loadProject(dir);
-  // A exportação grava exatamente subtitleRecord(project): vtt, srt e o registro do manifest.
   const { legendas, subtitles } = subtitleRecord(projeto);
   expect(subtitles).not.toBeNull();
   expect(legendas.status).toBe("pronto");
@@ -133,7 +123,6 @@ it("a rota entrega o mesmo texto que a exportação grava (subtitleRecord), o js
   expect(resposta.body.origem).toBe("atual");
   expect(resposta.body.cues).toEqual(subtitles!.cues);
   expect(resposta.body.legendas).toEqual(legendas);
-  // O manifest guarda o sha dos arquivos que a rota serve.
   expect(createHash("sha256").update(vtt.text, "utf8").digest("hex")).toBe(legendas.status === "pronto" ? legendas.vttSha : "");
   expect(createHash("sha256").update(srt.text, "utf8").digest("hex")).toBe(legendas.status === "pronto" ? legendas.srtSha : "");
   expect(textos(resposta.body.cues)).toContain("alfa beta gama.");
@@ -189,7 +178,6 @@ it("prévia antiga: a legenda da vN vem da foto (historico) e não é a da vN+1"
 });
 
 it("prévia sem foto, com foto apagada ou que não confere com o sha, ou revisão que não é a da prévia: 404 com motivo", async () => {
-  // Sem previewArtifact: revisão anterior não tem legenda.
   {
     const { dir, base } = await boot();
     await montar(dir);
@@ -200,7 +188,6 @@ it("prévia sem foto, com foto apagada ou que não confere com o sha, ou revisã
     expect(semPrevia.body.error).toMatch(/não é a prévia guardada/);
     await fechar();
   }
-  // Foto apagada.
   {
     const { dir, base } = await boot();
     await montar(dir);
@@ -214,7 +201,6 @@ it("prévia sem foto, com foto apagada ou que não confere com o sha, ou revisã
     expect(apagada.body.error).toMatch(/não tem histórico/);
     await fechar();
   }
-  // A foto não confere: renomear depois muda o nome da montagem recomposta.
   {
     const { dir, base } = await boot();
     await montar(dir);
@@ -230,7 +216,6 @@ it("prévia sem foto, com foto apagada ou que não confere com o sha, ou revisã
     expect(desigual.body.error).toMatch(/não pôde ser recomposta igual/);
     await fechar();
   }
-  // Revisão com foto, mas que não é a da prévia: a prévia continua válida.
   {
     const { dir, base } = await boot();
     await montar(dir);
@@ -265,7 +250,6 @@ it("correção alinhada muda o texto do cue na mesma revisão", async () => {
   await montar(dir);
   const antes = await json(base, 0);
   expect(textos(antes.body.cues)).toContain("beta");
-  // Como o servidor: a edição registra a correção pendente e o alinhamento a publica sem nova revisão.
   await saveProject(dir, 0, (cur) => {
     const pendente = applyEdit(cur, { type: "correct", sourceId: "a", start: 0.4, end: 0.7, text: "BETA CORRIGIDO" });
     const id = pendente.corrections.find((item) => !cur.corrections.some((old) => old.id === item.id))!.id;
@@ -291,7 +275,6 @@ it("reordenar cenas (move-scene) muda a ordem dos cues", async () => {
   expect(ordem(depois.body.cues)).toBe(false);
   expect(textos(depois.body.cues)).toContain("delta");
   expect(textos(depois.body.cues).indexOf("delta")).toBeLessThan(textos(depois.body.cues).indexOf("alfa"));
-  // Os cues seguem em ordem de tempo.
   expect(depois.body.cues.map((cue) => cue.startMs)).toEqual(depois.body.cues.map((cue) => cue.startMs).sort((a, b) => a - b));
 });
 
@@ -314,7 +297,6 @@ it("POST project/settings com o pedido de proporção do studio mantém o fps da
 
 const sha = (texto: string) => createHash("sha256").update(texto, "utf8").digest("hex");
 
-/** Escreve a entrega da revisão como a exportação a deixa: manifest com os sha dos arquivos. */
 async function entregar(dir: string, revision: number, cues: Cue[]) {
   const vtt = formatVtt(cues);
   const srt = formatSrt(cues);
@@ -360,12 +342,10 @@ it("revisão anterior com entrega que confere: a rota devolve exatamente os arqu
   expect(resposta.body.cues).toEqual(parseVtt(vtt));
   expect(resposta.body.cues).toEqual(entregues);
   expect(resposta.body.legendas).toEqual({ status: "pronto", vttSha: sha(vtt), srtSha: sha(srt) });
-  // A revisão atual segue saindo do projeto.
   expect((await json(base, 1)).body.origem).toBe("atual");
 });
 
 it("entrega adulterada (sha não confere) não vale: sem prévia dá 404, com prévia cai na foto do histórico", async () => {
-  // Sem prévia guardada.
   {
     const { dir, base } = await boot();
     await montar(dir);
@@ -379,7 +359,6 @@ it("entrega adulterada (sha não confere) não vale: sem prévia dá 404, com pr
     expect((await texto(base, 0, "vtt")).status).toBe(404);
     await fechar();
   }
-  // Com a prévia da revisão: a legenda vem da foto, nunca do arquivo adulterado.
   {
     const { dir, base } = await boot();
     await montar(dir);

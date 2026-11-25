@@ -23,7 +23,6 @@ it("limpeza sem chave: abre e navega local, triagem de IA responde 428 sem derru
   expect((await fetch(base + `/jobs/${app.jobId}`)).status).toBe(200);
   const triage = await fetch(base + `/jobs/${app.jobId}/triage`, { method: "POST" });
   expect(triage.status).toBe(428); expect(await triage.json()).toEqual({ error: "Configure a chave da OpenAI primeiro" });
-  // Sem crash: o app segue respondendo depois do 428.
   expect((await fetch(base)).status).toBe(200);
 });
 
@@ -37,7 +36,6 @@ it("limpeza sem chave: /settings abre para leitura e o first-save da OpenAI func
   const state = await (await fetch(base + "/settings/state")).json() as any;
   expect(state.openai).toMatchObject({ configured: false });
   const post = (body: unknown) => fetch(base + "/settings", { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify(body) });
-  // Seção antiga (texto/preset de outro provedor) é recusada sem gravar nada.
   expect((await post({ section: "text", preset: "zai", apiKey: "first-save-key-1234567890" })).status).toBe(400);
   expect((await (await fetch(base + "/settings/state")).json() as any).openai).toMatchObject({ configured: false });
   const saved = await post({ section: "openai", openaiApiKey: "first-save-key-1234567890" });
@@ -57,12 +55,10 @@ it("montagem sem chave: abre e edita local, rotas de IA respondem 428", async ()
   const current = await (await fetch(base + "/project")).json() as { project: { revision: number } };
   expect(current.project.revision).toBe(0);
   const post = (route: string, body: unknown) => fetch(base + route, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  // IA: 428 explícito, sem 500 e sem furar para 402 genérico.
   expect((await post("/project/prepare", { baseRevision: 0, request: "monte" })).status).toBe(428);
   expect((await post("/project/propose", { baseRevision: 0, request: "monte" })).status).toBe(428);
   expect((await post("/project/speech-proposal", { baseRevision: 0, sourceId: "a", speechId: "b", request: "x" })).status).toBe(428);
   expect((await post("/project/template-proposal", { baseRevision: 0, templateId: null })).status).toBe(428);
-  // Local: edição de briefing e canvas passam sem chave.
   const input = await post("/project/input", { baseRevision: 0, kind: "brief", text: "tema local", targetSeconds: 60 });
   expect(input.status).toBe(200);
   const revision = ((await input.json()) as { project: { revision: number } }).project.revision;

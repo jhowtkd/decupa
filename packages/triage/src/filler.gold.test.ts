@@ -17,12 +17,9 @@ const goldRaw = JSON.parse(readFileSync(new URL("../fixtures/cacoetes.pt-br.json
 const gold = parseFillerGold(goldRaw);
 
 describe("canário — texto do ritmo, sem prova de alinhamento ou áudio", () => {
-  // Este fixture não tem confidence: true é simulação só para exercer regras.
   const tokens = ritmoFillerTokens(ritmo, { simulateAlignment: true });
 
   it("fixa as três tags textuais e os conjuntos com corredor por fluxo", () => {
-    // Antes de u031/u037/u040 há 20/60/100 ms. Só a Limpeza aceita
-    // os 20 ms de u031; a Montagem exige 50 ms (igualdade aceita).
     for (const flow of ["montagem", "limpeza"] as const) {
       const candidates = classifyFillers(tokens, FILLER_AUTO_CATEGORIES[flow], FILLER_MIN_GAP_SECONDS[flow]);
       expect(candidates).toHaveLength(15);
@@ -36,8 +33,6 @@ describe("canário — texto do ritmo, sem prova de alinhamento ou áudio", () =
         flow === "montagem" ? ["ritmo:u031:w8"] : [],
       );
       const units = candidates.filter(candidate => candidate.category === "unit_only_filler");
-      // u003 tem 30 ms antes: continua B3 nos dois fluxos, mas não cabe
-      // no corredor de 50 ms da Montagem.
       expect(units.map(candidate => [candidate.wordIds, candidate.verdict])).toEqual([
         [["ritmo:u003:w0"], flow === "montagem" ? "abstain" : "signal"],
       ]);
@@ -128,7 +123,6 @@ describe("procedência do gold inicial", () => {
   });
 });
 
-// Casos sintéticos só testam o portão; não são evidência humana nem itens do corpus.
 function synthetic(text: string, category: FillerGoldItem["cell"]["category"] = "tag_final"): FillerGoldItem {
   const words = text.split(" ");
   const tokens: FillerToken[] = words.map((text, i) => ({
@@ -225,7 +219,6 @@ describe("portão — escuta por célula e versão da mecânica", () => {
   it("implementation-reading nunca libera nem reprova uma célula", () => {
     const reading = tenHeard().map(item => ({ ...item, method: "implementation-reading" as const }));
     expect(fillerGoldGate(reading, cell)).toMatchObject({ passed: false, heard: 0 });
-    // Mesmo metadados falsos de áudio/corte vindos da leitura ficam fora.
     const fakeControl = { ...reading[0]!, control: true, editorial: "keep" as const, audio: "bad_join" as const };
     expect(fillerGoldGate([...tenHeard(), fakeControl], cell)).toMatchObject({ passed: true, heard: 10, reasons: [] });
     const readingCompatibility = { ...synthetic("eu hã acho", "hesitation"), method: "implementation-reading" as const,

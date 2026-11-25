@@ -9,7 +9,6 @@ function build(project: Project, key: string) {
   return { key, index, report: fillerReport(project, {}, { index }), decorated: undefined as { key: string; report: AssemblyFillerReport } | undefined };
 }
 
-/** Alinhamento pode publicar na mesma revisão; a chave inclui as dependências textuais. */
 export function cachedFillerReport(dir: string, project: Project) {
   const key = JSON.stringify([project.revision, project.scenes, project.corrections, project.fillerExceptions,
     project.assembly.fps, project.assembly.sources.map(s => [s.id, s.sha256, s.path, s.hasAudio]),

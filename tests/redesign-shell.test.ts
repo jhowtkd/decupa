@@ -1,4 +1,3 @@
-// tests/redesign-shell.test.ts
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 
@@ -29,8 +28,6 @@ it("rail.js mantém briefing editável e montagem direta, sem confirmação de c
     expect(js).toContain(s);
   }
   expect(js).not.toContain("prepDialog");
-  // Ação principal decide entre navegar (revisar/entregar, grátis) e
-  // montar/preparar (POST pago) — #62: revisar nunca re-cobra.
   expect(js).toContain('document.getElementById("prepare").onclick = prepareClick');
   expect(js).toContain('document.getElementById("resume").onclick = prepareMontage');
   expect(js).toContain("decupa:set-stage");

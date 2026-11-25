@@ -8,8 +8,6 @@ import { createMediaRuntime, type MediaRuntime } from "./media-runtime.ts";
 import type { R2Staging } from "./r2-staging.ts";
 import type { DriveImport } from "./drive-import.ts";
 
-// Os testes mantêm a validação parada para poder observar as cotas sem depender
-// do tempo de ffprobe. I/O, hashing, persistência e HTTP continuam reais.
 const probeControl = vi.hoisted(() => ({
   active: 0,
   maximum: 0,
@@ -635,7 +633,6 @@ it("não admite sobre-reserva quando Drive reinicia e trunca parcial durante sta
       readEntered.enter();
       await restart.gate;
       return { restarted: true, total: 100, body: (async function* () {
-        // Observe o truncate antes de permitir escrita e publicação do parcial.
         await download.gate;
         yield Buffer.alloc(100);
       })() };
@@ -653,10 +650,6 @@ it("não admite sobre-reserva quando Drive reinicia e trunca parcial durante sta
   const competing = createLocal(app.base, 50);
   await capture.entered;
   restart.release();
-  // The original implementation truncates without the accounting lock. Let that
-  // operation reach the file before releasing the deliberately stale stat snapshot.
-  // With the fixed implementation the timeout wins and releasing the gate lets
-  // truncation continue after the capacity check is serialized.
   const actualFs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
   await Promise.race([
     vi.waitFor(async () => expect((await actualFs.stat(partial)).size).toBe(0), { timeout: 100 }).catch(() => undefined),

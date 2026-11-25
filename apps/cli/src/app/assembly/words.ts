@@ -15,7 +15,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Une intervalos sobrepostos/adjacentes e ordena por início. */
 export function normalizeRanges(ranges: SourceRange[]): SourceRange[] {
   const ordered = [...ranges].sort((a, b) => a.start - b.start || a.end - b.end);
   const merged: SourceRange[] = [];
@@ -30,7 +29,6 @@ export function normalizeRanges(ranges: SourceRange[]): SourceRange[] {
   return merged;
 }
 
-/** Subtrai `cuts` de `base`; ambos normalizados na saída. */
 export function subtractRanges(base: SourceRange[], cuts: SourceRange[]): SourceRange[] {
   let current = normalizeRanges(base);
   for (const cut of normalizeRanges(cuts)) {
@@ -48,10 +46,6 @@ export function subtractRanges(base: SourceRange[], cuts: SourceRange[]): Source
   return current;
 }
 
-/**
- * Seleção canônica de mídia de um take: o intervalo do take menos as
- * exclusões, em intervalos semiabertos normalizados e sem sobreposição.
- */
 export function retainedRanges(take: SpeechTake): SourceRange[] {
   const bounds = [{ start: take.start, end: take.end }];
   const inside = take.removed
@@ -63,11 +57,6 @@ export function retainedRanges(take: SpeechTake): SourceRange[] {
   return subtractRanges(bounds, inside);
 }
 
-/**
- * Catálogo efetivo de palavras da fonte: o reconhecido com as correções
- * `aligned` substituídas no intervalo corrigido. Correções `pending`/`error`
- * não alteram o catálogo — o original segue recuperável.
- */
 export function effectiveWords(project: Project, sourceId: string): Word[] {
   const analysis = project.analyses.find((item) => item.sourceId === sourceId);
   if (!analysis) return [];
@@ -81,7 +70,6 @@ export function effectiveWords(project: Project, sourceId: string): Word[] {
   return words.sort((a, b) => a.start - b.start || a.end - b.end);
 }
 
-/** Compact only aligned word-free pauses; preserve acoustic handles and protected ranges. */
 export function tightenSpeechTake(project: Project, take: SpeechTake): SpeechTake {
   const analysis=project.analyses.find(a=>a.sourceId===take.sourceId);
   if(analysis?.wordsStatus!=="ready")return take;
@@ -123,11 +111,6 @@ function findWords(project: Project, wordIds: string[], sourceId: string): Word[
   });
 }
 
-/**
- * Intervalo de corte de uma palavra: limites acústicos persistidos quando
- * existem, senão as fronteiras da palavra — sempre preso aos vizinhos para
- * nunca cortar dentro da palavra ao lado.
- */
 export function wordCutInterval(
   word: Word,
   prev?: Word,
@@ -141,12 +124,6 @@ export function wordCutInterval(
   };
 }
 
-/**
- * Refina cortes pelo envelope de energia do trecho: empurra cada fronteira
- * para o ponto de menor energia próximo (snapCut existente) e prende aos
- * vizinhos e aos limites. Puro dado o PCM; o chamador garante que o PCM
- * corresponde ao trecho das palavras.
- */
 export function snapWordCuts(
   pcm: Int16Array,
   words: { start: number; end: number }[],
@@ -228,31 +205,13 @@ export function overlaps(range: SourceRange, list: SourceRange[]): boolean {
   return list.some((item) => range.start < item.end && item.start < range.end);
 }
 
-/** Referência, em segundos, do maior vão sem palavra que a fusão de cortes engole. */
 export const MERGE_GAP_SECONDS = 1;
 
-/**
- * O vão é curto o bastante para a fusão: no máximo `floor(MERGE_GAP_SECONDS ×
- * fps)` quadros da taxa da montagem, e no mínimo 1 quadro (30 quadros a
- * 30 fps, 23 a 23,976 fps). A pausa entre palavras vizinhas de uma frase ou
- * hesitação removida inteira cabe aí; pausa maior de um segundo fica na
- * timeline.
- */
 export function mergeableGap(gap: SourceRange, fps: Rate): boolean {
   const maxFrames = Math.max(1, Math.floor((MERGE_GAP_SECONDS * fps.num) / fps.den + 1e-9));
   return ((gap.end - gap.start) * fps.num) / fps.den <= maxFrames + 1e-9;
 }
 
-/**
- * Junta cortes novos ao `removed` do take e funde o vão entre dois cortes
- * quando ele passa em `mergeableGap` (até `floor(1 s × fps)` quadros, no
- * mínimo 1) e nenhuma palavra cai nele: remover palavras
- * contíguas numa ação ou em várias dá o mesmo corte, sem fatia de silêncio de
- * poucos quadros entre elas. Pausa maior fica na timeline: pode ter
- * respiração, som ambiente ou gesto. Só funde vão vizinho de corte novo e
- * nunca vão protegido; sem palavras no catálogo não há como saber o que o
- * vão contém.
- */
 export function mergeRemoved(
   take: SpeechTake,
   added: SourceRange[],
@@ -298,12 +257,6 @@ export function invalidatePreview(project: Project): Project {
   };
 }
 
-/**
- * Cortes por faixa da fonte vindos de uma proposta localizada (#64):
- * vão ao `removed` de cada take, menos os protegidos — proposta nenhuma
- * remove trecho protegido. Uma única invalidação por aplicação; sem
- * cortes efetivos, o projeto volta intocado.
- */
 export function applySpeechCuts(
   project: Project,
   updates: { sceneId: string; takeId: string; cuts: SourceRange[] }[],
@@ -314,9 +267,6 @@ export function applySpeechCuts(
     if (!cuts.length) continue;
     const scene = findScene(next, sceneId);
     const take = findTake(scene, takeId);
-    // Só conta como mudança o trecho que ainda não está removido — corte
-    // coberto por proteção ou por remoção anterior é no-op e não deve
-    // gerar revisão nem invalidar aprovação.
     const allowed = subtractRanges(subtractRanges(cuts, take.protected), take.removed);
     if (!allowed.length) continue;
     touched = true;
@@ -328,12 +278,6 @@ export function applySpeechCuts(
   return touched ? invalidatePreview(next) : next;
 }
 
-/**
- * Substituição localizada de apoio (#65): troca o item `index` de
- * `scene.support` pelos entries do candidato, mantendo takes, cortes e os
- * demais apoios. `visualEvidenceIds` ganha as evidências novas. Uma única
- * invalidação — igual às outras edições de cena.
- */
 export function replaceSceneSupport(
   project: Project,
   sceneId: string,
@@ -382,10 +326,8 @@ function applyRemoveRestore(
       throw new Error("trecho protegido: remova a proteção antes de cortar");
     }
     const removed = mergeRemoved(take, intervals, ordered, project.assembly.fps);
-    // A ação manual assume o delta inteiro; restaurar cacoetes não pode desfazê-la.
     const byId = new Map(ordered.map(w => [w.id, w]));
     const cuts = take.fillers?.cuts.filter(c => {
-      // Cobrir as palavras transfere também suas folgas para a ação manual.
       const covered = fillerCutIsCurrent(project, take, c) && c.wordIds.every(id => {
         const word = byId.get(id); return word && subtractRanges([word], intervals).length === 0;
       });
@@ -438,7 +380,6 @@ function applyCorrect(
   }
   const text = action.text.trim();
   if (text.length === 0) throw new Error("correção com texto vazio");
-  // Correções sobrepostas viram um único intervalo pendente com o texto novo.
   const overlapping = project.corrections.filter((item) =>
     item.sourceId === action.sourceId && item.start < action.end && action.start < item.end
   );
@@ -473,7 +414,6 @@ function applyInclude(
     const i = ordered.findIndex((item) => item.id === word.id);
     return wordCutInterval(word, ordered[i - 1], ordered[i + 1]);
   });
-  // Só fala fora da seleção atual: nada do intervalo pode já estar retido.
   const retained = scene.takes
     .filter((take) => take.sourceId === action.sourceId)
     .flatMap((take) => retainedRanges(take));
@@ -482,8 +422,6 @@ function applyInclude(
       throw new Error("trecho já está na montagem: use remover/restaurar");
     }
   }
-  // Agrupa por runs contíguos no catálogo ordenado (mesmo critério de
-  // wordIntervalsInTake): um take por run, sem engolir fala não selecionada.
   const byId = new Map(ordered.map((item, i) => [item.id, i]));
   const indices = words.map((w) => byId.get(w.id)!).sort((a, b) => a - b);
   const groups: number[][] = [];
@@ -532,10 +470,6 @@ function applyMoveScene(project: Project, sceneId: string, direction: "up" | "do
   return invalidatePreview({ ...project, scenes });
 }
 
-/**
- * A ordem completa vale para o projeto (pura): cada cena dele aparece uma vez,
- * sem faltar nem sobrar; senão lança. Devolve se a ordem difere da atual.
- */
 export function sceneOrderChanged(project: Project, order: string[]): boolean {
   const ids = project.scenes.map((scene) => scene.id);
   const known = new Set(ids);
@@ -550,7 +484,6 @@ export function sceneOrderChanged(project: Project, order: string[]): boolean {
   return order.some((id, i) => id !== ids[i]);
 }
 
-/** Uma revisão para a ordem inteira; a mesma ordem não é edição. */
 function applyReorderScenes(project: Project, order: string[]): Project {
   if (!sceneOrderChanged(project, order)) throw new Error("a ordem das cenas não mudou");
   const byId = new Map(project.scenes.map((scene) => [scene.id, scene]));
@@ -565,11 +498,6 @@ function applyDeleteScene(project: Project, sceneId: string): Project {
   });
 }
 
-/**
- * Aplica uma ação editorial de forma pura: valida tudo antes de gravar,
- * incrementa a revisão e invalida aprovações/prévia atual. O artefato anterior
- * segue no disco (stale por revisão) para exibição como prévia anterior.
- */
 export function applyTextEdit(project: Project, action: EditAction): Project {
   switch (action.type) {
     case "set-support": return invalidatePreview({...project, scenes: setSceneSupport(project, action.sceneId, action.support)});
@@ -589,12 +517,6 @@ export type AlignmentOutcome =
   | { words: { text: string; start: number; end: number; confidence: number | null; cutStart?: number; cutEnd?: number }[] }
   | { error: string };
 
-/**
- * Publica o resultado do alinhamento de uma correção pendente. Não cria
- * revisão nova: é a conclusão da edição que registrou o pending. A seleção
- * de mídia (takes) permanece idêntica; correção obsoleta (outra edição ou
- * undo no meio) deve ser descartada pela rota via CAS antes de chamar aqui.
- */
 export function settleCorrection(
   project: Project,
   correctionId: string,
@@ -654,7 +576,6 @@ function stringList(value: unknown, label: string): string[] {
   return value;
 }
 
-/** Valida a união discriminada de edição vinda do HTTP antes de gravar. */
 export function parseEditAction(raw: unknown): EditAction {
   if (!isRecord(raw)) throw new Error("ação de edição precisa ser um objeto");
   switch (raw.type) {

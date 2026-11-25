@@ -2,7 +2,6 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 
 export type DeliveryCapabilities = { resolve: boolean; primary: "resolve" | "package" };
-/** Detect installation only. Scripting readiness and import compatibility remain bridge checks. */
 export async function detectDeliveryCapabilities(options: {
   platform?: NodeJS.Platform;
   env?: Record<string, string | undefined>;

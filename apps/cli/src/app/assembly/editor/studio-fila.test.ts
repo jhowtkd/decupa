@@ -1,6 +1,3 @@
-// O modelo puro da fila de Materiais (sem DOM): todo arquivo aparece antes do
-// primeiro envio, um por vez, o manifesto decupa.materiais.v1 sobrevive à
-// recarga e nada concluído sobe de novo. Transportes falsos, como no gaveta.test.ts.
 import { describe, expect, it, vi } from "vitest";
 import { uploadFingerprint } from "./media-upload.js";
 import {
@@ -33,7 +30,6 @@ function storageEmMemoria(inicial?: string) {
 
 type Pendente = { item: { nome: string; arquivo: File | null }; resolve(valor: unknown): void; reject(erro: unknown): void };
 
-/** Transporte falso: cada `enviar` fica pendente até o teste decidir o desfecho. */
 function transporte() {
   const envios: Pendente[] = [];
   const enviar = vi.fn((item: Pendente["item"]) => new Promise((resolve, reject) => { envios.push({ item, resolve, reject }); }));
@@ -63,7 +59,6 @@ function montar({ shas = new Set<string>(), ...resto }: Opcoes = {}) {
 }
 
 type Fila = ReturnType<typeof criarFila>;
-/** A visão devolve também resumo e pausa/retomada, que o tipo inferido do JS não enxerga. */
 const vista = (fila: Fila) => fila.instantanea() as ReturnType<Fila["instantanea"]> & { resumo: string; podeRetomar: boolean; podePausar: boolean };
 const estados = (fila: Fila) => fila.instantanea().itens.map((item) => item.estado);
 
@@ -120,7 +115,6 @@ describe("50 arquivos entram na fila antes do primeiro envio", () => {
     expect(visao.itens).toHaveLength(50);
     expect(visao.itens.every((item) => item.estado === "aguardando")).toBe(true);
     expect(t.enviar).not.toHaveBeenCalled();
-    // O projeto chega: a restauração libera o primeiro envio, e só ele.
     setFontes(new Set());
     fila.sincronizar();
     expect(t.enviar).toHaveBeenCalledTimes(1);
@@ -129,7 +123,6 @@ describe("50 arquivos entram na fila antes do primeiro envio", () => {
 });
 
 describe("interrupção e nova seleção não reenviam concluídos", () => {
-  /** Primeira vida: 3 concluídos, o 4º em voo (parcial) e o 5º que nunca começou. */
   async function primeiraVida() {
     const arqs = arquivos(5);
     const storage = storageEmMemoria();
@@ -192,7 +185,6 @@ describe("interrupção e nova seleção não reenviam concluídos", () => {
 
   it("se a fonte saiu do projeto, o concluído some na restauração e a nova seleção reenvia", async () => {
     const { arqs, storage } = await primeiraVida();
-    // O projeto só guarda as fontes 1 e 2: a 3 foi removida.
     const b = montar({ storage, shas: new Set([sha(1), sha(2)]) });
     b.fila.restaurar();
     const antes = b.fila.instantanea().itens;
@@ -205,7 +197,6 @@ describe("interrupção e nova seleção não reenviam concluídos", () => {
   it("sincronizar tira da fila o concluído cuja fonte saiu depois", async () => {
     const { fila, setFontes } = montar({ shas: new Set([sha(1)]) });
     fila.sincronizar();
-    // Simula um concluído: envia, conclui e depois tira a fonte do projeto.
     fila.adicionarArquivos([arquivo("um.mp4")]);
     await Promise.resolve();
     setFontes(new Set());
@@ -280,7 +271,6 @@ describe("parcial, pausa, erros e associação", () => {
     expect(item.texto).toBe("Enviado · falta adicionar ao projeto");
     expect(item.mensagem).toContain("revisão mudou");
     expect(item.acoes).toEqual(["adicionar", "remover"]);
-    // O manifesto guarda o mediaId, não o arquivo.
     expect(JSON.parse(storage.dados.get(MANIFESTO)!).projetos.alpha[0]).toMatchObject({ estado: "enviado", mediaId: sha(7) });
     fila.tentarDeNovo(item.chave);
     await flush();
@@ -331,7 +321,6 @@ describe("parcial, pausa, erros e associação", () => {
     local.fila.sincronizar();
     local.fila.adicionarArquivos(arquivos(1));
     const item = local.fila.instantanea().itens[0]!;
-    // O POST local agora pode ser abortado: o item em voo oferece "remover".
     expect(item.acoes).toEqual(["remover"]);
     local.fila.remover(item.chave);
     expect(local.fila.instantanea().itens).toHaveLength(0);
@@ -391,7 +380,6 @@ describe("manifesto decupa.materiais.v1", () => {
     expect(lerManifesto(storageEmMemoria('{"projetos":[1,2]}')).size).toBe(0);
     expect(lerManifesto({ getItem: () => { throw new Error("bloqueado"); } } as never).size).toBe(0);
     expect(lerManifesto(undefined).size).toBe(0);
-    // A fila sobe normalmente em cima de um manifesto corrompido.
     const { fila } = montar({ storage: storageEmMemoria("{lixo") });
     expect(() => fila.restaurar()).not.toThrow();
     expect(fila.instantanea().itens).toEqual([]);
@@ -422,13 +410,11 @@ describe("manifesto decupa.materiais.v1", () => {
   it("a gravação relê o storage e preserva outro projeto", () => {
     const storage = storageEmMemoria();
     gravarManifesto(storage, "alpha", [entrada(1)]);
-    // Outra aba grava `beta` entre duas gravações de `alpha`.
     gravarManifesto(storage, "beta", [entrada(2)]);
     gravarManifesto(storage, "alpha", [entrada(1), entrada(3)]);
     const lido = lerManifesto(storage);
     expect(lido.get("alpha")).toHaveLength(2);
     expect(lido.get("beta")).toHaveLength(1);
-    // Zerar um projeto não apaga o outro.
     gravarManifesto(storage, "alpha", []);
     expect([...lerManifesto(storage).keys()]).toEqual(["beta"]);
     gravarManifesto(storage, "beta", []);
@@ -453,11 +439,9 @@ describe("manifesto decupa.materiais.v1", () => {
     const pendentes = Array.from({ length: 100 }, (_, i) => entrada(1000 + i, "pendente"));
     const resultado = aparar([...concluidos, ...pendentes]);
     expect(resultado).toHaveLength(MAX_ITENS);
-    // Saíram os 50 concluídos mais antigos; os pendentes ficaram todos.
     expect(resultado.filter((item) => item.estado === "pendente")).toHaveLength(100);
     expect(resultado[0]!.chave).toBe("k51");
     expect(aparar([entrada(1), entrada(2), entrada(3)], 2).map((item: { chave: string }) => item.chave)).toEqual(["k2", "k3"]);
-    // Sem concluídos, sobram os mais recentes.
     expect(aparar([entrada(1, "pendente"), entrada(2, "pendente"), entrada(3, "pendente")], 2).map((item: { chave: string }) => item.chave)).toEqual(["k2", "k3"]);
   });
 
@@ -492,7 +476,6 @@ describe("manifesto decupa.materiais.v1", () => {
     fila.limparConcluidos();
     expect(storage.setItem).not.toHaveBeenCalled();
     expect(storage.dados.get(MANIFESTO)).toBe(salvo);
-    // Com o projeto, o salvo volta e os novos se somam a ele.
     setFontes(new Set([sha(1)]));
     fila.sincronizar();
     const chaves = lerManifesto(storage).get("alpha")!.map((item: { chave: string }) => item.chave);
@@ -515,7 +498,6 @@ describe("manifesto decupa.materiais.v1", () => {
     expect(t.envios[0]!.item.nome).toBe("bom.mp4");
     const gravados = lerManifesto(storage).get("alpha")!;
     expect(gravados.map((item: { nome: string }) => item.nome)).toEqual(["bom.mp4"]);
-    // Tentar de novo num inválido não faz nada.
     fila.tentarDeNovo(itens[0]!.chave);
     expect(t.enviar).toHaveBeenCalledTimes(1);
   });
@@ -527,7 +509,6 @@ describe("manifesto decupa.materiais.v1", () => {
     expect(mensagemDeErro({ status: 404 }, "equipe")).toMatch(/expirou/);
     expect(mensagemDeErro({ status: 404 }, "local")).toBe("Não foi possível enviar este arquivo.");
     expect(mensagemDeErro({ status: 409 }, "local")).toMatch(/projeto mudou/);
-    // Só o TypeError do fetch é queda de conexão; erro sem status usa a message.
     expect(mensagemDeErro(new TypeError("Failed to fetch"), "local")).toMatch(/recomeça do início/);
     expect(mensagemDeErro(new TypeError("Failed to fetch"), "equipe")).toMatch(/de onde parou/);
     expect(mensagemDeErro(new Error("o servidor encerrou"), "local")).toBe("o servidor encerrou");
@@ -561,7 +542,6 @@ describe("Reserva perdida, pausa atrasada e impressão repetida", () => {
     await flush();
     expect(adicionar).toHaveBeenCalledTimes(2);
     expect(adicionar).toHaveBeenLastCalledWith(sha(1));
-    // Só associou: o primeiro não foi enviado de novo; o segundo é o que sobe agora.
     expect(t.enviar).toHaveBeenCalledTimes(2);
     expect(t.envios[1]!.item.nome).toBe("clipe-02.mp4");
     expect(estados(fila)).toEqual(["pronto", "enviando"]);
@@ -591,7 +571,6 @@ describe("Reserva perdida, pausa atrasada e impressão repetida", () => {
     expect(visao.resumo).toContain(RESERVA_PERDIDA);
     expect(estados(fila)).toEqual(["pausado", "aguardando"]);
     expect(t.enviar).toHaveBeenCalledTimes(1);
-    // Retomar limpa o motivo.
     fila.retomar();
     expect((vista(fila) as { motivoDaPausa: string | null }).motivoDaPausa).toBeNull();
   });
@@ -613,7 +592,6 @@ describe("Reserva perdida, pausa atrasada e impressão repetida", () => {
     fila.adicionarArquivos(arquivos(3));
     fila.pausar();
     fila.retomar();
-    // A rejeição só chega agora, assíncrona, como no POST de criação do cliente real.
     expect(estados(fila)).toEqual(["enviando", "aguardando", "aguardando"]);
     t.envios[0]!.reject(pausaDoCliente());
     await flush();
@@ -623,7 +601,6 @@ describe("Reserva perdida, pausa atrasada e impressão repetida", () => {
     expect(vista(fila).pausado).toBe(false);
     t.envios[1]!.resolve({ mediaId: sha(1), deduplicado: false });
     await flush();
-    // Os outros não passaram na frente e nada ficou preso.
     expect(t.envios[2]!.item.nome).toBe("clipe-02.mp4");
     t.envios[2]!.resolve({ mediaId: sha(2), deduplicado: false });
     await flush();
@@ -654,7 +631,6 @@ describe("Reserva perdida, pausa atrasada e impressão repetida", () => {
     expect(itens[1]!.mensagem).toBe(IMPRESSAO_REPETIDA);
     expect(itens[1]!.acoes).toEqual(["remover"]);
     expect(t.enviar).toHaveBeenCalledTimes(1);
-    // A linha repetida não entra no manifesto.
     expect(lerManifesto(storage).get("alpha")).toHaveLength(1);
   });
 

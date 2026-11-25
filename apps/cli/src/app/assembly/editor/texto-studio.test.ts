@@ -98,7 +98,6 @@ const corpos = (api: { call: { mock: { calls: unknown[][] } } }) =>
   api.call.mock.calls.map((call) => JSON.parse(String((call[1] as { body: string }).body)));
 const selecionados = (state: { get: (k: string) => unknown }) => [...(state.get("selection") as Set<string>)];
 
-/** Seleciona de `de` a `ate` (mesmo take) com clique e Shift+clique. */
 function selecionar(document: FakeDocument, cena: string, de: string, ate: string = de, take?: string) {
   clicar(palavra(document, cena, de, take));
   if (ate !== de) clicar(palavra(document, cena, ate, take), { shiftKey: true });
@@ -106,8 +105,6 @@ function selecionar(document: FakeDocument, cena: string, de: string, ate: strin
 
 const submeter = (document: FakeDocument) =>
   barra(document)!.querySelector("form")!.dispatchEvent({ type: "submit", preventDefault() {} });
-
-/* ---------- 1. selecionar não escreve ---------- */
 
 it("studio: selecionar (clique, arraste, Shift+clique, setas, Enter) não chama a API", () => {
   const p = projeto({ takes: [[take("t1", 0, 1.5, { removed: [{ start: 0.5, end: 1 }] })]] });
@@ -144,8 +141,6 @@ it("studio: o clique em palavra cortada só seleciona e o clique em mantida faz 
   expect(player.seek).toHaveBeenCalledTimes(1);
   expect(api.call).not.toHaveBeenCalled();
 });
-
-/* ---------- 2. cortar ---------- */
 
 it("cortar uma seleção válida envia uma única ação remove com os IDs certos", async () => {
   const { document, api } = montar("studio");
@@ -184,8 +179,6 @@ it("duplo clique em Cortar com a chamada em voo envia uma chamada só", async ()
   await vi.waitFor(() => expect(barra(document)!.getAttribute("aria-busy")).toBe("false"));
   expect(api.call).toHaveBeenCalledTimes(1);
 });
-
-/* ---------- 3. restaurar, preservar, mista, atravessa ---------- */
 
 it("restaurar envia uma ação restore só com as cortadas", async () => {
   const p = projeto({ takes: [[take("t1", 0, 1.5, { removed: [{ start: 0.5, end: 1.5 }] })]] });
@@ -248,8 +241,6 @@ it("seleção que atravessa takes mostra só Ouvir e o aviso, sem mutação", ()
   expect(status(document)).toContain("Edite um trecho por vez");
   expect(api.call).not.toHaveBeenCalled();
 });
-
-/* ---------- 4. correção e reconciliação ---------- */
 
 const alinhada = (extra: Partial<Correcao> = {}): Correcao => ({
   id: "c1", sourceId: "a", start: 0, end: 1, text: "novo texto", status: "aligned",
@@ -366,8 +357,6 @@ it("reconcileSelection leva a palavra da zona omitida para o take da mesma cena 
   expect([...reconcileSelection(antes, depois, selecao)]).toEqual([chave("s1", "t1", "w3")]);
 });
 
-/* ---------- puras da barra ---------- */
-
 it("selectionBarActions e barActionWords seguem as regras da barra", () => {
   const mantida = { removed: false, protected: false, takeId: "t" };
   const cortada = { removed: true, protected: false, takeId: "t" };
@@ -420,8 +409,6 @@ it("aligningKeys e correctionNotice só enxergam correção pendente ou com erro
   expect(correctionNotice(ambos, "a", 0, 1)).toEqual({ status: "pending" });
 });
 
-/* ---------- 6. teclado ---------- */
-
 it("Enter, Space, ContextMenu e Shift+F10 levam o foco à barra; Esc devolve a palavra", () => {
   const { document } = montar("studio");
   const teclas = [
@@ -462,8 +449,6 @@ it("na barra, setas, Home e End movem entre as ações", () => {
   expect(document.activeElement?.dataset.wordId).toBe("w2");
 });
 
-/* ---------- 7. etapa ---------- */
-
 it("trocar de etapa esconde a barra e fecha o menu de cena; só um novo clique a reabre", () => {
   const { document, state } = montar("studio");
   selecionar(document, "s1", "w1", "w2");
@@ -494,8 +479,6 @@ it("a barra não aparece fora da etapa de edição nem sem seleção", () => {
   expect(barra(document)!.hidden).toBe(true);
 });
 
-/* ---------- 8. legado ---------- */
-
 it.each([[undefined], ["legacy" as const]])("legado (ui=%s): clique em riscado faz um POST restore e não há barra", async (ui) => {
   const p = projeto({ takes: [[take("t1", 0, 1.5, { removed: [{ start: 0.5, end: 1 }] })]] });
   const { document, api } = montar(ui, p);
@@ -524,8 +507,6 @@ it("legado: correção alinhada tira da seleção as chaves que sumiram, sem rec
   state.set("project", projeto({ revision: 4, corrections: [alinhada()] }));
   expect(selecionados(state)).toEqual([chave("s1", "t1", "w3")]);
 });
-
-/* ---------- revisão do PR 3: envelope, Ouvir, âncora, direção, reflow ---------- */
 
 const EU_FUI: Palavra[] = [
   { id: "w1", text: "eu", start: 1, end: 1.3 },
@@ -583,7 +564,6 @@ it("listenTarget: um grupo ouve a Mídia original; entre trechos, a montagem pel
   expect(listenTarget(p, new Set())).toBeNull();
   expect(listenTarget(p, sel(["s1", "t1", "w2"], ["s1", "t1", "w3"])))
     .toEqual({ kind: "original", sourceId: "a", start: 0.5, end: 1.5 });
-  // w3 começa em 1,0 na montagem; w5 vem depois dos 1,5 s da cena 1 e dura 0,5 s.
   expect(listenTarget(p, sel(["s1", "t1", "w3"], ["s2", "t2", "w5"])))
     .toEqual({ kind: "montagem", start: 1, end: 2 });
   expect(listenTarget(p, sel(["s1", "t1", "w1"], ["s2", "t2", "w6"])))
@@ -657,7 +637,6 @@ it("com a palavra-foco fora dos limites do texto, a barra se ancora numa selecio
     selecionar(document, "s1", "w1", "w3");
     const caixa = barra(document)!;
     expect(caixa.hidden).toBe(false);
-    // Acima de w1 (100 − 8 − altura 20), alinhada à esquerda de w1.
     expect({ top: caixa.style.top, left: caixa.style.left, lugar: caixa.dataset.placement })
       .toEqual({ top: "72px", left: "30px", lugar: "above" });
   } finally {
@@ -703,7 +682,6 @@ it("depois da primeira pintura, rolar ou repintar sem mudar a seleção não med
     document.getElementById("texto")!.dispatchEvent({ type: "scroll", bubbles: false });
     state.set("selection", new Set(selecionados(state)));
     expect(medidas).toBe(antes);
-    // Seleção maior muda o resumo da barra: aí sim ela é medida de novo.
     clicar(palavra(document, "s1", "w3"), { shiftKey: true });
     expect(medidas).toBeGreaterThan(antes);
   } finally {

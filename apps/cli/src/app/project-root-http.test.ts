@@ -119,8 +119,6 @@ it("recusa ids inválidos ou que não são Projetos sem sair da Raiz", async () 
   const base = `http://127.0.0.1:${app.port}`;
   try {
     for (const id of ["ausente", "%2e%2e", "a%2fb", "a%2Fb", "%2e%2e%2fvalido", "%2Fetc", "%5Cetc", "%00", ".", ".."] ) {
-      // fetch normaliza `%2e%2e` para `/`; a requisição HTTP crua conserva o
-      // caminho que o roteador precisa recusar.
       expect(await rawStatus(base, `/projects/${id}/`), id).toBe(404);
     }
     expect((await fetch(`${base}/projects/arquivo/`)).status).toBe(404);
@@ -248,7 +246,6 @@ it("aguarda o journal de métricas antes de concluir app.close", async () => {
   const root = await mkdtemp(join(tmpdir(), "project-root-metrics-close-"));
   const cleanup = join(root, ".decupa-aula.mp4");
   await mkdir(cleanup);
-  // A fonte ausente faz o preflight terminar sem iniciar trabalho de mídia.
   await writeFile(sourceManifestPath(cleanup), JSON.stringify({ path: join(root, "ausente.mp4") }), "utf8");
 
   let notifyAppendStarted!: () => void;
@@ -463,8 +460,6 @@ it("cria Montagem nova pelo caminho usado pelo editor na mesma Raiz", async () =
   }
 });
 
-// O modo Raiz é o que a CLI sobe: o login e o bind valem para ele como para
-// os modos legados, senão a equipe acessaria os Projetos sem senha.
 it("modo Raiz exige sessão com senha e recusa bind exposto sem senha", async () => {
   const root = await mkdtemp(join(tmpdir(), "project-root-auth-"));
   await mkdir(join(root, "alpha"));

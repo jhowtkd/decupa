@@ -1,6 +1,3 @@
-// Arraste de cenas na faixa do studio: funções puras, alças, ponteiro, teclado,
-// guarda do gesto e atalhos de histórico. O módulo liga o atalho global uma vez,
-// então cada teste importa de novo.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { El, installDom } from "./fake-dom.test-helper.ts";
 
@@ -13,7 +10,6 @@ afterEach(() => {
 const take = (id: string, end: number) => ({ id, sourceId: "a", start: 0, end, removed: [], protected: [] });
 const cena = (id: string, end: number) => ({ id, objective: "Cena " + id, takes: [take("t" + id, end)], support: [], gaps: [] });
 
-/** 10 s: s1 4 s, s2 2 s, s3 4 s. */
 function projeto(sobre: Record<string, unknown> = {}, cenas = [cena("s1", 4), cena("s2", 2), cena("s3", 4)]) {
   return {
     revision: 3,
@@ -55,7 +51,6 @@ async function monta(opcoes: { ui?: "studio" | "legacy"; project?: unknown; undo
   state.set("project", opcoes.project ?? projeto());
   mod.mountSequencia({ state, api, player, ui: opcoes.ui ?? "studio" } as never);
   const faixa = document.getElementById("faixa")!;
-  /** 1000 px de largura para a tira: os meios das cenas ficam em 200, 500 e 800. */
   const medir = () => {
     for (const strip of faixa.querySelectorAll(".seq-strip")) {
       strip.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 40, width: 1000, height: 40 });
@@ -95,12 +90,12 @@ describe("funções puras", () => {
 
   it("destinoDoArraste conta as outras cenas com o meio antes de t (inclui o próprio lugar)", async () => {
     const { destinoDoArraste } = await import("./sequencia.js");
-    const blocos = [{ start: 0, end: 4 }, { start: 4, end: 6 }, { start: 6, end: 10 }]; // meios: 2, 5, 8
+    const blocos = [{ start: 0, end: 4 }, { start: 4, end: 6 }, { start: 6, end: 10 }];
     expect(destinoDoArraste(blocos, 0, 0)).toBe(0);
     expect(destinoDoArraste(blocos, 0, 4.9)).toBe(0);
     expect(destinoDoArraste(blocos, 0, 5.1)).toBe(1);
     expect(destinoDoArraste(blocos, 0, 10)).toBe(2);
-    expect(destinoDoArraste(blocos, 1, 3)).toBe(1); // sobre o próprio lugar
+    expect(destinoDoArraste(blocos, 1, 3)).toBe(1);
     expect(destinoDoArraste(blocos, 1, 0)).toBe(0);
     expect(destinoDoArraste(blocos, 1, 9)).toBe(2);
     expect(destinoDoArraste(blocos, 2, 1)).toBe(0);
@@ -366,7 +361,6 @@ describe("teclado", () => {
     esc();
     expect(faixa.querySelector(".faixa-anuncio")!.textContent).toContain("Movimento cancelado");
     expect(faixa.classList.contains("reordenando")).toBe(false);
-    // o Espaço depois do Esc pega de novo, não solta: nada foi enviado
     tecla(a, " ");
     expect(api.call).not.toHaveBeenCalled();
   });
@@ -415,7 +409,7 @@ describe("guarda do gesto", () => {
     expect(faixa.querySelectorAll(".bloco-alca")).toHaveLength(3);
 
     ponteiro(a, "pointerup", 900);
-    expect(faixa.querySelector(".seq-strip")).toBe(strip); // aguardando a resposta
+    expect(faixa.querySelector(".seq-strip")).toBe(strip);
     await concluir();
     medir();
     expect(faixa.querySelector(".seq-strip")).not.toBe(strip);
@@ -450,7 +444,6 @@ describe("guarda do gesto", () => {
   it("Ctrl+Z e Ctrl+Y no meio do gesto não chamam project/undo nem project/redo", async () => {
     const proj = projeto({ undo: { head: 3, steps: [{ revision: 2, label: "Tirar trecho" }], redo: [{ revision: 9, label: "Outra" }] } });
     const controle = await monta({ project: proj, undoRevision: 2 });
-    // controle: fora do gesto, Ctrl+Z desfaz
     controle.document.dispatchEvent({ type: "keydown", key: "z", ctrlKey: true, target: controle.document.body } as never);
     expect(controle.pedidos.map((p) => p.path)).toEqual(["project/undo"]);
     vi.resetModules();
@@ -466,7 +459,6 @@ describe("guarda do gesto", () => {
     m.document.dispatchEvent({ type: "keydown", key: "Z", ctrlKey: true, shiftKey: true, target: m.document.body } as never);
     expect(m.pedidos).toEqual([]);
     m.esc();
-    // com o gesto encerrado, o atalho volta
     m.document.dispatchEvent({ type: "keydown", key: "z", ctrlKey: true, target: m.document.body } as never);
     expect(m.pedidos.map((p) => p.path)).toEqual(["project/undo"]);
   });
@@ -504,7 +496,6 @@ const vazio = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 describe("rolagem na borda", () => {
   type Rolagem = El & { scrollLeft: number; offsetWidth: number };
 
-  /** Fila manual de quadros no lugar de requestAnimationFrame. */
   function quadros() {
     let fila: Array<() => void> = [];
     vi.stubGlobal("requestAnimationFrame", (fn: () => void) => { fila.push(fn); return fila.length; });
@@ -520,7 +511,6 @@ describe("rolagem na borda", () => {
     return Object.assign(rodar, { cancelar });
   }
 
-  /** Vista de 500 px sobre trilhas de `largura` px (zoom 2× = 1000), rolada até `scrollLeft`. */
   async function comVista(largura: number, scrollLeft = 0) {
     const rodar = quadros();
     const m = await monta();
@@ -630,7 +620,6 @@ describe("pintura durante o gesto", () => {
   it("legendasFaixa no meio do gesto não muda a trilha; depois do fim, muda", async () => {
     const m = await monta({ modo: "ok", legendas: legendas("primeira") });
     const lane = () => m.faixa.querySelector(".lane-legenda")!;
-    // O fake DOM só tem o setter de innerHTML: o conteúdo lido é a árvore.
     const conteudo = () => lane().querySelectorAll(".seq-cue, .lane-vazia").map((n) => n.className + ":" + n.textContent).join("|");
     const antes = conteudo();
     expect(antes).toContain("primeira");

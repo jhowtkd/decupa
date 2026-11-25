@@ -22,7 +22,6 @@ async function tmp(prefix: string): Promise<string> {
   return dir;
 }
 
-/** Grava as chamadas; `uv sync` devolve `syncCode`, o resto devolve 0. */
 function recorder(syncCode: number): Executor & { calls: ExecCall[] } {
   const calls: ExecCall[] = [];
   return {
@@ -34,8 +33,6 @@ function recorder(syncCode: number): Executor & { calls: ExecCall[] } {
   };
 }
 
-// Sem conferir o venv, `uv run` (com --no-sync) só falha lá na etapa, com um
-// ModuleNotFoundError que ninguém liga ao setup.
 describe("preflight recusa sidecar de fala sem ambiente", () => {
   async function fakeEngine(): Promise<string> {
     const engine = await tmp("sidecar-motor-");

@@ -144,8 +144,6 @@ describe("createFileCoordinator single-flight", () => {
       expect(await interactiveResult).toEqual({ status: "fulfilled", value: "interactive-result" });
       await leaderStarted.promise;
 
-      // O seguidor já observou o lease running e saiu da fila. Substitua o slot
-      // por uma lease externa para que a reentrada fique visível em disco.
       await waitUntil("follower leaves the queue behind running owner", async () => (await readWaiters(root)).length === 0);
       await writeFile(fixtureSlotPath, JSON.stringify({ leaseId: "external-fixture", until: clock.now + 120_000 }));
       releaseLeader.reject(ownerError);
@@ -236,8 +234,6 @@ describe("createFileCoordinator single-flight", () => {
       }));
       await waitUntil("third task waits behind contender", async () => (await readWaiters(root)).length === 1);
 
-      // Advance only the interval clock so A's real heartbeat callback runs
-      // after B owns the slot, without making the fixture lease expire.
       await vi.advanceTimersByTimeAsync(Math.max(10, Math.floor(leaseMs / 3)));
       await waitUntil("owner TaskRecord heartbeat completes", async () => {
         const current = JSON.parse(await readFile(taskPath, "utf8")) as { leaseUntil: number };

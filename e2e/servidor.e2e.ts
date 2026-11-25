@@ -1,8 +1,5 @@
-// O servidor de teste não deixa processo para trás: parar() encerra o grupo
-// do servidor, também quando ele trava e não atende o SIGTERM (POSIX).
 import { test, expect } from "./apoio/fixtures.ts";
 
-/** O processo (ou o grupo, com PID negativo) ainda existe? */
 function vivo(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -23,7 +20,6 @@ test("parar encerra o grupo do servidor, inclusive travado", async ({ semear, se
   expect(vivo(pid)).toBe(false);
   expect(vivo(-pid)).toBe(false);
 
-  // Travado (SIGSTOP não deixa tratar o SIGTERM): depois do prazo, SIGKILL no grupo.
   await srv.subir();
   const travado = srv.pid!;
   expect(travado).not.toBe(pid);

@@ -8,7 +8,6 @@ import {
 } from "./similarity.ts";
 import { looksLikeDeadAir, topicSpan, unitsById, type IndexUnit, type SpeechIndex } from "./speech-index.ts";
 
-/** Categoria fechada. O modelo escolhe uma; o código confere a escolha. */
 export type DropReason =
   | "preroll"
   | "postroll"
@@ -23,7 +22,6 @@ export type ClaimSource = "mechanical" | "model" | "visual";
 export interface StructureClaim {
   unit_ids: string[];
   reason: DropReason;
-  /** Take que fica: obrigatório em `restart_block` e `retake`. */
   restated_by: string | null;
   note: string;
   source: ClaimSource;
@@ -33,22 +31,6 @@ export type Verdict =
   | { claim: StructureClaim; accepted: true }
   | { claim: StructureClaim; accepted: false; failed: string };
 
-/**
- * Confere cada alegação contra o índice.
- *
- * O que isto faz: rejeita alegação impossível. O que isto NÃO faz: certificar
- * alegação correta. A regra de `preroll` aceita `u001-u005` tão bem quanto
- * `u001-u004` — ela prova que o trecho está antes do corpo, não que o gancho
- * do vídeo não foi junto. A leitura do `condense_script.md` continua sendo a
- * checagem de verdade.
- *
- * Ordem de avaliação: "unidade que fica" significa *não reivindicada por
- * nenhuma alegação deste passe* — conjunto calculado uma vez, antes de
- * qualquer rejeição. Sem isso, a ordem das alegações mudaria o resultado.
- *
- * `alreadyDropped` entra em `claimed` (passe mecânico, inspect). Sem isso o
- * modelo pode dropar o take que o mecânico deixou (u016 depois de u015).
- */
 export function verifyClaims(
   claims: StructureClaim[],
   index: SpeechIndex,
@@ -94,7 +76,6 @@ interface Context {
   lastIndex: number;
 }
 
-/** Devolve `null` se passa, ou a frase que descreve a condição que falhou. */
 function checkClaim(claim: StructureClaim, ctx: Context): string | null {
   if (claim.unit_ids.length === 0) return "alegação sem unidade nenhuma";
 
@@ -152,9 +133,6 @@ function checkClaim(claim: StructureClaim, ctx: Context): string | null {
       if (!repeats) {
         return `nenhum par do bloco é quase-verbatim (limiar ${RESTATEMENT_THRESHOLD})`;
       }
-      // Similaridade com restated_by é extra, não obrigatória: o caso de
-      // aceitação u003–u005 vs u007 ("Isso não escala" / "Dessa forma, não
-      // escala a comunicação.") não passa em isRestatement.
       return null;
     }
     case "retake": {
@@ -167,8 +145,6 @@ function checkClaim(claim: StructureClaim, ctx: Context): string | null {
       if (ctx.claimed.has(target.id)) {
         return "`restated_by` também está sendo dropada, então nada resta dizendo a frase";
       }
-      // Mecânico pode ficar com o take anterior (u020 vs u021–u023, ar morto depois).
-      // Modelo e visual precisam do restated_by posterior, como restart_block.
       if (target.index <= hi && claim.source !== "mechanical") {
         return "`restated_by` precisa ser posterior ao bloco";
       }
@@ -202,10 +178,6 @@ function checkClaim(claim: StructureClaim, ctx: Context): string | null {
       return null;
     }
     default: {
-      // Inalcançável pelo tipo, alcançável em runtime: provedor que só oferece
-      // `json_object` (sem `json_schema`) não obriga o enum, e o modelo pode
-      // inventar categoria. Sem este ramo a alegação era rejeitada com
-      // `failed: undefined`, e o relatório imprimia "falhou: undefined".
       return `categoria de motivo desconhecida: \`${String(claim.reason)}\` — ` +
         "esperado preroll, postroll, aside, restart_block, retake, dead_air ou director_cue";
     }

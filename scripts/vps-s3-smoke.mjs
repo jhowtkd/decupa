@@ -118,7 +118,6 @@ async function verifyLegacyDelivery() {
         const r = await proxy(url, method);
         assert.equal(r.status, 200, `${method} ${fixture.key}`);
         if (fixture.type === "application/octet-stream") {
-          // SeaweedFS pode inferir HTML para o objeto com metadado genérico.
           assert.ok([fixture.type, "text/html; charset=utf-8"].includes(r.headers["content-type"]));
         } else {
           assert.equal(r.headers["content-type"], fixture.type);

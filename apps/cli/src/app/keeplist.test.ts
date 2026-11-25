@@ -19,8 +19,6 @@ describe("keepListFrom", () => {
   });
 
   it("preserva a largura do id acima de 999", () => {
-    // Reconstruir o fim como "u" + padStart(3) daria "u1000" contra "u999" e
-    // produziria faixa errada — corte no lugar errado, sem erro nenhum.
     expect(keepListFrom(["u0999", "u1000", "u1001"])).toBe("u0999-u1001");
   });
 });

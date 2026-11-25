@@ -1,5 +1,3 @@
-// Arraste de cenas: reorder-scenes é um pedido, uma revisão e um passo; a ordem
-// igual não grava; ordem inválida não mexe no projeto.
 import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,7 +13,6 @@ const fechar: Array<() => Promise<void>> = [];
 const pastas: string[] = [];
 afterEach(async () => {
   for (const close of fechar.splice(0)) await close();
-  // Só as pastas que este arquivo criou, e só depois de fechar os apps.
   for (const pasta of pastas.splice(0)) await rm(pasta, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
@@ -55,7 +52,6 @@ async function post(base: string, path: string, body: unknown): Promise<Resposta
 
 const IDS = ["s1", "s2", "s3", "s4", "s5"];
 
-/** Cinco cenas (uma fala de 2 s cada, em sequência). */
 async function montar(dir: string): Promise<void> {
   const p = await loadProject(dir);
   const fonte = fixtureAssembly().sources[0]!;
@@ -77,7 +73,6 @@ async function montar(dir: string): Promise<void> {
 }
 
 const ordem = (p: Project) => p.scenes.map((s) => s.id);
-/** Ordem em que os clipes de vídeo do assembly apontam para as falas. */
 const ordemCompilada = (p: Project) =>
   p.assembly.tracks.flatMap((track) => track.clips).map((clip) => JSON.stringify(clip)).join("|");
 const fotos = async (dir: string) =>
@@ -152,7 +147,6 @@ it("reordenar depois de desfazer encerra o ramo de Refazer", async () => {
 it("a ordem igual devolve 200 com o projeto atual, sem revisão, sem passo e sem foto nova", async () => {
   const { dir, base } = await subir();
   await montar(dir);
-  // Já com uma edição gravada: há foto em history/ para comparar.
   await reordenar(base, 0, ["s3", "s1", "s2", "s4", "s5"]);
   const antes = await obter(base);
   const fotosAntes = await fotos(dir);
@@ -234,7 +228,6 @@ it("o move-scene continua funcionando: uma posição, um passo", async () => {
     .toEqual({ status: 200, ordem: ["s2", "s1", "s3", "s4", "s5"], revision: antes.project.revision + 1, rotulo: "Mover cena" });
 });
 
-/** Cena com corte, trecho protegido, apoio e uma correção; prévia e aprovação preenchidas. */
 async function montarCompleto(dir: string): Promise<void> {
   await montar(dir);
   const p = await loadProject(dir);
@@ -256,7 +249,6 @@ async function montarCompleto(dir: string): Promise<void> {
   await saveProject(dir, p.revision, () => p);
 }
 
-/** Ordem em que as cenas aparecem na trilha de vídeo compilada. */
 const ordemDosClipes = (p: Project): string[] => {
   const video = p.assembly.tracks.find((track) => track.kind === "Video");
   return [...new Set((video?.clips ?? []).map((clip) => clip.sceneId))];

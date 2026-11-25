@@ -94,7 +94,6 @@ export function validateProposal(raw: unknown, project: Project): Proposal {
       continue;
     }
     if (!changed.has(item.id)) {
-      // Fora do escopo: eco só-com-id ou eco fiel preserva; divergência rejeita.
       const keys = Object.keys(item).filter((key) => key !== "id");
       if (keys.length === 0) {
         scenes.push(current);
@@ -133,7 +132,6 @@ export function validateProposal(raw: unknown, project: Project): Proposal {
   };
 }
 
-/** Revalida o resultado interno sem converter takes existentes em falas novas. */
 export function validateResolvedProposal(proposal: Proposal, project: Project): Proposal {
   const existing = takeCatalog(project);
   const valid = validateProposal({...proposal, scenes: proposal.scenes.map(scene => ({
@@ -220,8 +218,6 @@ function resolveScene(
       sourceId: source.id,
       speechId: span.id,
       start: span.start,
-      // Análise em cache anterior ao limite de analysis.ts ainda pode trazer
-      // fim alguns ms além da fonte; o take salvo nunca passa dela.
       end: Math.min(span.end, source.durationSeconds),
       removed: [],
       protected: [],
@@ -299,7 +295,6 @@ function validateSupport(
   return { visualId, offsetFrames, durationFrames };
 }
 
-/** Ajuste automático nunca remove intervalo protegido sem rejeitar. */
 function checkProtectionKept(current: Scene, next: Scene): void {
   const bySource = new Map<string, { start: number; end: number }[]>();
   for (const take of next.takes) {
@@ -374,9 +369,6 @@ export function compileScenes(project: Project, scenes: Scene[]): Assembly {
   const fpsDen = project.assembly.fps.den;
   const toFrames = (seconds: number): number => Math.round((seconds * fpsNum) / fpsDen);
   const toSeconds = (frames: number): number => (frames * fpsDen) / fpsNum;
-  // Último quadro inteiro dentro da fonte: arredondar o fim de uma fala que
-  // termina no fim do arquivo não pode passar dele. O epsilon só absorve erro
-  // de ponto flutuante, como a tolerância de assertClipFits (validate.ts).
   const sourceFrames = (source: Source): number =>
     Math.floor((source.durationSeconds * fpsNum) / fpsDen + 1e-9);
   const bySource = new Map(project.assembly.sources.map((source) => [source.id, source]));
@@ -393,11 +385,6 @@ export function compileScenes(project: Project, scenes: Scene[]): Assembly {
       if (!source) throw new Error(`take ${take.id} referencia fonte ausente ${take.sourceId}`);
       let words: Word[] | undefined;
       retainedRanges(take).forEach((fragment, i) => {
-        // Sobra de menos de um quadro entre dois cortes (ou entre um corte e
-        // a ponta do take) viraria piscada de imagem e estalo: os cortes se
-        // fundem. Um take inteiro curto continua com o seu quadro, e a sobra
-        // com palavra mantida ou trecho protegido também: descartá-la tiraria
-        // da timeline o que a pessoa manteve ou protegeu.
         const partial = fragment.start > take.start || fragment.end < take.end;
         if (partial && ((fragment.end - fragment.start) * fpsNum) / fpsDen < 1) {
           words ??= effectiveWords(project, take.sourceId);
@@ -406,7 +393,6 @@ export function compileScenes(project: Project, scenes: Scene[]): Assembly {
         const first = Math.floor((fragment.start * fpsNum) / fpsDen);
         const lastRounded = Math.round((fragment.end * fpsNum) / fpsDen);
         const last = Math.min(Math.max(first + 1, lastRounded), sourceFrames(source));
-        // Fragmento menor que um quadro colado no fim da fonte não cabe.
         if (last <= first) return;
         const id = `${scene.id}-${take.id}#${i}`;
         const clip = {
@@ -433,8 +419,6 @@ export function compileScenes(project: Project, scenes: Scene[]): Assembly {
       const available = sceneBounds.end - (sceneBounds.start + item.offsetFrames);
       const srcAvailable = Math.min(toFrames(span.end), sourceFrames(source)) - toFrames(span.start);
       const durationFrames = Math.min(item.durationFrames, available, srcAvailable);
-      // Apoio sem duração na cena é descartado aqui e anotado na validação;
-      // nunca atravessa outra cena silenciosamente.
       if (durationFrames <= 0) continue;
       v2.push({
         id: `${scene.id}-${item.visualId}-${item.offsetFrames}`,
@@ -457,11 +441,6 @@ export function compileScenes(project: Project, scenes: Scene[]): Assembly {
   });
 }
 
-/**
- * Troca de fps preserva o tempo do apoio: offset e duração estão em quadros
- * da montagem, então convertem pelas pontas (a ordem se mantém e nada passa
- * a se sobrepor). Apoio que fica sem duração no fps novo sai da cena.
- */
 export function rescaleSupport(scenes: Scene[], from: Rate, to: Rate): Scene[] {
   if (from.num * to.den === to.num * from.den) return scenes;
   const scale = (frames: number): number =>
@@ -477,10 +456,6 @@ export function rescaleSupport(scenes: Scene[], from: Rate, to: Rate): Scene[] {
   });
 }
 
-/**
- * Anota no rationale o apoio limitado à duração disponível, comparando o
- * pedido com o compilado. Lacunas do modelo (gaps) seguem intactas.
- */
 function annotateSupport(project: Project, scenes: Scene[]): Scene[] {
   const compiled = compileScenes(project, scenes);
   const v2 = new Map(
@@ -509,7 +484,6 @@ export function effectiveSpanText(project: Project, sourceId: string, span: Span
   return words.map((word) => word.text).join(" ");
 }
 
-// Bump when changing decision prompts, candidate construction or replay semantics.
 const PROPOSAL_CHECKPOINT_VERSION = 1;
 
 export type ProposalCheckpoint = {
@@ -529,7 +503,6 @@ function fingerprint(value: unknown): string {
   return createHash("sha256").update(canonical(value)).digest("hex");
 }
 
-/** Excludes preparation progress and preview artifacts, which do not edit the input. */
 export function proposalStateKey(project: Project): string {
   return fingerprint({
     id: project.id, revision: project.revision, input: project.input,
@@ -539,7 +512,6 @@ export function proposalStateKey(project: Project): string {
   });
 }
 
-/** Same validation used by cuts/support before accepting a completed batch. */
 function validCheckpointDecision(value: unknown, request: TypeSafeRequest): value is TypeSafeResult {
   if (!isRecord(value) || typeof value.model !== "string" || !isRecord(value.answers)) return false;
   return Object.entries(request.questions).every(([id, question]) => {
@@ -574,8 +546,6 @@ export async function proposeScenes(
     send: (content: unknown[], signal?: AbortSignal, onAttempt?: () => void) => createAnalysisClient().send(content, signal, onAttempt),
   };
   const budget = deps?.decision?.budget ?? new TypeSafeBudget();
-  // Snapshot profundo: mutação do chamador durante o send não contamina
-  // nem o prompt nem a validação.
   const snapshot: Project = structuredClone(project);
   const selected=deps?.template===undefined?project.template:deps.template;
   const template=approvedSnapshot(selected);
@@ -594,7 +564,6 @@ export async function proposeScenes(
         text: effectiveSpanText(snapshot, span.sourceId, span),
       }))
     );
-  // A proposta organiza falas; o catálogo completo fica na seleção de b-roll.
   const retainedVisualIds = new Set(snapshot.scenes.flatMap(scene => [
     ...scene.visualEvidenceIds, ...scene.support.map(item => item.visualId),
   ]));
@@ -677,8 +646,6 @@ export async function proposeScenes(
           checkpoint = { version: PROPOSAL_CHECKPOINT_VERSION, key,
             generated: { text: cached.generated.text, proposalId: cached.generated.proposalId, candidates: restored.candidates },
             decisions: {}, requests: {} };
-          // Keep valid later batches when a preceding batch must be retried.
-          // Store the original request so validation does not depend on visit order.
           if (isRecord(cached.requests)) {
             for (const [batchKey, request] of Object.entries(cached.requests)) {
               const response = cached.decisions[batchKey];
@@ -689,7 +656,7 @@ export async function proposeScenes(
             }
           }
         }
-      } catch { /* Invalid or obsolete text/candidates are never replayed. */ }
+      } catch {}
     }
   }
   if (!generated) {
@@ -709,10 +676,7 @@ export async function proposeScenes(
   signal.throwIfAborted();
   if (generated.candidates.length && deps?.decision?.client && deps.decision.mode !== "off") await deps.onDecision?.("Jev avaliando cortes");
   const decisionProject = {...snapshot, preparation: snapshot.preparation ? {...snapshot.preparation, request: input} : null};
-  // O pedido adicional também existe na rota legada, sem Preparation persistida.
   if (!decisionProject.preparation) decisionProject.preparation = {id:"decision",revision:snapshot.revision,mode:"adjust",request:input,status:"running",stage:"proposal",sources:{}};
-  // Replay through the existing cut/support algorithms: candidates, thresholds,
-  // protection and tournament order retain exactly the same policy.
   let persistenceError: unknown;
   let persistenceFailed = false;
   const decisionClient = context.client;

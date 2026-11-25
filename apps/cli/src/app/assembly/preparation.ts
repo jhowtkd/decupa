@@ -71,17 +71,14 @@ class ObsoleteExit extends Error {
   }
 }
 
-/** Terminal já registrado (interrupted retomável): só retorna o estado atual. */
 class InterruptedExit extends Error {
   constructor() {
     super("preparação interrompida");
   }
 }
 
-/** O transporte só decide; o fluxo principal persiste fora da corrida de cancelamento. */
 class ProposalBlockedExit extends Error {}
 
-/** Opt-in pago é monotônico: nunca revoga uma permissão já concedida. */
 export function withGrantedPermissions(
   project: Project,
   grants: { model?: boolean; visual?: boolean },
@@ -94,10 +91,6 @@ export function withGrantedPermissions(
   return { ...project, permissions: { model, visual } };
 }
 
-/**
- * Um percurso por diretório: inícios concorrentes na mesma base colapsam
- * num único trabalho; o perdedor adota o resultado em vez de duplicar.
- */
 const prepLocks = new Map<string, Promise<void>>();
 const prepActive = new Map<string, number>();
 const prepHeld = new Map<string, number>();
@@ -106,7 +99,6 @@ export function isPreparationActive(dir: string): boolean {
   return (prepActive.get(dir) ?? 0) > 0 || (prepHeld.get(dir) ?? 0) > 0;
 }
 
-/** Keeps GET /project from treating an in-flight POST as an orphan restart. */
 export function holdPreparation(dir: string): () => void {
   prepHeld.set(dir, (prepHeld.get(dir) ?? 0) + 1);
   return () => {
@@ -184,7 +176,6 @@ function needsAttention(project: Project): boolean {
   return analysisError || stageError || missingVisual > 0;
 }
 
-/** Áudio zera a evidência visual antes de a etapa visual repô-la do cache. */
 function proposalCleanupKey(project: Project): string {
   return proposalStateKey({
     ...project,
@@ -194,12 +185,6 @@ function proposalCleanupKey(project: Project): string {
   });
 }
 
-/**
- * Percurso prepare/adjust/preview até cenas+prévia atuais, sem cliques
- * intermediários. Resolve com o projeto final em todo desfecho esperado
- * (ready/attention/interrupted/cancelled); rejeita só em uso indevido
- * (revisão antiga, adjust sem cenas, transporte ausente).
- */
 export async function runPreparation(
   dir: string,
   baseRevision: number,
@@ -228,7 +213,7 @@ export async function runPreparation(
       onStage: stage => { metrics.emit("stage", { stage }); deps.onStage?.(stage); },
       onMetric: metric => {
         metrics.emit("visual", metric);
-        try { deps.onMetric?.(metric); } catch { /* Observability does not interrupt editing. */ }
+        try { deps.onMetric?.(metric); } catch {}
       },
     }, control, metrics));
     metrics.emit("preparation-result", { status: result.preparation?.status, revision: result.revision });
@@ -247,9 +232,6 @@ async function runPreparationOperation(
   return withPreparationLock(dir, async (contended) => {
     const opened = await loadProject(dir);
     const prior = opened.preparation;
-    // Início concorrente na mesma base colapsa: adota o desfecho em vez de
-    // duplicar. Nova tentativa sequencial reexecuta (inclusive após
-    // falha ou cancelamento).
     if (
       contended && prior && prior.revision === baseRevision && prior.mode === req.mode &&
       TERMINAL.has(prior.status) && prior.status !== "cancelled"
@@ -282,7 +264,6 @@ async function runPreparationOperation(
     let checkpointDisabled = false;
     const checkpointWarning = (action: "read" | "write" | "remove", error: unknown): void => {
       checkpointDisabled = true;
-      // Nunca registre texto do modelo, pedidos Jev ou mensagens de I/O.
       metrics.emit("checkpoint-warning", { action, code: (error as NodeJS.ErrnoException)?.code ?? "UNKNOWN" });
     };
     const discardCheckpoint = async (path = checkpointPath): Promise<void> => {
@@ -296,9 +277,6 @@ async function runPreparationOperation(
       let stateKey = checkpointBaseKey;
       const beforeProposal = stateKey === undefined;
       if (stateKey === undefined) {
-        // Cancelamento pode chegar antes da proposta. O metadado local permite
-        // limpar uma entrada antiga sem confundir a etapa visual transitória
-        // com uma edição. O replay continua exigindo a chave exata em load.
         try {
           const cached = JSON.parse(await readFile(checkpointPath, "utf8")) as { cleanupKey?: unknown } | null;
           if (typeof cached?.cleanupKey === "string") stateKey = cached.cleanupKey;
@@ -335,7 +313,6 @@ async function runPreparationOperation(
             : p);
         const terminal = await loadProject(dir);
         if (terminal.preparation?.id === id && (status === "ready" || status === "attention")) {
-          // Desligar revoga também notas que a preparação ainda não despachou.
           const active = await deps.resolveOperationDeps?.().catch(() => null);
           if (!deps.resolveOperationDeps || active?.decision.client) {
             void observeAssemblyFillers(dir, terminal, { ...operationDeps, resolveOperationDeps: undefined }).catch(() => undefined);
@@ -374,10 +351,6 @@ async function runPreparationOperation(
               ]),
             ),
       };
-      // Reivindica antes de qualquer cheque de vida: um cancelamento que
-      // chega antes do claim ainda assim deixa registro terminal (e nunca
-      // sobrescreve um percurso mais novo — obsolescência retorna sem
-      // escrever).
       if (!control.isCurrent()) return await loadProject(dir);
       await saveProject(dir, baseRevision, (p) => ({
         ...withGrantedPermissions(p, { model: req.modelOptIn, visual: req.visualOptIn }),
@@ -404,10 +377,6 @@ async function runPreparationOperation(
         }
       };
 
-      // Rebase sobre a revisão atual: a edição passou na frente e o save
-      // com a revisão capturada falha; aplica fn sobre o estado novo.
-      // Impossível só se a fonte sumiu no meio: persiste o produzido e
-      // interrompe retomável em vez de falhar.
       const rebaseSave = async (fn: (p: Project) => Project): Promise<void> => {
         for (let attempt = 0; attempt < 3; attempt += 1) {
           checkAlive();
@@ -427,10 +396,6 @@ async function runPreparationOperation(
         throw new InterruptedExit();
       };
 
-      // Save do percurso com rebase (Task 11): quando a revisão avançou
-      // (edição passou na frente), não falha com 409 genérico — aplica as
-      // mutações de análise/preparação sobre `current`, nunca scenes ou
-      // corrections, e o percurso segue até ready.
       const save = async (fn: (p: Project) => Project): Promise<void> => {
         checkAlive();
         try {
@@ -476,8 +441,6 @@ async function runPreparationOperation(
             });
           }
           if (current.preparation?.sources[source.id]?.media !== "ready") continue;
-          // Waveform e miniatura não bloqueiam o áudio: a identidade já
-          // autorizou a transcrição. Promessa sempre observada.
           const image = Promise.resolve().then(async () => {
             try {
               const { videoPath } = await ensurePlayback(source, dir, deps.exec, { signal: imageSignal, detectHardware: true,
@@ -490,7 +453,6 @@ async function runPreparationOperation(
                 signal: imageSignal,
               });
             } catch {
-              // Sem waveform a faixa segue só com os blocos.
             }
           });
           imageJobs.push(image);
@@ -513,8 +475,6 @@ async function runPreparationOperation(
               analyses: mergeAnalyses(p.analyses, [analysis]),
               preparation: p.preparation
                 ? patchSource(p.preparation, source.id, {
-                  // Só a leitura concluída do índice comprova a modalidade de
-                  // fala, inclusive quando o resultado válido é vazio.
                   audio: analysis.status === "ready" ? "ready" : "error",
                   error: analysis.status === "ready"
                     ? undefined
@@ -560,8 +520,6 @@ async function runPreparationOperation(
             });
             checkAlive();
             const coverage = visualCoverage(spans, source.durationSeconds);
-            // Lacuna mantém a etapa incompleta (não pronta): a barreira
-            // impede proposta/render e Retomar completa só o faltante.
             const gap = coverage.missing.length > 0
               ? `cobertura visual incompleta: sem evidência em ${
                 coverage.missing.map((range) => `${range.start}s–${range.end}s`).join(", ")
@@ -586,7 +544,6 @@ async function runPreparationOperation(
                 preparation: p.preparation
                   ? patchSource(p.preparation, source.id, {
                     visual: gap ? "pending" : "ready",
-                    // Concluir visão não apaga a causa da falha de fala.
                     error: p.preparation.sources[source.id]?.audio === "error"
                       ? p.preparation.sources[source.id]?.error
                       : gap,
@@ -603,18 +560,8 @@ async function runPreparationOperation(
           }
         }
 
-        // Barreira anterior à proposta: fonte incluída com etapa necessária
-        // pendente/com erro impede a montagem parcial. Vale para todas as
-        // modalidades aplicáveis — mídia, áudio e, em fonte com vídeo,
-        // visual com cobertura completa — além da análise. Lacuna de
-        // cobertura mantém a etapa incompleta e impede proposta/render;
-        // Retomar solicita só o faltante. O progresso segue persistido;
-        // prosseguir sem a fonte exige excluí-la explicitamente do conjunto.
         const proposalBlockedReason = (project: Project): string | null => {
           const includedSources = project.assembly.sources.filter((source) => source.included);
-          // O percurso tem alvos fixos para não prolongar a fila pesada com
-          // inclusões em voo. Retomar captura o conjunto novo e usa os caches.
-          // Sem áudio nem visão exigida, não há análise adicional a aguardar.
           const added = includedSources.filter((source) => !targetIds.has(source.id) &&
             (source.hasAudio || (source.hasVideo && visualClient)));
           if (added.length > 0) {
@@ -657,9 +604,6 @@ async function runPreparationOperation(
 
         await atStage("proposal");
         checkAlive();
-        // P4 pode estar aguardando o slot que a análise de áudio acabou de
-        // liberar. Espere sem adquirir slot pesado antes de pagar pelo texto:
-        // o assentamento muda as palavras efetivas e a chave H4 sem revisão.
         const correctionDeadline = Date.now() + CORRECTION_SETTLE_TIMEOUT_MS;
         while (current.corrections.some((correction) => correction.status === "pending")) {
           checkAlive();
@@ -698,8 +642,6 @@ async function runPreparationOperation(
         try {
           proposal = await proposeScenes(proposalBase, req.request, signal, {
             send: async (content, requestSignal, onAttempt) => {
-              // A leitura do checkpoint (ou o reparo JSON) cede o controle
-              // depois da barreira. Revalide antes de chamar o transporte pago.
               checkAlive();
               const fresh = await loadProject(dir);
               checkAlive();
@@ -757,13 +699,8 @@ async function runPreparationOperation(
           assertProposalBase(await loadProject(dir));
           await writeHistorySnapshot(dir, proposalBase);
           checkAlive();
-          // As cenas trocadas viram um passo do desfazer. Só o Preparar marca a
-          // revisão: o Ajuste com IA parte das cenas atuais, e marcá-lo
-          // dispensaria a confirmação de um Retomar depois de edições à mão.
           await saveProject(dir, current.revision, (p) => {
             if (p.preparation?.id !== id) return p;
-            // Functional saveProject callbacks run on the latest bytes, even
-            // when expectedRevision is stale. Check inside the writer as well.
             assertProposalBase(p);
             const scoped = req.mode === "prepare" ? { ...proposal, changedSceneIds: proposal.scenes.map(s => s.id) } : proposal;
             const next = applyProposalWithFillers(p, scoped, snaps);
@@ -773,7 +710,6 @@ async function runPreparationOperation(
           current = await loadProject(dir);
           if (current.preparation?.id === id) {
             await discardCheckpoint();
-            // Aplicar a proposta muda a revisão e invalida também o outro modo.
             await discardCheckpoint(otherCheckpointPath);
           }
         } catch (err) {
@@ -786,8 +722,6 @@ async function runPreparationOperation(
         if (current.preparation?.id !== id) throw new ObsoleteExit();
       }
 
-      // Proxy e peaks só servem à prévia: a descrição extrai frames do
-      // original e a proposta só depende da cobertura persistida.
       if (imagesDone) {
         if (!imageFinished) {
           await save((p) => ({

@@ -1,18 +1,9 @@
-// Bootstrap da casca de 4 regiões (Tasks 5-6): importa os módulos, cria
-// state/api/player e monta cada região — o centro (texto.js) renderiza os
-// dois documentos do spec com os gestos de edição no ponto.
 import { mountEditReservationUI } from "./edit-reservation-ui.js";
 import { projectHeaders, projectPath } from "./project-path.js";
 
-// Shell servido (DECUPA_EDITOR_UI), lido uma vez: a legacy não traz a meta.
-// Onde o comportamento diverge, vai explícito para o mount* que precisa.
 const editorUi = document.querySelector('meta[name="decupa-editor-ui"]')?.getAttribute("content") === "studio"
   ? "studio" : "legacy";
 
-/**
- * Módulos só do studio, por nome: a legacy não baixa nenhum, e o nome de cada
- * um nunca depende da posição no Promise.all (um módulo a mais não desalinha os outros).
- */
 const STUDIO_MODULOS = {
   bancada: "editor/studio-bancada.js",
   busca: "editor/studio-busca.js",
@@ -53,7 +44,6 @@ const [
   import(projectPath("editor/icons.js")),
   import(projectPath("editor/media-upload.js")),
   import(projectPath("editor/progress.js")),
-  // Só o studio baixa os módulos dele, no mesmo Promise.all (sem ida e volta em série).
   editorUi === "studio" ? importarStudio() : null,
 ]);
 
@@ -63,15 +53,12 @@ const state = createState({
 });
 const teamMode = document.querySelector('meta[name="decupa-team-mode"]')?.getAttribute("content") === "true";
 const mediaEnabled = document.querySelector('meta[name="decupa-media-enabled"]')?.getAttribute("content") === "true";
-// errorFromPoll: o erro veio de pedido de fundo. notice: aviso até a primeira ação.
 const ui = { importing: false, busy: false, label: null, error: null, errorFromPoll: false, notice: null, readOnly: false, owner: null,
   connection: "connecting", connectionError: null, errorContext: null };
 const activity = mountActivity({
   statusEl: document.getElementById("status"),
-  // Reconsulte primeiro: repetir automaticamente uma mutação poderia aplicá-la duas vezes.
   retry: () => call("project", { label: "Reconectando…" }),
 });
-/** Última revisão com vídeo conhecido no player (prévia anterior). */
 let previewTimer = 0;
 let previewInflight = false;
 let previewPending = false;
@@ -88,7 +75,6 @@ function project() {
   return state.get("project");
 }
 
-/** Pílula resumida; os seis estados e o erro íntegro ficam em Ver atividade. */
 function renderStatus() {
   const previewBusy = previewInflight || previewPending;
   if (state.get("previewBusy") !== previewBusy) state.set("previewBusy", previewBusy);
@@ -107,22 +93,16 @@ const client = createApi({
   },
 });
 
-/** Fila de Materiais do studio, montada mais abaixo; o Modo Leitura a para. */
 let materiais = null;
 const reservationUI = mountEditReservationUI({
   onReadOnly: (owner) => {
     ui.readOnly = Boolean(owner);
     ui.owner = owner;
-    // Sem a Reserva a fila não segue: o modo equipe continuaria subindo ao acervo.
     if (owner) materiais?.pausarPorReserva();
   },
   onTakeover: () => call("project"),
 });
 
-// Resposta com projeto sincroniza o estado (era o corpo do api() antigo) e
-// dispara a auto-prévia; erro valida ui.error como o lastError de antes.
-// O erro de uma ação fica até a próxima ação (chamada com rótulo): pedido de
-// fundo que dá certo (polling, auto-prévia) só apaga erro de outro pedido de fundo.
 async function call(path, opts = {}) {
   function recordProjectConnection(res, body) {
     ui.connection = res.ok ? "connected" : "error";
@@ -140,10 +120,7 @@ async function call(path, opts = {}) {
     ui.error = null;
     ui.errorFromPoll = false;
   }
-  // O aviso de chegada (pasta do projeto novo) fica até a primeira alteração.
   if (method !== "GET") ui.notice = null;
-  // Resposta atrasada (poll lento, POST antigo) não volta o projeto para
-  // uma revisão mais velha que a que já está na tela.
   const fresh = (next) => {
     const current = state.get("project");
     return !current || next.revision >= current.revision;
@@ -155,9 +132,6 @@ async function call(path, opts = {}) {
     }
     if (res.status === 409 && body.dono) reservationUI.handleConflict(body);
     if (res.status === 409) {
-      // O 409 diz que a base desta aba está errada: a resposta de reconciliação
-      // é a fonte da verdade, mesmo com revisão menor (servidor que voltou
-      // à cópia anterior). Só poll e POST passam pela guarda de revisão velha.
       const latest = await client.call("project");
       recordProjectConnection(latest.res, latest.body);
       if (latest.res.ok && latest.body.project) {
@@ -167,8 +141,6 @@ async function call(path, opts = {}) {
       }
     }
     if (res.status === 428) {
-      // Sem-chave (fluxo sem-chave R3.2): #status informativo, sem tom de erro bloqueante;
-      // reusa #visual-provider-notice existente, sem faixa nova (C8). Edição local segue.
       ui.error = null;
       ui.errorFromPoll = false;
       ui.notice = (body.error || "Sem chave de IA") + " — edição local segue funcionando.";
@@ -219,7 +191,6 @@ const api = {
   },
 };
 
-/** Fim de um trecho da montagem em reprodução (playMontage); trocar de vídeo ou pausar o solta. */
 let montageStop = null;
 function releaseMontageStop() {
   montageStop?.();
@@ -233,7 +204,6 @@ const player = {
   previewBusy() {
     return previewInflight || previewPending;
   },
-  /** Toca a montagem de `start` a `end` (segundos) e pausa no fim. */
   playMontage(start, end) {
     const el = this.el();
     if (!el) return;
@@ -243,8 +213,6 @@ const player = {
       releaseMontageStop();
       el.pause();
     };
-    // Trocar o src para a prévia também pausa: só a pausa ou a busca da
-    // pessoa, depois que o trecho começou a tocar, soltam o fim.
     const onPlaying = () => {
       el.addEventListener("pause", releaseMontageStop);
       el.addEventListener("seeking", releaseMontageStop);
@@ -289,7 +257,6 @@ const player = {
       try {
         el.currentTime = seconds;
       } catch {
-        // Player ainda sem metadados; o listener de loadedmetadata tenta de novo.
       }
     };
     if (el.readyState >= 1) apply();
@@ -297,12 +264,6 @@ const player = {
   },
 };
 
-/**
- * Atualiza a prévia automaticamente após edições (V4): agrupa edições
- * próximas com debounce; a anterior segue visível até a atual chegar.
- * Resultados obsoletos não sobrescrevem edição mais nova (o servidor
- * recusa via CAS e o reagendamento só ocorre se a revisão andou).
- */
 function maybeScheduleAutoPreview(path) {
   if (typeof path === "string" && /^\/(project\/(prepare|adjust|preview|cancel)|project$)/.test(path)) {
     return;
@@ -310,7 +271,6 @@ function maybeScheduleAutoPreview(path) {
   scheduleAutoPreview();
 }
 
-/** Prévia automática cabe agora? Sem cena, prévia em dia ou servidor preparando/renderizando: não. */
 function autoPreviewWanted(p, operation) {
   if (!p || !p.scenes.length) return false;
   if (p.previewRevision === p.revision) return false;
@@ -320,8 +280,6 @@ function autoPreviewWanted(p, operation) {
 
 function scheduleAutoPreview() {
   if (!autoPreviewWanted(project(), state.get("operation"))) {
-    // Desistir também desarma o agendamento anterior: "Atualizando prévia…"
-    // não fica preso sem nada para rodar.
     if (previewPending) {
       clearTimeout(previewTimer);
       previewPending = false;
@@ -333,7 +291,6 @@ function scheduleAutoPreview() {
   renderStatus();
   clearTimeout(previewTimer);
   previewTimer = setTimeout(async () => {
-    // O agendamento termina aqui, rodando ou desistindo.
     previewPending = false;
     const current = project();
     if (previewInflight || !autoPreviewWanted(current, state.get("operation"))) {
@@ -351,19 +308,13 @@ function scheduleAutoPreview() {
       });
       ok = result.res.ok;
     } catch {
-      // Sem conexão: o erro já está no status; segue para a reconciliação.
     } finally {
       previewInflight = false;
       renderStatus();
     }
     if (!ok) {
-      // Conflito por nova edição (409 sem corpo) ou erro real: reconcilia
-      // com o servidor antes de decidir — a operação local pode estar
-      // obsoleta e travar o reagendamento (R2).
       await call("project").catch(() => {});
     }
-    // Reagenda só se a revisão andou (edição durante o render); erro real
-    // de render não entra em loop: fica para o botão manual.
     const latest = project();
     if (latest && latest.revision !== base
       && latest.previewRevision !== latest.revision && latest.scenes.length) {
@@ -444,7 +395,6 @@ async function importFiles(files) {
         renderStatus();
       }
     }
-    // Os renders correm pela assinatura de "project" (era render() aqui).
   } finally {
     ui.importing = false;
     drop.removeAttribute("aria-disabled");
@@ -535,8 +485,6 @@ async function uploadTeamFiles(files) {
         : (error?.message || String(error));
     };
     const completeUpload = async (result) => {
-      // O envio já terminou: se o POST do Projeto falhar, o retry só repete
-      // esta etapa e não reabre o envio nem manda os bytes de novo.
       if (associating) return;
       associating = true;
       completedResult = result;
@@ -609,13 +557,9 @@ mountRail({ state, api, player, ui: editorUi });
 mountTemplates({ state, api, ui: editorUi });
 mountTexto({ state, api, player, ui: editorUi });
 mountSequencia({ state, api, player, ui: editorUi });
-// Busca no texto do studio: lê o projeto do estado e não recebe api.
 if (editorUi === "studio") studio.busca.mountBusca({ state });
-// Studio: o <track> do player segue a revisão do vídeo carregado, e a faixa
-// recebe a legenda da revisão atual; "Formato…" abre o diálogo do studio.
 if (editorUi === "studio") studio.legendas.mountLegendas({ state, player });
 if (editorUi === "studio") studio.formato.mountFormato({ state, api });
-// Painel da Revisão do studio: só lê o estado que o rastreio do player publica.
 if (editorUi === "studio") studio.revisao.mountRevisao({ state, player });
 
 const STAGE_TARGET = { materiais: "rail", edicao: "texto", revisao: "stage", entrega: "delivery" };
@@ -625,11 +569,9 @@ const closeMonitor = document.getElementById("closeMonitor");
 const narrowViewport = matchMedia("(max-width: 1100px)");
 let monitorOpener = monitorToggle;
 let monitorFocus = null;
-/** Tela estreita: o monitor vira gaveta sobre a bancada. */
 function showMonitor(show = true) {
   const wasOpen = document.body.classList.contains("monitor-open");
   const open = narrowViewport.matches && show;
-  // O CSS pode ocultar o controle e desfocá-lo antes do evento matchMedia.
   const focus = document.activeElement === document.body ? monitorFocus : document.activeElement;
   if (open && !wasOpen) {
     monitorOpener = focus && focus !== document.body && !monitor.contains(focus) ? focus : monitorToggle;
@@ -645,15 +587,12 @@ function showMonitor(show = true) {
       ? monitorOpener : monitorToggle;
     target.focus();
   } else if (!narrowViewport.matches && focus === closeMonitor) {
-    // O botão de fechar desaparece no desktop; o foco segue no conteúdo visível.
     const target = [...monitor.querySelectorAll("button, a[href], input, select, textarea, video[controls], summary, [tabindex]")]
       .find((el) => el.tabIndex >= 0 && !el.disabled && el.getClientRects().length) || monitor;
-    // Um briefing em modo leitura pode ter todos os controles desabilitados.
     if (target === monitor) monitor.tabIndex = -1;
     target.focus({ preventScroll: true });
   }
 }
-/** Legacy: gaveta do monitor, seus controles e o Esc. O studio não tem monitor. */
 function mountLegacyMonitor() {
   document.addEventListener("focusin", (event) => {
     monitorFocus = monitor.contains(event.target) ? event.target : null;
@@ -679,7 +618,6 @@ function applyTranscriptNotice(text) {
   if (notice) el.title = notice;
   else el.removeAttribute("title");
 }
-/** Pílula de etapas: check nas feitas, cadeado na entrega travada (também na atual), ponto na atual (CSS). */
 function paintStages() {
   for (const item of stepperState(project(), state.get("stage"))) {
     const button = document.querySelector('#stages [data-stage="' + item.id + '"]');
@@ -687,7 +625,6 @@ function paintStages() {
     button.classList.toggle("is-done", item.done);
     button.classList.toggle("is-locked", item.locked);
     button.querySelector(".step-mark").innerHTML = item.done ? ICON.check : item.locked ? ICON.lock : "";
-    // O cadeado é decorativo. O nome acessível é que diz que a etapa está travada.
     let lockedName = button.querySelector(":scope > .sr");
     if (item.locked) {
       if (!lockedName) {
@@ -703,8 +640,6 @@ function paintStages() {
 }
 function applyStageDom(stage) {
   if (!STAGE_TARGET[stage]) return;
-  // A etapa não remonta a bancada: texto e monitor ficam onde estão; só a
-  // entrega troca de lugar com o texto no cartão central.
   const focus = document.activeElement;
   document.body.dataset.stage = stage;
   for (const el of document.querySelectorAll("#stages [data-stage]")) {
@@ -731,8 +666,6 @@ function setStage(stage) {
   if (state.get("stage") === stage) showStage(stage);
   else state.set("stage", stage);
 }
-// Legacy: a etapa é alvo de foco e rolagem. Studio: a etapa é uma vista da
-// bancada (CSS sobre as mesmas regiões; o player nunca sai do lugar).
 const bancada = editorUi === "studio" ? studio.bancada.mountBancada({ state, setStage, paintStages }) : null;
 const showStage = bancada ? bancada.show : applyStageDom;
 state.subscribe("stage", showStage);
@@ -741,14 +674,10 @@ document.getElementById("stages").addEventListener("click", (event) => {
   const button = event.target.closest("[data-stage]");
   if (button) setStage(button.dataset.stage);
 });
-// Ação principal do rail (revisar/entregar) navega sem chamada paga.
 window.addEventListener("decupa:set-stage", (event) => setStage(event.detail));
-// Studio: fila de Materiais com todos os arquivos escolhidos já à vista, e
-// renomear a montagem com o aviso de invalidação antes de confirmar.
 materiais = editorUi === "studio" ? studio.materiais.mountMateriais({
   state, api, setStage, teamMode, mediaEnabled,
   readOnly: () => ui.readOnly,
-  // O POST local não passa pelo call(): o 409 com dono chega à Reserva por aqui.
   onConflitoDeReserva: (body) => reservationUI.handleConflict(body),
   onAtividade: ({ importando, rotulo }) => {
     ui.importing = importando;
@@ -757,7 +686,6 @@ materiais = editorUi === "studio" ? studio.materiais.mountMateriais({
   },
 }) : null;
 if (editorUi === "studio") studio.renomear.mountRenomear({ state, api });
-/** Seletor e arraste: no studio vão para a fila; a legacy segue com o envio de antes. */
 function sendFiles(files) {
   if (materiais) return materiais.adicionar(files);
   return teamMode ? uploadTeamFiles(files) : importFiles(files);
@@ -769,8 +697,6 @@ if (bancada) {
   setStage("materiais");
 }
 
-// O player emite o tempo; a faixa-bússola assina "playhead" (Task 7).
-// O elemento persiste (só o src troca), então uma fiação basta.
 {
   const previewEl = player.el();
   if (previewEl) {
@@ -785,8 +711,6 @@ state.subscribe("project", (p) => {
   document.body.classList.toggle("is-empty", p.assembly.sources.length === 0);
   renderStatus();
   paintStages();
-  // 202 de prepare/adjust/prepare-resume trazem preparation running e caem
-  // aqui: o polling retoma sem fiação extra nos módulos.
   poller.schedule();
   document.getElementById("projectName").textContent = p.assembly.name && p.assembly.name !== p.id ? p.assembly.name : "Montagem principal";
   const pill = document.getElementById("versionPill");
@@ -851,7 +775,6 @@ filePicker.addEventListener("change", () => {
   filePicker.value = "";
 });
 
-// A bancada recebe arrastes tanto no estado vazio quanto durante a edição.
 const textoEl = document.getElementById("center");
 textoEl.addEventListener("dragover", (ev) => {
   ev.preventDefault();
@@ -875,4 +798,4 @@ document.getElementById("mediaClose")?.addEventListener("click", () => {
 renderStatus();
 call("project", { label: "Carregando…" }).then(() => {
   scheduleAutoPreview();
-}).catch(() => { /* Falha inicial permanece visível e retentável em Ver atividade. */ });
+}).catch(() => {});

@@ -21,13 +21,11 @@ export type AnalyzeOptions = {
   now?: () => number;
   ttlMs?: number;
   coordinator?: FileCoordinator;
-  /** Coordinator global só para a transcrição; a análise continua por Projeto. */
   heavyCoordinator?: FileCoordinator;
   onStage?: (stage: "queued" | "transcribing" | "indexing" | "visual") => void;
   speech?: IngestSpeech;
 };
 
-/** Etiqueta fixa da chave do cache de transcrição: não é o modelo de IA em uso. Mudá-la refaria a transcrição de todo vídeo já analisado. */
 const ANALYSIS_KEY_TAG = "glm-5.3-flash";
 
 export function analysisKey(sourceSha: string, purpose: AnalysisPurpose = "asr"): string {
@@ -81,7 +79,6 @@ function unwrapStored(raw: unknown): StoredAnalysis | null {
   return null;
 }
 
-/** Migra o protótipo antigo uma vez; o envelope deixa de carregar refs. */
 async function migrateLegacyRefs(path: string, raw: unknown, ledger: ResourceLedger, sha: string, key: string): Promise<void> {
   if (!raw || typeof raw !== "object" || !("refs" in raw) || !Array.isArray(raw.refs)) return;
   const stored = unwrapStored(raw);
@@ -157,13 +154,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/**
- * Lê as palavras do transcript existente (formato condense: segundos,
- * `segments[].words[].{text,start,end}` + id/confiança opcionais) sem
- * retranscrever. IDs posicionais determinísticos incluem sourceId, hash
- * completo e índice original; tempos nunca são estimados por divisão de
- * texto — palavra sem intervalo válido rejeita a leitura.
- */
 export function wordsFromTranscript(source: Source, raw: unknown): Word[] {
   if (!isRecord(raw) || !Array.isArray(raw.segments)) {
     throw new Error("transcript sem segments para derivar palavras");
@@ -188,8 +178,6 @@ export function wordsFromTranscript(source: Source, raw: unknown): Word[] {
           `palavra "${entry.text}" com intervalo inválido [${String(start)}, ${String(endRaw)}) na fonte ${source.id}`,
         );
       }
-      // durationMs é round(s*1000): ASR real frequentemente termina 0,1–1 ms
-      // além. Excesso ≤ 1 ms clamba; além disso continua erro (não é arredondamento).
       const slack = 0.001;
       if (endRaw > source.durationSeconds + slack) {
         throw new Error(
@@ -244,9 +232,6 @@ async function saveAnalysis(
 
 function spansFromIndex(source: Source, raw: unknown): Span[] {
   const index = parseSpeechIndex(raw);
-  // Como nas palavras: o fim da fala pode vir alguns ms além da duração
-  // arredondada da fonte e é limitado a ela; unidade que começa no fim ou
-  // depois dele não tem mídia e sai do catálogo.
   return index.units
     .filter((unit) => unit.start < source.durationSeconds)
     .map((unit) => ({
@@ -304,9 +289,6 @@ async function buildAnalysis(
       undefined,
       opts.speech,
       opts.signal,
-      // A análise da montagem é fala: unidades, palavras e cobertura. O índice
-      // MediaPipe não entra em nada que ela grave (`visual` sai sempre vazio),
-      // então o proxy a 4 fps e o sidecar só atrasariam a transcrição na tela.
       { visual: false, coordinator: opts.heavyCoordinator },
     );
     if (opts?.signal?.aborted) throw new CancelledError();

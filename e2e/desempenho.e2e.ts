@@ -1,8 +1,3 @@
-// p95 das interações locais aquecidas do studio: selecionar palavra, abrir e
-// fechar painel, trocar de etapa. Cinco repetições de aquecimento e 50
-// medidas por interação, no Projeto da jornada e na transcrição extensa.
-// No CI é relatório (JSON em test-results/); o teto de 100 ms só reprova
-// com DECUPA_E2E_P95_GATE=1, no ambiente de referência registrado.
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
@@ -16,15 +11,12 @@ const MEDIDAS = Number(process.env.DECUPA_E2E_AMOSTRAS || 50);
 const TETO_MS = 100;
 const GATE = process.env.DECUPA_E2E_P95_GATE === "1";
 const ETAPAS = ["materiais", "edicao", "revisao", "entrega"] as const;
-// Escala do projeto extenso (semear.ts); o nome entra no arquivo de resultado.
 const ESCALA = process.env.DECUPA_E2E_EXTENSA || "20x2000x10";
 
-// O trace grava snapshots do DOM a cada ação e entraria na medida.
 test.use({ trace: "off" });
 
 type Interacao = { rotulo: string; passo: (i: number) => Promise<void> };
 
-/** Roda aquecimento + medidas de uma interação e devolve só as medidas. */
 async function medir(page: Page, { rotulo, passo }: Interacao): Promise<number[]> {
   await rotular(page, `${rotulo}:aquecimento`);
   for (let i = 0; i < AQUECIMENTO; i++) await passo(i);
@@ -72,7 +64,6 @@ async function medirTudo(page: Page, cenario: string, palavras: string[], browse
   const resultado: Record<string, ReturnType<typeof resumo>> = {};
   for (const interacao of interacoes(page, palavras)) {
     resultado[interacao.rotulo] = resumo(await medir(page, interacao));
-    // Cada interação começa da Edição, como a pessoa trabalha.
     await page.locator("#etapa-edicao").click();
     await expect(page.locator("body")).toHaveAttribute("data-stage", "edicao");
   }
@@ -94,7 +85,6 @@ test("p95 das interações no Projeto da jornada", async ({ page, semear, servid
   const srv = await servidor({ raiz: semeado.raiz, variante: "studio" });
   await prepararMedicao(page);
   await page.goto(`${srv.url}/projects/entrevista-e2e/`);
-  // A prévia pronta antes: nenhum render disputando a máquina durante a medida.
   await esperarPreviaAtual(srv.url, "entrevista-e2e");
   await expect(page.locator("#status")).toContainText("pronta");
   const palavras = Array.from({ length: 10 }, (_, i) => `a:w1-${String(i).padStart(4, "0")}`);
@@ -104,7 +94,6 @@ test("p95 das interações no Projeto da jornada", async ({ page, semear, servid
 test("p95 das interações na transcrição extensa", async ({ page, semear, servidor, browser }) => {
   test.setTimeout(900_000);
   const semeado = await semear("extensa");
-  // Sem motor: a auto-prévia de 4,4 h falha na hora em vez de ocupar a máquina.
   const srv = await servidor({ raiz: semeado.raiz, variante: "studio", semMotor: true });
   await prepararMedicao(page);
   await page.goto(`${srv.url}/projects/arquivo-extenso-e2e/`);

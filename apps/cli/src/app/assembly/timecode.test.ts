@@ -27,7 +27,6 @@ describe("parseSourceTimecode NDF", () => {
   });
 
   it("a 29.97 NDF o quadro conta na base nominal 30", () => {
-    // NDF não pula etiqueta: 1h = 108000 quadros (o tempo real anda 3603.6s).
     expect(parseSourceTimecode("01:00:00:00", fps2997))
       .toEqual({ raw: "01:00:00:00", frames: 108000, dropFrame: false });
   });
@@ -39,7 +38,6 @@ describe("parseSourceTimecode NDF", () => {
 
 describe("parseSourceTimecode drop-frame", () => {
   it("';' a 29.97 pula 2 etiquetas por minuto não múltiplo de 10", () => {
-    // 1h DF = 3600s reais = 107892 quadros (60 min, 54 não múltiplos de 10).
     expect(parseSourceTimecode("01:00:00;00", fps2997))
       .toEqual({ raw: "01:00:00;00", frames: 107892, dropFrame: true });
   });
@@ -69,8 +67,8 @@ describe("parseSourceTimecode inválido", () => {
   it.each([
     "lixo", "1:2:3:4:5", "01:00", "ab:00:00:00",
     "24:00:00:00", "01:60:00:00", "01:00:60:00",
-    "01:00:00:25", // quadro >= nominal a 25 fps
-    "01:00:00:30", // quadro >= nominal a 29.97
+    "01:00:00:25",
+    "01:00:00:30",
   ])("%s → frames null", (raw) => {
     expect(parseSourceTimecode(raw, fps25)?.frames).toBeNull();
   });
@@ -93,13 +91,10 @@ describe("parseSourceTimecode inválido", () => {
 
 describe("sourceMediaStartSeconds", () => {
   it("converte quadros de etiqueta para segundos na taxa real", () => {
-    // 90000 quadros a 25 fps = 3600 s.
     expect(sourceMediaStartSeconds({
       fps: fps25,
       timecode: { raw: "01:00:00:00", frames: 90000, dropFrame: false },
     })).toBeCloseTo(3600);
-    // DF: 107892 quadros a 30000/1001 ≈ 3600 s — a etiqueta aproxima a
-    // hora real com erro de ~3,6 ms por hora (conhecido do drop-frame).
     expect(sourceMediaStartSeconds({
       fps: fps2997,
       timecode: { raw: "01:00:00;00", frames: 107892, dropFrame: true },

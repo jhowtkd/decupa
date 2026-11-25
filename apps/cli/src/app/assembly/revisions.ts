@@ -4,12 +4,6 @@ import { compileScenes, validateResolvedProposal } from "./scenes.ts";
 import { autoFillerTargets, withFillerCuts, withoutFillerCuts, type FillerSnaps, type FillerTarget } from "./fillers.ts";
 import { applyTextEdit, invalidatePreview } from "./words.ts";
 
-/**
- * Edição aprovada como transição de revisão: aplica a ação por palavra e
- * recompila o assembly na mesma revisão — o texto editado e a timeline que
- * preview/export renderizam nunca divergem. `correct` é overlay de grafia
- * e não move mídia: segue só invalidando a prévia.
- */
 export function applyEdit(p: Project, action: EditAction): Project {
   const next = applyTextEdit(p, action);
   if (action.type === "correct") return next;
@@ -40,7 +34,6 @@ export function applyProposal(p: Project, proposal: Proposal): Project {
   return applyProposalWithFillers(p, proposal, {});
 }
 
-/** Proposta e camada acústica entram no mesmo bump, antes da única compilação. */
 export function applyProposalWithFillers(p: Project, proposal: Proposal, snaps: FillerSnaps): Project {
   const valid = validateProposalScope(p, proposal);
   const proposed = { ...p, scenes: valid.scenes };
@@ -54,15 +47,12 @@ export function applyProposalWithFillers(p: Project, proposal: Proposal, snaps: 
     assembly: { ...assembly, revision },
     proposal: valid,
     template: valid.template === undefined ? p.template : structuredClone(valid.template),
-    // Relatório da receita aceita (#68): proposta de template substitui
-    // (inclusive sem template, que limpa); proposta comum preserva.
     templateReport: valid.template === undefined ? p.templateReport : valid.templateReport ?? [],
     previewRevision: null,
     finalApprovedRevision: null,
   };
 }
 
-/** Corte em lote é uma ação editorial, inclusive no desfazer. */
 export function applyFillerEdit(p: Project, targets: FillerTarget[], snaps: FillerSnaps, mode: "cut" | "restore"): Project {
   const changed = mode === "cut" ? withFillerCuts(p, targets, snaps, "user") : withoutFillerCuts(p, targets);
   if (changed === p) return p;
@@ -70,11 +60,6 @@ export function applyFillerEdit(p: Project, targets: FillerTarget[], snaps: Fill
   return { ...next, assembly: { ...compileScenes(next, next.scenes), revision: next.revision } };
 }
 
-/**
- * Restaura conteúdo editorial como revisão nova (nunca decrementa).
- * Consentimentos, preparação, análises e aprovações seguem os atuais;
- * a prévia anterior segue no disco, stale por revisão.
- */
 export function applyHistorySnapshot(p: Project, snap: EditorialSnapshot): Project {
   const assembly = compileScenes({ ...p, scenes: snap.scenes }, snap.scenes);
   const revision = p.revision + 1;
@@ -94,12 +79,6 @@ export function applyHistorySnapshot(p: Project, snap: EditorialSnapshot): Proje
   };
 }
 
-/**
- * O projeto como estava na revisão da foto, só para leitura (legenda de uma
- * prévia antiga): mesmo conteúdo editorial do desfazer, mas na revisão da
- * foto e com o perfil de ritmo exato dela. Análises, fontes e formato são os
- * atuais; quem usa confere a montagem recomposta contra a da prévia.
- */
 export function projectAtSnapshot(p: Project, snap: EditorialSnapshot): Project {
   const scenes = snap.scenes;
   const past: Project = {
@@ -125,11 +104,6 @@ export function recordPreview(
   return { ...p, previewRevision: p.revision, previewArtifact: artifact };
 }
 
-/**
- * Aprovação final humana: exige o MP4 assistido (artefato da revisão atual),
- * nenhuma lacuna aberta, takes com fonte válida e confirmação de qual
- * revisão foi assistida. Não depende de aprovação estrutural.
- */
 export function approveFinal(p: Project, watchedRevision: number): Project {
   if (!p.previewArtifact || p.previewArtifact.revision !== p.revision) {
     throw new Error("prévia desatualizada: gere a prévia da revisão atual");

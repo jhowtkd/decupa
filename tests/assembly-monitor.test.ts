@@ -103,7 +103,6 @@ function createHarness(width: number) {
 
   async function controller() {
     const js = await jsPromise;
-    // O trecho do controlador inclui mountLegacyMonitor (focusin, Monitor, Esc e showMonitor(false)).
     const from = js.indexOf("const STAGE_TARGET");
     const throughController = js.indexOf("function applyTranscriptNotice", from);
     const fromStage = js.indexOf("function applyStageDom(stage)", throughController);
