@@ -1,10 +1,11 @@
 import { execFile, type ExecFileOptions } from "node:child_process";
 import { promisify } from "node:util";
-import { chmod, mkdtemp, mkdir, open, readFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, open, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import type { AssemblyTextProvider } from "./provider.ts";
 import { isRestrictedSddlAcl, parseIcaclsSaveOutput, parseWhoamiUserSid, resolveSddlSid } from "./windows-acl.ts";
+import { publishAtomic } from "@decupa/cache";
 
 export type Credentials = {
   typesafeApiKey?: string;
@@ -126,24 +127,21 @@ export async function writeCredentials(dir: string, creds: Credentials,
   if (openaiApiKey) body.openaiApiKey = openaiApiKey;
   const assemblyTextProvider = creds.assemblyTextProvider ?? previous?.assemblyTextProvider;
   if (assemblyTextProvider) body.assemblyTextProvider = assemblyTextProvider;
-  if (process.platform === "win32") {
-    const empty = await open(path, "a");
-    await empty.close();
-    try {
-      await restrictWindowsCredentials(path);
-    } catch (cause) {
-      throw new Error("não foi possível restringir a ACL das credenciais; chave não gravada", { cause });
-    }
+  const text = `${JSON.stringify(body, null, 2)}\n`;
+  if (process.platform !== "win32") {
+    await publishAtomic(path, text, { durable: true, mode: 0o600 });
+    return path;
   }
+  const empty = await open(path, "a");
+  await empty.close();
   try {
-    await chmod(path, 0o600);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    await restrictWindowsCredentials(path);
+  } catch (cause) {
+    throw new Error("não foi possível restringir a ACL das credenciais; chave não gravada", { cause });
   }
   const fh = await open(path, "w", 0o600);
   try {
-    await fh.chmod(0o600);
-    await fh.writeFile(`${JSON.stringify(body, null, 2)}\n`, "utf8");
+    await fh.writeFile(text, "utf8");
   } finally {
     await fh.close();
   }

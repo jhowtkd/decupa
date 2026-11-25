@@ -36,10 +36,11 @@ function replaceBusy(error: unknown): boolean {
 
 export type PublishOptions = {
   durable?: boolean;
+  mode?: number;
 };
 
-async function writeSynced(path: string, payload: string): Promise<void> {
-  const handle = await open(path, "w");
+async function writeSynced(path: string, payload: string, mode?: number): Promise<void> {
+  const handle = await open(path, "w", mode);
   try {
     await handle.writeFile(payload, "utf8");
     await handle.sync();
@@ -63,7 +64,9 @@ async function syncDir(path: string): Promise<void> {
 export async function publishAtomic(path: string, payload: string, opts: PublishOptions = {}): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;
-  const write = opts.durable ? writeSynced : (target: string, text: string) => writeFile(target, text, "utf8");
+  const write = opts.durable
+    ? (target: string, text: string) => writeSynced(target, text, opts.mode)
+    : (target: string, text: string) => writeFile(target, text, { encoding: "utf8", mode: opts.mode });
   try {
     await write(tmp, payload);
     let last: unknown;

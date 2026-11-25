@@ -12,3 +12,12 @@
 - **Contexto:** Com `init: true` no compose, o node volta depois de um reinício com o mesmo PID. Uma trava que só guardava o PID parecia viva para sempre e o projeto parava de salvar.
 - **Decisão:** A trava grava `pid:PROCESS_SESSION`. Com o nosso PID, só vale se a sessão for a deste processo; o formato antigo (só PID) com o nosso PID conta como velho. Com outro PID, `EPERM` conta como vivo, como em `withStorageLock`.
 - **Consequências:** Uma trava de versão anterior com o nosso PID é descartada no primeiro salvamento depois da atualização, que é o que se quer depois de um reinício.
+
+## Credenciais
+
+### 0013.2 Credenciais regravadas por temporário e rename, menos no Windows
+
+- **Onde:** `packages/triage/src/credentials.ts` (`writeCredentials`), `packages/cache/src/index.ts` (`PublishOptions.mode`)
+- **Contexto:** Abrir o arquivo com `"w"` esvazia as chaves antes de escrever; se o processo morre no meio, `readCredentials` lança "ilegíveis" e o servidor não sobe.
+- **Decisão:** Fora do Windows, `publishAtomic` grava um temporário já criado com modo 0600 e faz rename; `PublishOptions.mode` existe para isso. No Windows continua a escrita no lugar, porque a ACL restrita é aplicada ao arquivo de destino antes da chave entrar, e um rename trocaria o arquivo por um com a ACL herdada da pasta.
+- **Consequências:** No servidor (Linux, Docker) a regravação nunca deixa o arquivo vazio. No Windows o risco de truncar continua; o servidor não roda lá.
