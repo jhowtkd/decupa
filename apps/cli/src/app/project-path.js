@@ -1,4 +1,3 @@
-/** Monta um caminho pertencente ao Projeto a partir do prefixo injetado pelo servidor. */
 export function projectPath(path) {
   const prefix = typeof document === "undefined"
     ? ""
@@ -16,12 +15,6 @@ function newTabId() {
     || `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
 
-/**
- * sessionStorage é copiado por "Duplicar aba". O BroadcastChannel dá uma
- * janela para a cópia perceber que já há uma página viva com o mesmo id e
- * trocar somente a sua identidade; recarregar a página, por outro lado,
- * conserva o id para retomar a Reserva.
- */
 /**
  * @param {{ storage?: { getItem: (key: string) => string | null, setItem: (key: string, value: string) => void }, channel?: { addEventListener: Function, postMessage: Function }, idFactory?: () => string, duplicateDetectionMs?: number }} options
  */
@@ -43,7 +36,7 @@ export function createTabIdentity({
   const changeId = () => {
     const previous = id;
     id = idFactory();
-    try { storage?.setItem(TAB_KEY, id); } catch { /* sessão indisponível */ }
+    try { storage?.setItem(TAB_KEY, id); } catch {}
     for (const listener of listeners) listener(id, previous);
   };
   let resolveReady;
@@ -58,8 +51,6 @@ export function createTabIdentity({
       }
     });
     channel.postMessage({ type: "decupa-tab-hello", id, nonce });
-    // BroadcastChannel entrega mensagens em outra tarefa no navegador; a janela
-    // evita adquirir a Reserva antes da resposta de uma aba já aberta.
     setTimeout(resolveReady, duplicateDetectionMs);
   } else {
     resolveReady();

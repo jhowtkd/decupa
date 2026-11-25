@@ -25,7 +25,6 @@ export type FillerObserveResult = {
   notes: FillerNote[]; eligible: number; excess: number;
 };
 
-/** O cliente da preparação permite retry; observe tem uma única tentativa. */
 export function createFillerObserveClient(opts: TypeSafeClientOptions & { model: string }): FillerObserveClient {
   configuredModel(opts.model);
   return new TypeSafeClient({ ...opts, maxRetries: 0 });
@@ -42,7 +41,6 @@ export function fillerNoteKey(item: FillerObserveItem, model: string): string {
   ])).digest("hex");
 }
 
-/** Uma nota antiga só vale se todo o contexto da pergunta ainda for igual. */
 export function matchingFillerNote(raw: unknown, item: FillerObserveItem, model: string): FillerNote | null {
   if (!raw || typeof raw !== "object") return null;
   const note = raw as FillerNote;
@@ -65,8 +63,6 @@ export async function scoreAmbiguous(
   const model = opts.model;
   configuredModel(model);
   const eligible = items.filter(item => item.candidate.category === "ambiguous");
-  // IDs repetidos colidiriam nas questions. Ocorrências e gerações são
-  // responsabilidade do fluxo, que chama esta função com uma lista única.
   if (new Set(eligible.map(item => item.candidate.id)).size !== eligible.length) throw Error("cacoetes: candidateId duplicado nas notas");
   const selected = eligible.slice(0, Math.min(max, FILLER_JEV_MAX_PER_GENERATION));
   const notes: FillerNote[] = [];

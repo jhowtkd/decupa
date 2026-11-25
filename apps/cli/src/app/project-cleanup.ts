@@ -22,7 +22,6 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
 async function info(path: string) { return lstat(path).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return null; throw error; }); }
 async function names(path: string) { return readdir(path).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return []; throw error; }); }
 function within(dir: string, path: string) { const rel = relative(dir, path); return rel !== "" && !isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`); }
-/** Todos os ancestrais são reais; nunca segue links para fora do Projeto. */
 async function safePath(dir: string, path: string): Promise<boolean> {
   if (!within(dir, path) || !(await info(dir))?.isDirectory()) return false;
   let current = dir;
@@ -41,7 +40,6 @@ function permittedCleanupPath(dir: string, path: string): boolean {
 function protectedOriginal(dir: string, path: string): boolean {
   return !within(join(dir, "imports"), path);
 }
-/** Ponto único da política: o acervo fica preservado, inclusive sem Projeto. */
 function isLibraryPath(ledger: ResourceLedger, path: string) { return within(join(ledger.root, "pool"), path); }
 const identity = (s: NonNullable<Awaited<ReturnType<typeof info>>>) => `${s.dev}:${s.ino}:${s.size}:${s.mtimeMs}:${s.ctimeMs}:${s.nlink}`;
 async function buildPlan(dir: string, ledger: ResourceLedger, opts: CleanupOptions): Promise<CleanupPlan> {
@@ -155,7 +153,7 @@ export async function planProjectCleanup(projectDir: string, options: CleanupOpt
   const dir = resolve(projectDir); const ledger = options.ledger ?? resourceLedgerForProject(dir);
   const opts = { ...projectRuntimeContext(dir), ...options };
   if (!isOwned(ledger, dir)) throw new Error("Projeto fora do escopo autorizado do ledger");
-  await ledger.reconcile(); // Nunca usa o snapshot restaurado por um close cancelado.
+  await ledger.reconcile();
   return ledger.withCleanupLock(async () => buildPlan(dir, ledger, opts));
 }
 export async function planProjectCleanupBatch(projectDirs: string[], options: CleanupOptions & { ledger: ResourceLedger }): Promise<({ projectDir: string; plan: CleanupPlan } | { projectDir: string; error: string })[]> {
@@ -215,7 +213,6 @@ export async function reconcileProjectCleanups(ledger: ResourceLedger, opts: { s
       if (!isOwned(ledger, resolve(tx.projectDir))) continue;
       const reconcile = () => ledger.withPublicationLock(() => ledger.withCleanupLock(async release => {
         opts.signal?.throwIfAborted();
-        // Outro boot pode ter concluído a transação enquanto aguardávamos os locks.
         const current = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return null; throw error; });
         if (current === null) return;
         const latest = JSON.parse(current) as Transaction;
@@ -260,7 +257,7 @@ export async function confirmProjectCleanup(projectDir: string, confirmation: { 
       }
     } catch (error) {
       try { await recover(ledger, tx, path, release); }
-      catch { /* O journal conserva os recursos protegidos até a reconciliação. */ }
+      catch {}
       throw error;
     }
     tx.state = "committed"; await saveTransaction(path, tx);

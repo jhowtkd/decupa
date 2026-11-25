@@ -6,9 +6,6 @@ import { montageDuration, retainedDuration } from "./montage.js";
 import { singleFlight } from "./sequencia.js";
 import { projectPath } from "../project-path.js";
 
-// Região do projeto (Task 5): materiais, briefing, preparação e entrega.
-// Cada render assina `state.subscribe("project", ...)` e porta o bloco
-// original do page.js monolítico, mantendo o comentário de comportamento.
 const ROLES = { speech: "Fala", support: "Apoio", both: "Fala + apoio" };
 const ROLE_META = { speech: "fala", support: "apoio", both: "fala + apoio" };
 const STAGE_LABEL = { pending: "Aguardando na fila", running: "Em andamento", ready: "Concluída", error: "Falhou", cancelled: "Cancelada" };
@@ -23,8 +20,6 @@ export function sourceProgress(project, source) {
     const failed = ["media", "audio", "visual"].find((key) => stages[key] === "error");
     const running = ["media", "audio", "visual"].find((key) => stages[key] === "running");
     const done = stages.media === "ready" && stages.audio === "ready" && (!source.hasVideo || stages.visual === "ready");
-    // Cancelar é escolha do usuário e é o estado terminal: neutro, mesmo que
-    // uma etapa tenha falhado antes. A falha fica como diagnóstico no detalhe.
     if (prep.status === "cancelled" && !done) {
       return { tone: "cancelled", label: "Cancelada", detail: failed
         ? PREP_STAGES[failed] + " falhou antes de cancelar: " + (stages.error || "sem detalhe") + ". Retome para tentar de novo."
@@ -34,13 +29,9 @@ export function sourceProgress(project, source) {
     if (running && prep.status === "running") return { tone: "running", label: PREP_STAGES[running] + "…", detail: "" };
     if (done) return { tone: "ready", label: "Análise concluída", detail: "" };
     if (prep.status !== "running") return { tone: "error", label: "Preparação interrompida", detail: stages.error || "Retome para concluir as etapas pendentes." };
-    // Áudio já salvo: o rótulo é visível, não só o tooltip. A etapa visual
-    // pode continuar; a transcrição não espera por ela.
     if (stages.audio === "ready") return { tone: "pending", label: "Transcrição disponível", detail: "" };
     return { tone: "pending", label: "Aguardando na fila", detail: "" };
   }
-  // Sem entrada em sources (a prévia manda sources vazio), cancelar segue sendo
-  // o estado terminal: o erro antigo da análise fica só como diagnóstico.
   if (prep?.status === "cancelled" && analysis?.status === "error") {
     return { tone: "cancelled", label: "Cancelada", detail: "A análise falhou antes de cancelar: " + (analysis.error || "sem detalhe") + ". Retome para tentar de novo." };
   }
@@ -49,7 +40,6 @@ export function sourceProgress(project, source) {
   return { tone: "pending", label: "Aguardando preparação", detail: "" };
 }
 
-/** Linha de status no rail: pronto não ocupa a segunda linha; preparo e erro ficam. */
 export function sourceStatusText(progress) {
   if (!progress || progress.tone === "ready" || progress.label === "Transcrição disponível") return "";
   return progress.label;
@@ -76,10 +66,6 @@ export function preparationView(project, operation) {
       : prep?.error || operation?.error || "Confira a prévia antes de aprovar a entrega." };
 }
 
-/**
- * Etapas da preparação (pura). A etapa em que a preparação parou diz
- * "Falhou"; se foi o usuário que cancelou (status do servidor), "Cancelada".
- */
 export function preparationSteps(project, busy) {
   const prep = project.preparation;
   if (!prep) return [];
@@ -98,7 +84,6 @@ export function preparationSteps(project, busy) {
   });
 }
 
-/** Desabilita sem reabilitar um botão que ainda tem spinner próprio. */
 function setDisabled(el, value) {
   if (!el) return;
   if (el.classList && el.classList.contains("is-loading")) {
@@ -108,10 +93,6 @@ function setDisabled(el, value) {
   el.disabled = !!value;
 }
 
-/**
- * Rótulo do formato da entrega: dimensões, orientação e fps — espelha o
- * manifest da exportação. Puro para teste sem DOM.
- */
 export function formatLabel(assembly) {
   if (!assembly) return "";
   const orientation = assembly.width > assembly.height ? "horizontal"
@@ -120,7 +101,6 @@ export function formatLabel(assembly) {
   return `${assembly.width}×${assembly.height} ${orientation} @ ${fps} fps`;
 }
 
-/** De onde vem o formato (puro): a fonte que define o canvas ou a origem do ajuste. */
 export function formatOrigin(assembly) {
   if (!assembly) return "";
   const owner = assembly.canvasSourceId
@@ -130,11 +110,6 @@ export function formatOrigin(assembly) {
   return assembly.canvasManual ? "personalizado" : "padrão do projeto";
 }
 
-/**
- * Checklist da entrega: derivado do estado real do projeto (mídia
- * presente, seleção feita, revisão pronta). Pura para teste sem DOM;
- * o render aplica a cada projeto recebido.
- */
 export function deliveryChecklist(project) {
   const sources = project.assembly?.sources ?? [];
   return [
@@ -213,16 +188,10 @@ export function deliveryFormats(project, verificacao, manifest = null, capabilit
   return files;
 }
 
-/** Rótulo de cada disponibilidade de item da entrega. */
 export const ITEM_STATUS = {
   bloqueado: "Bloqueado", preparar: "A preparar", disponivel: "Disponível", indisponivel: "Indisponível",
 };
 
-/**
- * A frase única de "a legenda não vai no MP4": o monitor, o diálogo de formato
- * e a Entrega do studio usam esta (aqui porque rail.js roda nas duas variantes
- * e não importa studio-*).
- */
 export const LEGENDA_FORA_DO_MP4 = "A legenda do monitor serve só para conferir: não é gravada no MP4. Ela sai em arquivo separado (.vtt/.srt) na entrega.";
 
 /**
@@ -274,7 +243,6 @@ export function deliveryItems(project, verificacao, capabilities = null, resolve
   });
 }
 
-/** Cartão da conferência (puro): bloqueio → preparar → conferir → confirmada. */
 export function verifyView(project, verificacao) {
   const approved = project?.finalApprovedRevision != null && project.finalApprovedRevision === project.revision;
   if (!approved) {
@@ -289,10 +257,6 @@ export function verifyView(project, verificacao) {
   return { state: "pending", title: "Conferência pendente", detail: "Importe a versão " + verificacao.revision + " no Resolve e confira a timeline.", showExport: false, showConfirm: true };
 }
 
-/**
- * Resumo das fontes para o cabeçalho de materiais (puro): total,
- * incluídas e apoio (role support OU both). Testado sem DOM.
- */
 export function countsFor(sources) {
   const list = sources || [];
   return {
@@ -312,29 +276,16 @@ const OP_STAGE_LABEL = {
   ready: "Pronta",
 };
 
-/** Etapas da operação em que o servidor ainda trabalha. */
 const BUSY_STAGES = ["analyzing", "preparing", "rendering", "proposing"];
 
-/**
- * Servidor ocupado com a montagem (puro): preparação `running` ou operação
- * em curso. O 202 de /project/prepare pode chegar antes de o servidor gravar
- * `running` (preparação ainda `interrupted`, operação `preparing`); um novo
- * prepare nesse intervalo reiniciaria o percurso e cobraria de novo.
- */
 export function preparationBusy(project, operation) {
   return project?.preparation?.status === "running" || BUSY_STAGES.includes(operation?.stage);
 }
 
-/** Rótulo pt-BR da etapa da operação (puro); desconhecida repassa crua. */
 export function stageLabel(stage) {
   return OP_STAGE_LABEL[stage] || String(stage);
 }
 
-/**
- * Ação principal do projeto (pura): distingue montar, preparar, revisar
- * e entregar. `stage` pede navegação gratuita — revisar/entregar nunca
- * disparam chamada paga; montar/preparar chamam /project/prepare.
- */
 export function primaryAction(project, operation) {
   const assembly = project?.assembly;
   const included = (assembly?.sources ?? []).filter((source) => source.included);
@@ -350,14 +301,10 @@ export function primaryAction(project, operation) {
   if (hasClips && project.finalApprovedRevision === project.revision) {
     return { kind: "entregar", label: "Abrir entrega", disabled: false, stage: "entrega" };
   }
-  // Mídia incluída sem análise registrada na preparação atual precisa de
-  // preparação antes de revisar — a montagem existente ignora a fonte nova.
   const needsPrep = prep && included.some((source) => !prep.sources[source.id]);
   if (needsPrep) {
     return { kind: "preparar", label: "Preparar montagem", disabled: false, stage: null };
   }
-  // Preparação "ready" sem cenas é a que sobra depois de desfazer "Preparar":
-  // não há o que revisar, e a saída é montar de novo.
   if (hasClips || (prep?.status === "ready" && project.scenes.length > 0)) {
     return { kind: "revisar", label: "Revisar prévia", disabled: false, stage: "revisao" };
   }
@@ -367,16 +314,8 @@ export function primaryAction(project, operation) {
   return { kind: "montar", label: "Montar vídeo", disabled: false, stage: null };
 }
 
-/** Rótulo dos botões de preparar enquanto o pedido pago está em voo. */
 export const PREPARE_BUSY_LABEL = "Preparando montagem…";
 
-/**
- * Botões que chamam /project/prepare (puro): com o pedido em voo, ação
- * principal e "Retomar" ficam travados com o rótulo de andamento. Depois
- * do 202, enquanto o servidor segue ocupado (`preparationBusy`), os dois
- * continuam travados e "Retomar" mostra o andamento; livre, a ação
- * principal segue `primaryAction`.
- */
 export function prepareControls(action, serverBusy, inflight) {
   if (inflight) {
     return {
@@ -413,8 +352,6 @@ export function createBriefingDraft({ read, write, save }) {
   async function flush({ force = false } = {}) {
     while (inflight) await inflight;
     if (!dirty && !force) return true;
-    // Edição feita durante a chamada entra num novo salvamento: quem espera
-    // o flush (ex.: o prepare) nunca segue com um briefing mais velho que o campo.
     do {
       const seen = edits;
       const attempt = Promise.resolve().then(() => save(read())).then((ok) => ok === true, () => false);
@@ -460,12 +397,10 @@ export async function prepareAfterBriefing(draft, prepare) {
   return true;
 }
 
-/** A lista de cenas só é a mesma quando número, título, início e lacuna não mudam. */
 export function sameSceneNav(prev, next) {
   return JSON.stringify(prev) === JSON.stringify(next);
 }
 
-/** Move o aria-current entre os links que já estão no DOM, sem recriá-los. */
 export function paintSceneCurrent(links, current) {
   for (const link of links) {
     if (link.dataset.scene === current) link.setAttribute("aria-current", "true");
@@ -473,7 +408,6 @@ export function paintSceneCurrent(links, current) {
   }
 }
 
-/** Cenas do rail (puro): número, título e início na montagem pela fala retida. */
 export function sceneNavItems(project) {
   let cursor = 0;
   return (project?.scenes ?? []).map((scene, index) => {
@@ -483,7 +417,6 @@ export function sceneNavItems(project) {
   });
 }
 
-/** Cartão do briefing (puro): texto, duração da montagem contra o alvo. */
 export function briefingSummary(input, durationSeconds) {
   const target = Number.isFinite(input?.targetSeconds) && input.targetSeconds > 0 ? input.targetSeconds : null;
   const duration = Number.isFinite(durationSeconds) ? durationSeconds : null;
@@ -496,12 +429,6 @@ export function briefingSummary(input, durationSeconds) {
   return { text: input?.text ?? "", target, duration, over, fill, note };
 }
 
-/**
- * `ui` é a variante do shell (page.js lê a meta uma vez). No studio o
- * briefing e a duração desejada moram em Materiais (#materiaisBriefing), ao
- * lado do monitor, com ou sem material; "Editar" leva até lá em vez de abrir
- * o diálogo. A legacy segue com o diálogo e o briefing inline do vazio.
- */
 export function mountRail({ state, api, player, ui = "legacy", confirm: confirmAction = (message) => window.confirm(message) }) {
   const root = document.getElementById("rail");
   root.replaceChildren();
@@ -513,7 +440,6 @@ export function mountRail({ state, api, player, ui = "legacy", confirm: confirmA
     + '<button type="button" id="select" class="icon" aria-label="Importar mídia" title="Importar mídia">' + ICON.plus + "</button></div>"
     + '<p id="sourceCounts" aria-live="polite"></p>'
     + '<p class="muted" id="invite" hidden>Solte mídias no texto ou use + para escolher arquivos.</p>'
-    // Ações em lote só existem enquanto há seleção (#rail.has-selection).
     + '<div class="rail-actions"><button type="button" id="batchSupport" class="quiet" disabled>Marcar seleção como apoio</button>'
     + '<button type="button" id="batchInclude" class="quiet" disabled>Incluir seleção na montagem</button>'
     + '<button type="button" id="batchExclude" class="quiet" disabled>Deixar seleção fora da montagem</button></div>'
@@ -546,7 +472,6 @@ export function mountRail({ state, api, player, ui = "legacy", confirm: confirmA
   const briefingDialog = document.createElement("dialog");
   briefingDialog.id = "briefingDialog";
   briefingDialog.setAttribute("aria-labelledby", "briefingTitle");
-  // O form é um bloco móvel: com o projeto vazio a T9 o leva para o monitor.
   briefingDialog.innerHTML = '<h1 id="briefingTitle">Briefing</h1>'
     + '<div id="briefingForm" class="briefing-form">'
     + '<p class="muted briefing-intro">Diga o que o vídeo precisa ser. A montagem usa isto para escolher e ordenar as cenas.</p>'
@@ -569,7 +494,6 @@ export function mountRail({ state, api, player, ui = "legacy", confirm: confirmA
   noTarget.addEventListener("change", () => { targetField.disabled = noTarget.checked; });
   const setField = (field, value) => { if (field.value !== value) field.value = value; };
   const briefing = createBriefingDraft({
-    // Sem duração alvo vai como 0; o campo guarda 60 só como sugestão.
     read: () => ({
       kind: kindField.value,
       text: textField.value,
@@ -596,14 +520,11 @@ export function mountRail({ state, api, player, ui = "legacy", confirm: confirmA
     field.addEventListener("input", () => briefing.edit());
     field.addEventListener("change", () => {
       briefing.edit();
-      // Fora do diálogo (projeto vazio; no studio, Materiais) salva ao confirmar o campo.
       if (briefingForm.parentElement !== briefingDialog) void briefing.flush();
     });
   }
-  // Fechar e Esc só recolhem o diálogo; descartar exige uma ação explícita.
   document.getElementById("openBriefing").onclick = () => {
     if (studioBriefing) {
-      // No studio o briefing é parte de Materiais: navegar não chama a API.
       window.dispatchEvent(new CustomEvent("decupa:set-stage", { detail: "materiais" }));
       textField.focus();
       return;
@@ -612,7 +533,6 @@ export function mountRail({ state, api, player, ui = "legacy", confirm: confirmA
   };
   document.getElementById("closeBriefing").onclick = () => briefingDialog.close();
   document.getElementById("discardBriefing").onclick = () => briefing.discard(state.get("project")?.input);
-  /** Projeto vazio: o briefing sai do diálogo e fica ao lado da área de importar. */
   function placeBriefing(project) {
     if (studioBriefing) {
       inlineBriefing.hidden = true;
@@ -637,7 +557,6 @@ export function mountRail({ state, api, player, ui = "legacy", confirm: confirmA
         body: JSON.stringify({ nome: "Novo projeto", fluxo: "montagem" }),
         label: "Criando projeto…",
       });
-      // #novo: a página nova anuncia a pasta criada no status.
       if (res.ok) window.location.assign(body.url + "#novo");
     } finally {
       newProject.disabled = false;
@@ -672,7 +591,6 @@ export function mountRail({ state, api, player, ui = "legacy", confirm: confirmA
     setDisabled(document.getElementById("batchSupport"), !any);
     setDisabled(document.getElementById("batchInclude"), !any);
     setDisabled(document.getElementById("batchExclude"), !any);
-    // A barra contextual só existe enquanto há seleção (Task 4).
     document.getElementById("rail").classList.toggle("has-selection", any);
   }
 
@@ -809,7 +727,6 @@ export function mountRail({ state, api, player, ui = "legacy", confirm: confirmA
       label.textContent = sourceStatusText(status);
       label.title = status.detail;
     }
-    // Pronta, a preparação sai de cena: o cartão de revisão assume.
     preparation.hidden = !prep || prep.status === "ready";
     if (!prep) return;
     const view = preparationView(project, state.get("operation"));
@@ -855,7 +772,6 @@ export function mountRail({ state, api, player, ui = "legacy", confirm: confirmA
     document.getElementById("sceneEmpty").hidden = items.length > 0;
     const current = state.get("selectedScene") ?? items[0]?.id;
     const links = [...list.querySelectorAll("a.scene-link")];
-    // Seleção nova não recria a lista: o link focado pelo teclado continua no DOM.
     if (sceneItems && sameSceneNav(sceneItems, items) && links.length === items.length) {
       paintSceneCurrent(links, current);
       return;
@@ -905,7 +821,6 @@ export function mountRail({ state, api, player, ui = "legacy", confirm: confirmA
   function render(project) {
     if (!project) return;
     placeBriefing(project);
-    // Edição não salva vence o projeto que chega (import, polling, resposta).
     briefing.sync(project.input);
     document.getElementById("invite").hidden = project.assembly.sources.length > 0;
     renderSources(project);
@@ -981,11 +896,6 @@ export function mountRail({ state, api, player, ui = "legacy", confirm: confirmA
     }),
     label: PREPARE_BUSY_LABEL,
   });
-  // Montar, Preparar e Retomar são a mesma chamada paga: um pedido por vez,
-  // e nenhum enquanto o servidor segue preparando depois do 202 (os botões
-  // já ficam travados; a guarda cobre o clique que chegar antes da pintura).
-  // O erro já aparece no status pelo api.call; aqui só destrava o botão.
-  // Cenas mudadas desde a última preparação só são trocadas com confirmação.
   const prepareMontage = singleFlight(
     () => {
       const project = state.get("project");

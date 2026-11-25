@@ -63,7 +63,7 @@ it("cancelar o seletor resolve null sem iniciar criação nem alterar o rascunho
   await expect(selected).resolves.toBeNull();
   expect(vm.getCurrent()).toMatchObject({ id: recipe.id, revision: 4, name: recipe.name });
   expect(urls.some((url) => url === "/api/media")).toBe(true);
-  expect(urls.filter((url) => url === "/templates/api")).toHaveLength(1); // apenas o GET inicial da biblioteca de receitas
+  expect(urls.filter((url) => url === "/templates/api")).toHaveLength(1);
 });
 
 it("impede religar enquanto há alterações não salvas", async () => {

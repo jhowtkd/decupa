@@ -1,7 +1,3 @@
-/**
- * Correlação cruzada normalizada de média zero entre duas fatias de mesmo
- * tamanho. Devolve -1..1, ou 0 quando um dos lados não tem variação.
- */
 export function ncc(
   a: Int16Array,
   aOffset: number,

@@ -1,5 +1,3 @@
-// Marcação manual no studio (PR 7): a legacy segue byte a byte, o studio é o
-// mesmo HTML com a meta e a CSS, e a medição continua às cegas.
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,7 +27,7 @@ async function comMarcador(env: Record<string, string>, fn: (base: string) => Pr
         body: JSON.stringify({ boundariesMs: [1] }), signal: AbortSignal.timeout(5_000),
       });
       await Promise.race([saved, new Promise((resolve) => setTimeout(resolve, 3_000))]);
-    } catch { /* já encerrou */ }
+    } catch {}
     await rm(dir, { recursive: true, force: true });
   }
 }
@@ -68,7 +66,6 @@ it("studio: / é exatamente o derivado por withStudioShell e /studio.css dá 200
 it("studio: não abre rota nova além de /studio.css", async () => {
   await comMarcador({ DECUPA_EDITOR_UI: "studio" }, async (base) => {
     for (const rota of ["/mark-studio.css", "/page.css", "/studio.html", "/studio.js", "/settings/studio.css", "/hub/studio.css"]) {
-      // (/login/studio.css fica de fora: vem do runtime de auth, que a marcação já usava.)
       expect((await fetch(`${base}${rota}`)).status, rota).not.toBe(200);
     }
   });

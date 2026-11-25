@@ -7,7 +7,6 @@ import { afterEach, expect, it } from "vitest";
 import { FIXTURES } from "../../../../tests/fixtures/global-setup.ts";
 import { createMediaRuntime, type MediaRuntime } from "./media-runtime.ts";
 
-// Só o serviço externo é substituído: HTTP, disco, hash e ffprobe são reais.
 function stagingFixture(input: Buffer) {
   const objects = new Map<string, Buffer>();
   const multiparts = new Map<string, { number: number; size: number; etag: string }[]>();
@@ -120,7 +119,6 @@ it("apaga do staging e da VPS a importação em failed vencida; recente permanec
   expect(await settled(f.app.base, upload.id)).toMatchObject({ estado: "failed" });
   const path = join(f.root, ".tmp", upload.id, "state.json");
   const state = JSON.parse(await readFile(path, "utf8"));
-  // Mais velha que o TTL de uploads (24 h), mas dentro do prazo de falhas (168 h).
   state.atualizadoEm = Date.now() - 25 * 60 * 60 * 1000;
   await writeFile(path, JSON.stringify(state));
   await new Promise(resolve => setTimeout(resolve, 150));
@@ -178,7 +176,6 @@ it("retoma pelas partes confirmadas no R2 e recupera conclusão perdida antes de
   const key = [...f.staging.multiparts.keys()][0]!;
   f.staging.multiparts.set(key, [{ number: 1, size: input.length, etag: '"part-1"' }]);
   expect(await (await fetch(`${f.app.base}/api/uploads/${upload.id}`)).json()).toMatchObject({ transporte: "r2", offset: input.length });
-  // R2 concluiu, mas o processo caiu antes de gravar phase=importing.
   await f.staging.complete(key);
   await f.app.close();
   const resumed = await f.boot();
@@ -214,7 +211,6 @@ it("persiste o cancelamento antes de tentar excluir e repete após reiniciar", a
   f.staging.failDelete = true;
   await fetch(`${f.app.base}/api/uploads/${upload.id}`, { method: "DELETE" });
   await f.app.close();
-  // A limpeza remota indisponível não pode impedir o app de iniciar.
   const unavailable = await f.boot();
   expect((await fetch(`${unavailable.base}/api/media`)).status).toBe(200);
   await unavailable.close();

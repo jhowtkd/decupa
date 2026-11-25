@@ -1,12 +1,3 @@
-/**
- * Troca localizada de apoio (#65): o usuário seleciona um apoio da cena
- * (sceneId + índice do item em `scene.support`), vê os candidatos vindos
- * da análise existente (`brollCandidates` — sem inventar mídia) e aplica
- * somente a substituição escolhida. Falas, cortes e demais apoios ficam
- * intactos; sem candidato elegível a proposta explica a lacuna e nada muda.
- * Aceitar/rejeitar, revisão desatualizada e desfazer seguem o fluxo das
- * propostas localizadas (#64).
- */
 import { randomUUID } from "node:crypto";
 import { brollCandidates, candidateSupport, type BrollCandidate } from "./broll.ts";
 import { compileScenes, visualCatalog } from "./scenes.ts";
@@ -14,11 +5,9 @@ import type { Project, Scene } from "./types.ts";
 import { replaceSceneSupport } from "./words.ts";
 
 export type SwapCandidate = BrollCandidate & {
-  /** Se o candidato cobre a duração inteira do apoio atual (senão é cortado no fim). */
   fullCoverage: boolean;
 };
 
-/** Apoio atual descrito com a origem e a evidência da análise. */
 export type CurrentSupport = {
   visualId: string;
   sourceId: string;
@@ -37,7 +26,6 @@ export type SupportSwapProposal = {
   request: string;
   current: CurrentSupport;
   candidates: SwapCandidate[];
-  /** Quando não há candidato: a lacuna explicada, e a montagem é preservada. */
   gap: string | null;
 };
 
@@ -59,10 +47,6 @@ function currentSupport(project: Project, scene: Scene, index: number): CurrentS
   };
 }
 
-/**
- * Materializa a proposta de troca: lista candidatos com origem e evidência,
- * ou explica a lacuna quando não há candidato elegível. Nada é aplicado aqui.
- */
 export function buildSupportSwapProposal(
   project: Project,
   scopeInput: { sceneId: string; supportIndex: number },
@@ -83,9 +67,6 @@ export function buildSupportSwapProposal(
     )
     .map((candidate) => ({
       ...candidate,
-      // Mesmos arredondamentos de candidateSupport: endpoints são
-      // Math.round por borda — a diferença de duração usa frames já
-      // arredondados para não anunciar cobertura que não existe.
       fullCoverage:
         Math.round(candidate.end * fps) - Math.round(candidate.start * fps) >= current.durationFrames,
     }));
@@ -108,11 +89,6 @@ export function buildSupportSwapProposal(
   };
 }
 
-/**
- * Aplica somente a substituição escolhida: o novo apoio cobre a posição e a
- * duração do antigo (clampado à cobertura do candidato), demais itens de
- * `scene.support`, takes e cortes permanecem. Uma invalidação por aplicação.
- */
 export function applySupportSwap(
   project: Project,
   proposal: SupportSwapProposal,

@@ -34,7 +34,6 @@ const transcript: Transcript = {
 };
 
 describe("toCondenseTranscript com silêncios (conserto de fim inflado)", () => {
-  // silêncio detectado de 1000ms a 2000ms
   const silences = [{ startMs: 1000, endMs: 2000 }];
 
   it("encolhe a palavra cujo fim foi esticado pelo alinhador", () => {
@@ -45,7 +44,6 @@ describe("toCondenseTranscript com silêncios (conserto de fim inflado)", () => 
       ],
     };
     const out = toCondenseTranscript(inflated, { silences });
-    // som acaba em ~1000ms; sobra a folga de cauda, nada perto de 1500
     expect(out.segments[0]!.words[0]!.end).toBeLessThan(1.2);
     expect(out.segments[0]!.words[0]!.end).toBeGreaterThan(0.95);
   });
@@ -134,7 +132,6 @@ describe("toCondenseTranscript", () => {
 
 describe("writeCondenseTranscript", () => {
   it("grava num temporário e só então publica o JSON final", async () => {
-    // Escrever direto no nome final deixava JSON truncado no cache da transcrição.
     fsTrace.paths.length = 0;
     fsTrace.failRename = false;
     const dir = await mkdtemp(join(tmpdir(), "decupa-transcript-"));

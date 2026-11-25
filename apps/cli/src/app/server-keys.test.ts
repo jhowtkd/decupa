@@ -20,7 +20,6 @@ import type { Executor } from "./pipeline.ts";
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); vi.restoreAllMocks(); });
 
-// Arquivo do tempo em que Z.ai, Gemini, MiniMax ou endpoint próprio eram aceitos.
 const LEGACY = { preset: "custom", apiKey: "muse-secret", model: "muse", baseUrl: "https://meta.example/v1/chat/completions" };
 const OPENAI_URL = "https://api.openai.com/v1/chat/completions";
 async function folder() {
@@ -111,7 +110,6 @@ it.each(["montagem", "limpeza"])("%s: texto da Montagem pela tela — GET expõe
   const fallback = await (await fetch(base + "/provider/keys")).json() as any;
   expect(fallback.assemblyText).toMatchObject({ provider: "openai", configured: false });
   expect(await readCredentials(user)).toMatchObject({ assemblyTextProvider: "openai" });
-  // A escolha conservada é no-op: reenviá-la sem chave não falha.
   expect((await post({ section: "openai", openaiApiKey: "", assemblyTextProvider: "openai" })).status).toBe(200);
   expect((await post({ section: "openai", assemblyTextProvider: "text" })).status).toBe(200);
   expect((await post({ section: "openai", assemblyTextProvider: "openai" })).status).toBe(400);
@@ -406,7 +404,6 @@ it("troca de chave captura transporte/cache antes dos frames e reaproveita fala 
   const before = indexing();
   expect((await post("/project/analyze", { sourceIds: ["a"], visual: true })).status).toBe(200);
   expect(indexing()).toBe(before);
-  // A chave não faz parte da identidade do cache: a próxima análise reaproveita a visão já feita.
   expect(calls.length).toBeLessThanOrEqual(2);
   expect(calls.every(call => call.url === OPENAI_URL && call.model === "gpt-6-luna")).toBe(true);
   expect(calls.some(call => call.auth?.includes("project-key"))).toBe(false);
@@ -457,7 +454,6 @@ it("ponta a ponta: ligar o Sol pela tela faz a proposta da Montagem chamá-lo; e
   const active = propose(); await entered.promise;
   expect((await post("/provider/keys", { section: "openai", assemblyTextProvider: "openai" })).status).toBe(200);
   release.resolve(); expect((await active).status).toBe(200);
-  // A proposta em voo terminou com o transporte (Luna) com que começou.
   expect(calls).toEqual([{ url: OPENAI_URL, model: "gpt-6-luna", auth: "Bearer user-sol-fake-key-1234567890" }]);
   expect((await propose()).status).toBe(200);
   expect(calls.at(-1)).toEqual({ url: OPENAI_URL, model: "gpt-6.1-sol", auth: "Bearer user-sol-fake-key-1234567890" });

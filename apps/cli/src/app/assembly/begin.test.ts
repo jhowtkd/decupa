@@ -26,8 +26,6 @@ function vivo(pid: number): boolean {
 }
 
 it.skipIf(process.platform === "win32")("begin não mata processo do executor que não é a operação corrente", async () => {
-  // Entrega ao DaVinci e o proxy nascem no mesmo SpawnExecutor, sem signal
-  // da operação. begin() antigo chamava killAll e derrubava os dois.
   const dir = await mkdtemp(join(tmpdir(), "begin-vivo-"));
   const pidPath = join(dir, "pid");
   const exec = new SpawnExecutor();
@@ -97,8 +95,6 @@ it("Retomar durante preparação em curso responde 409 e não chama o modelo de 
   await copyFile(join(FIXTURES, "clip.mp4"), speech);
   let speechId = "desconhecida";
   let modelCalls = 0;
-  // Sinal de cada chamada ao modelo: prova direta de que o Retomar não
-  // aborta a preparação em curso (o código antigo abortava e recomeçava).
   const modelSignals: (AbortSignal | undefined)[] = [];
   const executor: Executor = {
     async run(call: ExecCall) {
@@ -154,8 +150,6 @@ it("Retomar durante preparação em curso responde 409 e não chama o modelo de 
   const base = `http://127.0.0.1:${app.port}`;
   stop = async () => {
     await fetch(`${base}/project/cancel`, { method: "POST" }).catch(() => {});
-    // O cancel responde antes de a preparação terminar de gravar: esperar o
-    // estado terminal evita apagar o diretório enquanto ela ainda escreve.
     await vi.waitFor(async () => {
       const body = await (await fetch(`${base}/project`)).json() as {
         project: { preparation: { status: string } | null };
@@ -185,9 +179,6 @@ it("Retomar durante preparação em curso responde 409 e não chama o modelo de 
   expect(first.status).toBe(202);
   await vi.waitFor(() => { expect(modelCalls).toBe(1); }, { timeout: 15_000, interval: 100 });
 
-  // Com o modelo pendente a preparação está parada num ponto conhecido: nada
-  // avança a revisão até a resposta chegar. Revisão corrente é essencial —
-  // uma base velha também dá 409 ("revisão desatualizada"), pelo motivo errado.
   const current = await (await fetch(`${base}/project`)).json() as {
     project: { revision: number; preparation: { status: string } | null };
   };
@@ -205,7 +196,6 @@ it("Retomar durante preparação em curso responde 409 e não chama o modelo de 
   expect(((await again.json()) as { error: string }).error).toMatch(/preparação em andamento/);
   await new Promise((r) => setTimeout(r, 300));
   expect(modelCalls).toBe(1);
-  // A preparação em curso segue viva: o Retomar redundante não a abortou.
   expect(modelSignals[0]?.aborted).toBe(false);
 
   expect((await fetch(`${base}/project/cancel`, { method: "POST" })).status).toBe(200);

@@ -49,7 +49,6 @@ export function mountFillerContext({ state, api, player }, root) {
       const title = document.createElement("strong"); title.textContent = `${group.label} ×${group.items.length}`;
       row.appendChild(title);
       const actions = document.createElement("div"); actions.className = "row";
-      // Uma exceção explícita só sai pela ação individual, nunca por um lote do grupo.
       const cutItems = group.items.filter(item => item.state === "signal");
       if (cutItems.length) actions.appendChild(button("Cortar todos", () => void apply(cutItems, "cut")));
       if (fillerTargets(group.items, "restore").length) actions.appendChild(button("Restaurar todos", () => void apply(group.items, "restore")));

@@ -97,12 +97,8 @@ it("duas Limpezas usam uma fila global FIFO para transcrição", async () => {
     await eventually(job(appA), (state) => !["queued", "transcribing"].includes(state.stage));
     await eventually(job(appB), (state) => !["queued", "transcribing"].includes(state.stage));
     expect(maxActive).toBe(1);
-    // O cache por conteúdo da fala continua no Projeto; só a fila de trabalho
-    // pesado fica compartilhada fora dele.
     await expect(access(join(root, ".decupa-a.mp4", ".decupa", "coordinator"))).resolves.toBeUndefined();
     await expect(access(coordinatorDir)).resolves.toBeUndefined();
-    // A fila global não grava tarefas concluídas, portanto não cria o cache
-    // persistente que existia no coordinator antigo.
     await expect(access(join(coordinatorDir, "tasks"))).rejects.toThrow();
   } finally {
     releaseFirst();
@@ -114,8 +110,6 @@ it("duas Limpezas usam uma fila global FIFO para transcrição", async () => {
 
 it("export de MP4 passa pela fila global sem mudar o estágio do job", async () => {
   const dir = await mkdtemp(join(tmpdir(), "decupa-global-queue-export-"));
-  // Fonte, manifesto e plano antes da subida, como numa sessão real: o export
-  // confere a fonte contra o manifesto.
   await writeFile(join(dir, "v.mp4"), "não é vídeo", "utf8");
   const { size, mtimeMs } = await stat(join(dir, "v.mp4"));
   await writeFile(join(dir, "source.json"), JSON.stringify({ path: join(dir, "v.mp4"), size, mtimeMs }), "utf8");
@@ -143,7 +137,6 @@ it("export de MP4 passa pela fila global sem mudar o estágio do job", async () 
       });
       expect(res.status).toBe(200);
     }
-    // A fila não memoriza: o segundo export renderiza de novo.
     expect(renders).toHaveLength(2);
     expect(await stage()).toBe(before);
   } finally {

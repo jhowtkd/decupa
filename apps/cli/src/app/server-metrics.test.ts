@@ -15,7 +15,6 @@ describe("cleanup ingest metrics", () => {
         input,
         workDir,
         port: 0,
-        // autoStart intentionally omitted; this should begin ingest on startup.
         executor: { run: async () => ({ code: 0, stdout: "", stderr: "" }) },
       });
       const base = `http://127.0.0.1:${app.port}`;

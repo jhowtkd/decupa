@@ -13,7 +13,6 @@ function lowerBound<T>(items: T[], before: (item: T) => boolean): number {
   return lo;
 }
 
-/** Catálogos preguiçosos: uma fonte é indexada uma vez, mesmo usada em várias cenas. */
 export function createFillerIndex(project: Project) {
   const analyses = new Map(project.analyses.map(a => [a.sourceId, a]));
   const sources = new Map(project.assembly.sources.map(s => [s.id, s]));
@@ -28,7 +27,6 @@ export function createFillerIndex(project: Project) {
     const analysis = analyses.get(sourceId), words = effectiveWords(project, sourceId);
     const byId = new Map(words.map(w => [w.id, w])), positions = new Map(words.map((w, i) => [w.id, i]));
     const units = [...(analysis?.speech ?? [])].sort((a, b) => a.start - b.start);
-    // Máximos acumulados mantêm a busca correta mesmo com unidades sobrepostas.
     let maxEnd = -Infinity;
     const ends = units.map(u => maxEnd = Math.max(maxEnd, u.end));
     const unitPositions = words.map(w => {
@@ -43,7 +41,6 @@ export function createFillerIndex(project: Project) {
       const text = unit.text.normalize("NFC").toLocaleLowerCase("pt-BR");
       for (const word of unitWords[i]!) {
         const needle = normalizeFillerText(word.text), found = text.indexOf(needle, cursor);
-        // Uma correção que não casa com a unidade não prova repetição por espaço.
         separators.set(word.id, found < 0 ? "," : text.slice(cursor, found));
         if (found >= 0) cursor = found + needle.length;
       }

@@ -4,9 +4,6 @@ import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
 import { engineSupportsFillerSpans, FakeExecutor, runPlan } from "./pipeline.ts";
 
-// Motor real: bundle pinado + scripts/engine/local-engine.patch, instalados
-// pelo mesmo setup do Dockerfile. Não é fixture: se o patch perder
-// drop_filler_spans, a detecção cai para false e este teste falha.
 it("o motor montado pelo setup suporta spans e o plano usa --drop-filler-spans, não hard", async () => {
   const root = await mkdtemp(join(tmpdir(), "decupa-engine-spans-"));
   await cp(resolve("scripts/engine"), join(root, "scripts/engine"), { recursive: true });
@@ -30,7 +27,6 @@ it("o motor montado pelo setup suporta spans e o plano usa --drop-filler-spans, 
   expect(JSON.parse(await readFile(file, "utf8"))).toEqual(spans);
   expect(exec.calls[0]!.env?.VE_PLUGIN_ROOT).toBe(engine);
 
-  // Sem o trecho no motor (instalação antiga), o plano volta ao léxico.
   const condense = join(engine, "mcp/ve_tools/condense.py");
   await writeFile(condense, (await readFile(condense, "utf8")).replaceAll("drop_filler_spans", "drop_filler_gone"));
   expect(await engineSupportsFillerSpans(engine)).toBe(false);

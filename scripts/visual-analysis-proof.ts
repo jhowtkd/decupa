@@ -1,18 +1,4 @@
 #!/usr/bin/env node
-/**
- * Ensaio isolado de estratégias de análise visual (Task 4).
- *
- * Um braço por execução sobre uma CÓPIA do projeto (amostra ≤60s de vídeo).
- * Nunca escreve project.json (hash antes/depois; divergência aborta).
- * Sem --allow-paid, apenas inventaria o corpus e imprime o pedido concreto
- * de autorização, sem nenhuma chamada de rede.
- *
- * Braços: baseline e compact via describeSource (cache da cópia, frio na
- * primeira repetição); sparse e two-pass orquestrados aqui (sem cache de
- * produção, sem salvar análise); low-effort é um braço legado indisponível
- * para o provedor geral. Muse × Luna-none usam baseline e ambientes distintos.
- * Concorrência de produção preservada: extração 2, rede 2.
- */
 import { createHash } from "node:crypto";
 import { lstat, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -39,11 +25,6 @@ import { visualWindows } from "../apps/cli/src/app/assembly/visual.ts";
 import { createVisualPools } from "../apps/cli/src/app/assembly/visual-pool.ts";
 import type { Source, VisualSpan } from "../apps/cli/src/app/assembly/types.ts";
 
-/**
- * Subamostra determinística em memória: mantém o índice 0 de cada grupo e
- * sempre o último frame (nunca fabrica timestamps). O ensaio mede benefício
- * de rede/geração, não redução de custo de extração (extrai-se a 1 fps).
- */
 export function sampleFrames(frames: VisualFrame[], step: 1 | 3): VisualFrame[] {
   return frames.filter((_, i) => i % step === 0 || i === frames.length - 1);
 }
@@ -52,13 +33,11 @@ export type ProofArm = "baseline" | "compact" | "sparse" | "two-pass" | "low-eff
 
 const ARMS: ProofArm[] = ["baseline", "compact", "sparse", "two-pass", "low-effort"];
 
-/** Teto da amostra por execução: trava de custo antes de qualquer chamada. */
 const SAMPLE_CAP_SECONDS = 60;
 
 export type ProofHooks = {
   log?: (line: string) => void;
   fetchImpl?: typeof fetch;
-  /** Cliente injetado (testes): dispensa credenciais e transporte real. */
   client?: VisualClient;
   exec?: Executor;
   env?: Record<string, string | undefined>;
@@ -115,10 +94,6 @@ type ArmContext = {
   scratchDir: string;
 };
 
-/**
- * Braços baseline/compact: describeSource de produção com transporte
- * contabilizado. O cache vive na cópia do piloto (frio na repetição 1).
- */
 async function runDescribeArm(
   entries: InventoryEntry[],
   projectDir: string,
@@ -140,11 +115,6 @@ async function runDescribeArm(
   return spans;
 }
 
-/**
- * Restringe spans aos segundos com imagem enviada: cada frame cobre [s,s+1)
- * e o resto é lacuna (nunca observed). Vale para qualquer passada; em
- * passada densa é identidade, pois todos os segundos têm imagem.
- */
 export function constrainSpansToSampled(spans: VisualSpan[], sampledSeconds: number[] | Set<number>): VisualSpan[] {
   const sampled = sampledSeconds instanceof Set ? sampledSeconds : new Set(sampledSeconds);
   const out: VisualSpan[] = [];
@@ -159,14 +129,6 @@ export function constrainSpansToSampled(spans: VisualSpan[], sampledSeconds: num
   return out;
 }
 
-/**
- * Uma janela com frames já extraídos: tentativa única; resposta inválida
- * falha o braço (medição descartada, não dado). O caminho de produção tem
- * reparo (initial+1); se um reparo ocorrer num braço describeSource, aparece
- * em sends/tentativas e a comparação anota a assimetria.
- * Amostragem esparsa usa prompt próprio (declara 3s) e tem os spans
- * restringidos aos segundos enviados, mesmo que o modelo desobedeça.
- */
 async function requestSampledWindow(
   frames: VisualFrame[],
   source: Source,
@@ -212,11 +174,6 @@ async function extractCounted(
 const windowKey = (source: Source, window: VisualWindow): string =>
   `${source.id}:${window.start}-${window.end}-${window.fetchStart}`;
 
-/**
- * Braço sparse: descrição compacta com frames subamostrados (só speech;
- * support/both seguem a 1 fps). Resultado só no relatório, jamais em
- * project.analyses ou cache de produção.
- */
 async function runSparse(
   entries: InventoryEntry[],
   ctx: ArmContext,
@@ -236,12 +193,6 @@ async function runSparse(
   return { spans, frameCache };
 }
 
-/**
- * Braço two-pass: passada geral esparsa + detalhamento a 1 fps das janelas
- * sugeridas. Regra padrão de sugestão (revisável no piloto): janela cujo
- * panorama contém incerteza declarada pelo modelo. Custo soma as 2 passadas;
- * a passada 2 reutiliza os frames da 1 em memória (sem re-extrair).
- */
 async function runTwoPass(entries: InventoryEntry[], ctx: ArmContext): Promise<VisualSpan[]> {
   const overview = new Map<string, VisualSpan[]>();
   const locate = new Map<string, { source: Source; window: VisualWindow }>();
@@ -296,9 +247,6 @@ export async function main(argv: string[], hooks: ProofHooks = {}): Promise<numb
     log(error instanceof Error ? error.message : String(error));
     return 1;
   }
-  // Nunca sobrescrever: --out precisa ser caminho livre, verificado antes de
-  // qualquer leitura, chamada ou escrita. lstat enxerga o próprio link, então
-  // symlink/hardlink para arquivo existente (ex. project.json) também recusa.
   try {
     await lstat(config.out);
     log(`--out recusado: '${config.out}' já existe. Nada foi executado; apague ou escolha outro caminho.`);

@@ -12,15 +12,6 @@ import {
 } from "./pipeline.ts";
 import { defaultTranscode } from "../triage.ts";
 
-/**
- * Escolha documentada (ICE3-05): `services/vision/visual_index.py` não exige
- * dimensões fixas — lê qualquer quadro via cv2 e trabalha com coordenadas
- * normalizadas do MediaPipe (lm.x/lm.y em 0..1). Por isso os proxies usam
- * `force_original_aspect_ratio=decrease` puro, sem letterbox/pad — o mesmo
- * padrão de `assembly/model.ts`. O teto continua 270×480 (triagem) e 540×960
- * (visual); fonte 16:9 sai 16:9, só que menor.
- */
-
 const job = { id: "j1", videoPath: "/vid/aula.mp4", workDir: "/work/j1" };
 
 function vfDe(exec: FakeExecutor): string {
@@ -30,7 +21,6 @@ function vfDe(exec: FakeExecutor): string {
   return vf!;
 }
 
-/** O -vf do proxy visual passa por `runIngest` (`runVisualIndex` é privado). */
 async function vfVisual(): Promise<string> {
   const exec = new FakeExecutor();
   await runIngest(job, exec, () => {});
@@ -98,7 +88,6 @@ describe.skipIf(!hasFfmpeg)("proxies a partir de fonte 16:9 (integração)", () 
     expect(t.w).toBeLessThanOrEqual(270);
     expect(t.h).toBeLessThanOrEqual(480);
 
-    // O -vf visual é o que o `runIngest` realmente emite, aplicado de verdade.
     const vf = await vfVisual();
     const visual = join(dir, "visual.mp4");
     const feito = await exec.run({

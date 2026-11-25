@@ -98,8 +98,6 @@ describe("MCP tools", () => {
     expect(JSON.parse(await readFile(join(dir, ".decupa", "credentials"), "utf8"))).toEqual({ openaiApiKey: "segredo-openai", typesafeApiKey: "segredo-jev" });
   });
 
-  // O MCP grava a chave em disco: sem a chave da OpenAI, ou com campo de outro
-  // provedor, tem de recusar ANTES de gravar, sem repetir a chave no erro.
   describe("configure_provider recusa antes de gravar", () => {
     const existe = (p: string) => access(p).then(() => true, () => false);
     async function recusa(args: Record<string, unknown>) {

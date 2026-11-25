@@ -66,7 +66,6 @@ it("cancela uma leitura HTTP parada depois de receber os headers", async () => {
   const reading = (async () => {
     for await (const _chunk of createR2Staging(env, client)!.read("key", '"object"', controller.signal)) started();
   })();
-  // Registra o handler imediatamente para evitar rejeição não observada.
   const outcome = reading.then(() => "terminou", () => "cancelou");
   try {
     await firstByte;

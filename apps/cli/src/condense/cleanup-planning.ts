@@ -29,7 +29,6 @@ export class FillerRequestError extends Error {
   constructor(status: number, message: string) { super(message); this.status = status; }
 }
 
-/** Conecta a fila completa à Limpeza; os clientes e o estado da Montagem ficam fora dela. */
 export function createCleanupPlanning(opts: { job: PipelineJob; exec: Executor; tracer: Tracer; store: JobStore;
   env: Record<string, string | undefined>; fetchImpl?: typeof fetch; providerConfigDir?: string;
   loadStored?: () => ReturnType<typeof readAnalysisCredentials>;
@@ -60,7 +59,6 @@ export function createCleanupPlanning(opts: { job: PipelineJob; exec: Executor; 
     if (!notes) return;
     try {
       const config = await noteContext();
-      // Desligar revoga a nota em voo; trocar a chave conserva seu snapshot.
       if (!config.client && store.get(job.id)?.fillerNotesPending) notes.cancel();
       else if (store.get(job.id)?.fillerNotesPending) return;
       notes.update(ambiguousItems(catalog, noteIds), ambiguousItems(catalog, new Set(catalog.candidates.map(c => c.unitId)), true), config);
@@ -91,7 +89,6 @@ export function createCleanupPlanning(opts: { job: PipelineJob; exec: Executor; 
     supported = capable && !catalog.legacyReason;
     const saved = catalog.legacyReason ? { decisions: emptyDecisions(), warnings: [] } : validateSavedFillers(savedRaw, catalog);
     catalog.warnings.push(...saved.warnings);
-    // Cartão oculto precisa do banner; com grupos, o aviso legado fica só no cartão.
     warn("catalog", catalog.warnings.filter(w => !catalog.candidates.length || w !== catalog.legacyReason).join("; "));
     if (decision && !catalog.legacyReason) {
       notes = cleanupFillerNotes({ workDir: job.workDir, model: decision.model, signal,
@@ -124,7 +121,6 @@ export function createCleanupPlanning(opts: { job: PipelineJob; exec: Executor; 
           warn("persistence", "");
         } catch {
           signal.throwIfAborted();
-          // A rotina de gravação recupera o par anterior. O plano válido continua na tela.
           warn("persistence", "não consegui gravar a sessão; ela não será retomada com esta mudança");
         }
         store.setReview(job.id, review, state.keepList);

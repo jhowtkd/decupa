@@ -1,10 +1,8 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { GATE_P90_MS, type MeasureReport } from "./measure.ts";
 
-/** Procedências que provam que a verdade não veio da predição do alinhador. */
 export const BLIND_METHODS = ["blind-keyboard", "blind-waveform"] as const;
 
-/** Ver a forma de onda não é trapaça: é o sinal acústico, não a saída do modelo. */
 export function isBlindMethod(method: string | null): boolean {
   return method !== null && (BLIND_METHODS as readonly string[]).includes(method);
 }
@@ -14,17 +12,10 @@ export interface ReportSummary {
   passed: number;
   failed: number;
   worstP90Ms: number;
-  /** Trechos cuja verdade não foi marcada às cegas. */
   unverifiedTruth: number;
   gatePassed: boolean;
 }
 
-/**
- * O portão só libera quando todos os trechos passam **e** toda verdade tem
- * procedência cega. Verdade amostrada da saída do alinhador produz p90 zero
- * por construção — liberar o portão com ela seria declarar vitória sobre uma
- * tautologia.
- */
 export function aggregate(reports: MeasureReport[]): ReportSummary {
   const passed = reports.filter((r) => r.gatePassed).length;
   const worstP90Ms = reports.reduce((worst, r) => Math.max(worst, r.error.p90Ms), 0);

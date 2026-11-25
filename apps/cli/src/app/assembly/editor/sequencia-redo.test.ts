@@ -1,5 +1,3 @@
-// Refazer na faixa: botão e atalhos só no studio; a legacy não muda. O atalho é
-// ligado uma vez por módulo, então cada teste importa o módulo de novo.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { El, installDom } from "./fake-dom.test-helper.ts";
 

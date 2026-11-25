@@ -15,7 +15,6 @@ async function python(code: string, env: NodeJS.ProcessEnv = {}): Promise<unknow
   return JSON.parse(stdout.trim());
 }
 
-/** Comando de segmento no formato que o motor monta em `_cut_segment`. */
 const ENGINE_CMD = [
   "ffmpeg", "-y", "-v", "error", "-ss", "1.000000", "-t", "2.000000", "-i", "src.mp4",
   "-map", "0:v:0", "-map", "0:a:0", "-vf", "scale=1728:3072", "-r", "30.000000",
@@ -23,7 +22,6 @@ const ENGINE_CMD = [
   "-c:a", "aac", "-ar", "48000", "-ac", "2", "-shortest", "-avoid_negative_ts", "make_zero", "out.mp4",
 ];
 
-/** Motor falso: `_cut_segment` chama o `run_proc` global do módulo, como o real. */
 const FAKE_ENGINE = `
 import json, sys, types
 engine = types.ModuleType("engine")
@@ -48,7 +46,6 @@ it("troca só o codificador e põe -hwaccel antes da entrada do vídeo", async (
     .toEqual(["-c:v", "h264_videotoolbox", "-q:v", "68", "-allow_sw", "0"]);
   expect(out).not.toContain("libx264");
   expect(out).not.toContain("-crf");
-  // Todo o resto (filtros, declick, áudio, saída) continua o do motor.
   expect(out.slice(out.indexOf("-c:a"))).toEqual(ENGINE_CMD.slice(ENGINE_CMD.indexOf("-c:a")));
   expect(out.slice(out.indexOf("-map"), out.indexOf("-c:v")))
     .toEqual(ENGINE_CMD.slice(ENGINE_CMD.indexOf("-map"), ENGINE_CMD.indexOf("-c:v")));

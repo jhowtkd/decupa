@@ -1,4 +1,3 @@
-// Apoio dos testes HTTP da alternância legacy/studio. Não é suíte: o nome não casa com o include do vitest.
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +13,6 @@ export const executor = { async run() { return { code: 0, stdout: "", stderr: ""
 export const envDe = (variante: Variante): Record<string, string> =>
   variante === "studio" ? { DECUPA_EDITOR_UI: "studio" } : {};
 
-/** Raiz com o Projeto `alpha`: uma cena, um take com palavras e um corte já existente. */
 export async function seedRaiz(): Promise<{ root: string; dir: string }> {
   const root = await mkdtemp(join(tmpdir(), "editor-ui-http-"));
   const dir = join(root, "alpha");

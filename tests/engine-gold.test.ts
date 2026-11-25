@@ -13,12 +13,6 @@ const ENGINE = process.env.VE_PLUGIN_ROOT ?? join(REPO_ROOT, "work", "video-agen
 const temMotor = await access(join(ENGINE, "mcp", "ve_tools", "condense.py"))
   .then(() => true, () => false);
 
-/**
- * Fala PT-BR sintética dentro dos 3 s do clip.mp4. Três propriedades de
- * propósito: ponto final (só é terminal com o patch), acento (é o que faz
- * `guess_language` devolver "pt"), e um "tá" solto (só é soft filler no léxico
- * PT). O motor lê qualquer JSON com segments[].words[].{text,start,end}.
- */
 const TRANSCRIPT = {
   segments: [
     {
@@ -55,9 +49,6 @@ const TRANSCRIPT = {
 
 describe.skipIf(!temMotor)("motor de condense — gold do léxico PT-BR", () => {
   it("lê como pt, fecha a frase no ponto e enxerga o soft filler", async () => {
-    // Sem o patch: language "en", has_terminal_punct false no ponto ASCII, e
-    // disfluency.soft vazio. Os três voltam juntos, e nenhum deles aparece como
-    // erro — só como corte pior. É por isso que este teste existe.
     const dir = await mkdtemp(join(tmpdir(), "decupa-motor-"));
     await writeFile(join(dir, "transcript.json"), JSON.stringify(TRANSCRIPT), "utf8");
 

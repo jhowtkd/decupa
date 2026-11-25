@@ -19,7 +19,6 @@ export type FillerSnaps = Record<string, FillerSnap>;
 export type FillerReportNotes = { notes?: FillerNote[]; model?: string; excess?: number; snaps?: FillerSnaps; pending?: boolean };
 type Scope = { targets?: FillerTarget[]; sceneIds?: string[]; index?: FillerIndex };
 
-/** Separadores vêm do texto inteiro: uma vírgula nunca vira espaço por acidente. */
 export function fillerTokens(project: Project, take: SpeechTake, index = createFillerIndex(project)): FillerToken[] {
   return index.tokens(take);
 }
@@ -28,7 +27,6 @@ export function fillerSnapKey(item: FillerTarget & { candidate: FillerCandidate 
   return `${item.candidateId}:${item.sceneId}:${item.takeId}:${item.candidate.start}:${item.candidate.end}`;
 }
 
-/** A assinatura acústica inclui a transcrição do take; uma camada editorial usa só seu entorno. */
 export function fillerSignature(project: Project, take: SpeechTake, index = createFillerIndex(project)): string {
   let signature = index.signatures.get(take);
   if (!signature) {
@@ -43,7 +41,6 @@ export function fillerSelectionSignature(project: Project, take: SpeechTake): st
   return JSON.stringify([take.removed, take.protected, project.assembly.fps]);
 }
 
-/** Correções distantes não invalidam a decisão nem deixam as folgas sem dono. */
 export function fillerGeneration(project: Project, sourceId: string, wordIds: string[], index = createFillerIndex(project)): string {
   const source = index.source(sourceId), selected = new Set<number>();
   for (const id of wordIds) {
@@ -86,7 +83,6 @@ function reportFrom(occurrences: FillerOccurrence[], notes: FillerReportNotes) {
 }
 export type AssemblyFillerReport = ReturnType<typeof reportFrom>;
 
-/** Notas e snaps decoram o catálogo já classificado, sem repetir palavras × takes. */
 export function decorateFillerReport(project: Project, report: AssemblyFillerReport, notes: FillerReportNotes, index = createFillerIndex(project)) {
   const snapPrefixes = new Set(Object.keys(notes.snaps ?? {}).map(key => key.slice(0, key.lastIndexOf(":")).replace(/:[^:]*$/, "")));
   const noteById = new Map((notes.notes ?? []).map(n => [n.candidateId, n]));
@@ -138,7 +134,6 @@ export function fillerReport(project: Project, notes: FillerReportNotes = {}, sc
         wordTexts: selected.map(w => w.text), ...(layer ? { origin: layer.origin } : {}), ...(reason ? { reason } : {}), effective: layer?.effective ?? [],
         listen: { start: words[firstIndex - 1]?.start ?? candidate.start, end: words[lastIndex + 1]?.end ?? candidate.end } });
     }
-    // Uma transcrição nova nunca esconde mídia que já foi removida pela camada.
     for (const cut of take.fillers?.cuts ?? []) {
       if (represented.has(cut)) continue;
       const previousGeneration = !currentCuts.includes(cut);
@@ -155,7 +150,6 @@ export function fillerReport(project: Project, notes: FillerReportNotes = {}, sc
   return Object.keys(notes).length ? decorateFillerReport(project, report, notes, index) : report;
 }
 
-/** O relatório da resposta também serve para podar o cache acústico. */
 export function currentFillerSnaps(project: Project, snaps: FillerSnaps, report?: AssemblyFillerReport, index = createFillerIndex(project)): FillerSnaps {
   if (!Object.keys(snaps).length) return {};
   const current: FillerSnaps = {};
@@ -189,7 +183,6 @@ function replaceTake(project: Project, sceneId: string, take: SpeechTake): Proje
   return { ...project, scenes: project.scenes.map(s => s.id !== sceneId ? s : { ...s, takes: s.takes.map(t => t.id !== take.id ? t : take) }) };
 }
 
-/** Revalida a seleção atual sem reclassificar o projeto a cada alvo do lote. */
 export function cutFillerOccurrence(project: Project, item: FillerOccurrence, snap: FillerSnaps[string] | undefined, origin: "auto" | "user", index: FillerIndex): Project {
   if ((item.state !== "signal" && !(origin === "user" && item.state === "kept")) || (origin === "auto" && !FILLER_AUTO_CATEGORIES.montagem.has(item.candidate.category))) return project;
   const take = project.scenes.find(s => s.id === item.sceneId)?.takes.find(t => t.id === item.takeId);
@@ -205,7 +198,6 @@ export function cutFillerOccurrence(project: Project, item: FillerOccurrence, sn
   return replaceTake(next, item.sceneId, { ...take, removed: result.removed, fillers: { cuts: [...(take.fillers?.cuts ?? []), cut] } });
 }
 
-/** Camada editorial pura; revisão e compilação pertencem ao chamador. */
 export function withFillerCuts(project: Project, targets: FillerTarget[], snaps: FillerSnaps, origin: "auto" | "user"): Project {
   if (!targets.length) return project;
   const index = createFillerIndex(project), report = fillerReport(project, {}, { targets, index });

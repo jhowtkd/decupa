@@ -41,7 +41,6 @@ it("adiciona uma Mídia do acervo ao Projeto da Raiz pelo hash e caminho do acer
     expect(body.source.id).toMatch(/^src-/);
     expect(body.project.assembly.sources).toEqual([
       expect.objectContaining({
-        // O servidor guarda o caminho real (`/var` vira `/private/var` no macOS).
         path: await realpath(join(mediaRoot, "pool", mediaId)), sha256: mediaId, name: "aula.mp4",
       }),
     ]);

@@ -12,8 +12,6 @@ const ORIGINAL = [{ start: 0, end: 0.5 }];
 async function sobe(root: string, variante: Variante) {
   const app = await startApp({ projectsRoot: root, port: 0, executor, env: envDe(variante) });
   const base = `http://127.0.0.1:${app.port}/projects/alpha`;
-  // Confere o shell servido: sem isto, um env que não chegasse ao servidor
-  // faria o caso studio testar a legacy sem ninguém perceber.
   const pagina = await fetch(`${base}/`);
   expect(pagina.status).toBe(200);
   expect((await pagina.text()).includes('name="decupa-editor-ui" content="studio"'), variante).toBe(variante === "studio");
@@ -53,14 +51,11 @@ it.each(VARIANTES)("%s: abre, corta, desfaz e persiste ao reiniciar o servidor",
       await s.app.close();
     }
 
-    // "Recarregar" = servidor novo na mesma Raiz.
     s = await sobe(root, variante);
     try {
       const { project: recarregado, undoRevision } = await s.corpo();
       expect(removidos(recarregado)).toContainEqual({ start: 1, end: 2 });
       expect(removidos(recarregado)).toHaveLength(2);
-      // O botão Desfazer só se habilita com o undoRevision do GET: ele tem de
-      // sobreviver ao reinício, lido do snapshot em disco pelo runtime novo.
       expect(undoRevision).toBe(recarregado.revision - 1);
       expect((await s.post("reservation", {})).status).toBe(200);
 

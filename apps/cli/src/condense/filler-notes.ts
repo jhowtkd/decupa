@@ -5,7 +5,6 @@ import {
   type FillerNote, type FillerObserveClient, type FillerObserveItem,
 } from "@decupa/triage";
 
-/** Notas são observação: publicar nunca modifica seleção nem inicia outro plano. */
 export function cleanupFillerNotes(opts: { workDir: string; model: string; client?: FillerObserveClient;
   signal: AbortSignal; publish: (notes: FillerNote[]) => void; warn: (message: string) => void;
   pending?: (value: boolean) => void }) {
@@ -24,10 +23,8 @@ export function cleanupFillerNotes(opts: { workDir: string; model: string; clien
     opts.warn("");
     for (const cachedKey of cache.keys()) if (!catalogKeys.has(cachedKey)) cache.delete(cachedKey);
     opts.publish(itemKeys.flatMap(k => cache.has(k) ? [cache.get(k)!] : []));
-    // Sem configuração não existe tentativa. Uma sessão nova poderá pontuar normalmente.
     if (!client) { opts.pending?.(false); return; }
     opts.pending?.(items.some((_, i) => !cache.has(itemKeys[i]!)));
-    // A escrita da tarefa antiga termina antes da nova: uma nota cancelada não vence o rename.
     task = task.catch(() => {}).then(async () => {
       signal.throwIfAborted();
       if (saved === null) {
@@ -48,7 +45,6 @@ export function cleanupFillerNotes(opts: { workDir: string; model: string; clien
       const result = missing.length ? await scoreAmbiguous(client, missing, { signal, model }) : { notes: [], excess: 0 };
       signal.throwIfAborted();
       for (const note of result.notes) if (note.score !== null && !note.decisionFailure) cache.set(note.key, note);
-      // Falhas são apenas a observação desta tentativa: nunca viram cache durável.
       const durable = [...cache.values()];
       if (durable.length || previous.length) await publishFillerNotes(opts.workDir, durable, signal);
       saved = durable;

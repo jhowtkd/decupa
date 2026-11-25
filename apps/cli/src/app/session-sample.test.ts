@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-// Flag do teste: com ela ligada, o handle devolve no máximo 64 KiB por leitura.
 const controle = vi.hoisted(() => ({ leituraCurta: false }));
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -36,7 +35,6 @@ afterEach(() => {
   controle.leituraCurta = false;
 });
 
-/** Bytes pseudoaleatórios determinísticos (xorshift32). */
 function bytesDeterministicos(n: number): Buffer {
   const out = Buffer.alloc(n);
   let x = 0x2545f491;
@@ -69,9 +67,6 @@ describe("sourceSample", () => {
   });
 
   it("leitura curta (64 KiB por chamada) dá a mesma amostra", async () => {
-    // Em disco de rede ou sob demanda o read devolve menos que o pedido; fazer
-    // o hash só do que veio daria uma amostra diferente a cada vez e
-    // invalidaria a sessão por nada.
     const { path, size, esperada } = await arquivo();
     controle.leituraCurta = true;
     expect(await sourceSample(path, size)).toBe(esperada);

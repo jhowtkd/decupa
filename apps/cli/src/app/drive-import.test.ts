@@ -62,7 +62,6 @@ it("lê os metadados com a chave na URL", async () => {
   expect(calls[0]).toContain(`files/${ID}?`);
   expect(calls[0]).toContain("key=chave-1");
   expect(calls[0]).toContain("fields=");
-  // Sem este parâmetro, arquivo de drive compartilhado responde 404.
   expect(calls[0]).toContain("supportsAllDrives=true");
 });
 

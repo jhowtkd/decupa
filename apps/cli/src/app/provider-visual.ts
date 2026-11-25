@@ -7,7 +7,6 @@ import { saveProviderFields } from "./provider-store.ts";
 import { testProviderKey, NO_FREE_KEY_TEST } from "./settings-test.ts";
 import { withStudioShell, type EditorUi } from "./assembly/editor-ui.ts";
 
-/** Sem a divisão conhecida, CSS da bancada não pode vazar para Configurações. */
 export function settingsTokens(css: string): string {
   const boundary = css.indexOf("/* == base == */");
   if (boundary < 0) throw new Error("Tokens de Configurações indisponíveis: falta o marcador de base do CSS.");
@@ -32,7 +31,6 @@ export function validateJevProvider(value: unknown): Pick<Credentials, "typesafe
   return { typesafe: v.typesafe, ...(typesafeApiKey ? { typesafeApiKey } : {}) };
 }
 
-/** O estado das duas seções, sem segredo: a mesma escolha que o transporte faz, sem criar cliente nem chamar IA. */
 export function keyProviderState(env: Record<string, string | undefined>, stored: Credentials | null) {
   const openai = resolveOpenAi(env, stored), jev = resolveTypeSafe(env, stored);
   const assemblyText = assemblyTextProviderState(env, stored);
@@ -46,13 +44,11 @@ export function assemblyTextProviderState(env: Record<string, string | undefined
   return { ...selection, model: sol ? OPENAI_ASSEMBLY_TEXT_MODEL : OPENAI_TEXT_MODEL, effort: sol ? OPENAI_ASSEMBLY_TEXT_EFFORT : "none" };
 }
 
-/** Estado das duas seções, sem segredo; remoção nunca afeta os outros campos. */
 export async function providerVisual(req: IncomingMessage, res: ServerResponse, opts: {
   dir: string; env: Record<string, string | undefined>; loadStored: () => Promise<Credentials | null>;
   invalidateStored: (dir: string) => void;
   onJevDisabled?: () => void | Promise<void>;
   fetchImpl?: typeof fetch;
-  /** Shell da tela; o servidor lê `DECUPA_EDITOR_UI` uma vez e repassa. */
   editorUi?: EditorUi;
 }): Promise<boolean> {
   const path = new URL(req.url ?? "/", "http://localhost").pathname;
@@ -67,7 +63,6 @@ export async function providerVisual(req: IncomingMessage, res: ServerResponse, 
     res.writeHead(200, { "content-type": "text/css; charset=utf-8", "cache-control": "no-store" });
     res.end(css); return true;
   }
-  // Só o studio tem esta CSS: ela vem por cima do estilo inline de settings.html.
   if (studio && req.method === "GET" && path === "/settings/studio.css") {
     res.writeHead(200, { "content-type": "text/css; charset=utf-8", "cache-control": "no-store" });
     res.end(await readFile(new URL("./settings-studio.css", import.meta.url), "utf8")); return true;
@@ -80,15 +75,12 @@ export async function providerVisual(req: IncomingMessage, res: ServerResponse, 
     res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
     res.end(JSON.stringify(body));
   };
-  // O script é inline: o studio é o mesmo HTML com a meta e a CSS do studio.
   const settingsPage = async () => {
     const html = await readFile(new URL("./settings.html", import.meta.url), "utf8");
     return studio ? withStudioShell(html, "/settings/studio.css") : html;
   };
-  // Sem arquivo o app abre e a tela lê o estado normalmente; a primeira gravação cria o arquivo.
   const state = async () => ({ ...keyProviderState(opts.env, await opts.loadStored()),
     keyTests: { jev: { available: false, message: NO_FREE_KEY_TEST } } });
-  // As rotas novas são exclusivas da tela; a API antiga conserva os clientes locais.
   if (path.startsWith("/settings") && req.method !== "GET" && !req.headers.origin) {
     json(403, { error: "origem não permitida" }); return true;
   }
@@ -116,7 +108,6 @@ export async function providerVisual(req: IncomingMessage, res: ServerResponse, 
       if (!["openai", "jev"].includes(String(section)) || Object.keys(body).some(key => !allowed.includes(key))) throw new Error("Configuração inválida.");
       const fields = removing ? section === "jev" ? { typesafe: false } : {} : section === "openai" ? validateOpenAiProvider(body) : validateJevProvider(body);
       await saveProviderFields(opts.dir, fields, removing ? [section === "openai" ? "openaiApiKey" : "typesafeApiKey"] : undefined, opts.invalidateStored, async previous => {
-        // A checagem fica na mesma fila da escrita: remoção concorrente não autoriza Sol.
         if ("assemblyTextProvider" in fields && fields.assemblyTextProvider === previous.assemblyTextProvider) delete fields.assemblyTextProvider;
         if ("assemblyTextProvider" in fields && fields.assemblyTextProvider === "openai"
           && !(opts.env.OPENAI_API_KEY?.trim() || fields.openaiApiKey || previous.openaiApiKey || (await opts.loadStored())?.openaiApiKey)) throw new Error("Chave OpenAI ausente.");
@@ -129,7 +120,6 @@ export async function providerVisual(req: IncomingMessage, res: ServerResponse, 
   return true;
 }
 
-/** O aviso é independente das mensagens de trabalho e usa apenas texto fixo. */
 export function withVisualNotice(html: string, notice: string | null): string {
   const banner = `<aside id="visual-provider-notice" role="status"${notice ? "" : " hidden"}><a href="/settings#${notice?.includes("OpenAI") ? "openai" : "jev"}">${notice ?? ""}</a></aside>`;
   const style = `<style>#visual-provider-notice{position:fixed;bottom:16px;left:16px;right:16px;z-index:35;padding:12px 16px;background:var(--panel,#191a1d);color:var(--ink,#f0f0ed);border:1px solid var(--line,#303238);border-radius:6px;font:14px/1.5 system-ui}#visual-provider-notice[hidden]{display:none}#visual-provider-notice a{color:inherit}body:has(#visual-provider-notice:not([hidden])) #toast{bottom:calc(32px + var(--visual-notice-height,64px))}</style>`;

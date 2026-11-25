@@ -45,22 +45,16 @@ type ExportManifest = {
   legendas?: unknown;
 };
 
-/** Registro de conferência da importação (verificacao.json da entrega). */
 export type VerificationRecord = {
   status: "pendente" | "confirmada";
   revision: number;
   artefato?: { timeline?: string; reference?: string };
   origem?: string | null;
   confirmadaEm?: string;
-  /** Status das legendas na exportação; ausente/nulo em entregas antigas. */
   legendas?: { status?: string } | null;
   package?: boolean;
 };
 
-/**
- * Estado de conferência da revisão exportada. Diretórios de entrega são
- * por revisão: conteúdo novo nunca herda a confirmação da anterior.
- */
 export async function readVerification(dir: string, revision: number): Promise<VerificationRecord | null> {
   try {
     const parsed = JSON.parse(
@@ -73,10 +67,6 @@ export async function readVerification(dir: string, revision: number): Promise<V
   }
 }
 
-/**
- * Confirmação manual da conferência de importação: exige entrega íntegra
- * da revisão atual e grava revisão, artefato e origem (sempre "manual").
- */
 export async function confirmImportVerification(project: Project, dir: string): Promise<VerificationRecord> {
   const dest = join(dir, "exports", String(project.revision));
   let manifest: ExportManifest | null;
@@ -97,7 +87,6 @@ export async function confirmImportVerification(project: Project, dir: string): 
     },
     origem: "manual",
     confirmadaEm: new Date((projectRuntimeContext(dir).now ?? Date.now)()).toISOString(),
-    // O status das legendas sobrevive à confirmação (o manifest a tem).
     legendas: (manifest.legendas as VerificationRecord["legendas"]) ?? null,
   };
   await publishAtomic(join(dest, "verificacao.json"), `${JSON.stringify(record, null, 2)}\n`, { durable: true });
@@ -118,11 +107,6 @@ async function exportedFileSha(path: string): Promise<string | null> {
   }
 }
 
-/**
- * Confere se o diretório de exportação está íntegro: manifest presente,
- * hashes dos arquivos reais conferem com o manifest e o MP4 tem
- * integridade (probe). Não basta a existência do manifest.
- */
 async function exportedDirValid(
   dest: string,
   aliases: { relativePath: string; sourcePath: string; sha256: string }[] = [],
@@ -138,16 +122,12 @@ async function exportedDirValid(
     if (otioSha !== manifest.timeline) return false;
     if (manifest.handoff !== undefined && await exportedFileSha(join(dest, "handoff.json")) !== manifest.handoff) return false;
     if (manifest.instrucoes !== undefined && await exportedFileSha(join(dest, "importar-no-resolve.txt")) !== manifest.instrucoes) return false;
-    // Legendas são opcionais: só conferidas quando a exportação as gerou.
     const legendas = manifest.legendas as { status?: unknown; vttSha?: unknown; srtSha?: unknown } | undefined;
     if (legendas?.status === "pronto") {
       if (typeof legendas.vttSha !== "string" || typeof legendas.srtSha !== "string") return false;
       if (await exportedFileSha(join(dest, "legendas.vtt")) !== legendas.vttSha) return false;
       if (await exportedFileSha(join(dest, "legendas.srt")) !== legendas.srtSha) return false;
     }
-    // verificacao.json não pode usar hash fixo (a confirmação manual muda o
-    // conteúdo depois): valida forma e identidade — objeto com a revisão do
-    // manifest e status reconhecido.
     try {
       const verificacao = JSON.parse(
         await readFile(join(dest, "verificacao.json"), "utf8"),
@@ -204,15 +184,6 @@ async function acquireExportLock(dir: string, revision: number): Promise<string>
   return path;
 }
 
-/**
- * Exporta exatamente o MP4 assistido e aprovado: copia a referência do
- * `previewArtifact` em vez de renderizar outro vídeo. Sem Executor de
- * propósito — exportação nunca renderiza.
- */
-/**
- * Texto que acompanha a entrega: formato exato, passo a passo do Resolve
- * gratuito e o que conferir por fonte (timecode, taxa, rotação).
- */
 export function importInstructions(project: Project): string {
   const assembly = project.assembly;
   const settings = davinciImportSettings(assembly);
@@ -236,7 +207,6 @@ export function importInstructions(project: Project): string {
   ].join("\n");
 }
 
-/** Complements an intact delivery without rewriting its verified artifacts or manual record. */
 async function addPortablePackage(project: Project, dir: string, dest: string, instructions: string, metadataBytes: number): Promise<void> {
   const tmp = join(dir, "exports", `.package-${project.revision}-${process.pid}-${Date.now()}`);
   const reservation = await createSpaceManager(storageRootForProject(dir)).reserve(`package:${project.revision}`, [{ path: dir, bytes: metadataBytes }]);
@@ -280,7 +250,6 @@ async function exportApprovedOperation(project: Project, dir: string): Promise<s
     await verifySourceIdentity(source);
   }
 
-  // Edição ou troca de mídia durante a exportação não vira entrega atual.
   const fresh = await loadProject(dir);
   if (fresh.revision !== project.revision) {
     throw new Error(`revisão mudou durante a exportação: base ${project.revision}, atual ${fresh.revision}`);
@@ -318,8 +287,6 @@ async function exportApprovedOperation(project: Project, dir: string): Promise<s
   try {
     const snapshot = structuredClone(project.assembly);
     const aliases: { relativePath: string; sourcePath: string; sha256: string }[] = [];
-    // A mídia religável fica no mesmo diretório do timeline.otio: é lá que
-    // o Resolve procura o basename. Estes nomes já pertencem à entrega.
     const usedExportNames = new Set([
       "timeline.otio", "reference.mp4", "manifest.json", "handoff.json",
       "handoff.md", "importar-no-resolve.txt", "verificacao.json",
@@ -332,14 +299,12 @@ async function exportApprovedOperation(project: Project, dir: string): Promise<s
       }
       source.path = resolved;
       if (basename(resolved) !== source.name) {
-        // O Resolve procura o basename do target_url; uploads usam UUID no disco.
         if (source.name.length > 255 || /[/\\\0]/.test(source.name)
           || source.name === "." || source.name === "..") {
           throw new Error(`nome original inválido na fonte ${source.id}`);
         }
         let relativePath = source.name;
         let suffix = 1;
-        // macOS/Windows tratam Take.mp4 e take.mp4 como o mesmo arquivo.
         while (usedExportNames.has(relativePath.toLowerCase())) {
           relativePath = `${index}-${suffix++}-${source.name}`;
         }
@@ -357,9 +322,6 @@ async function exportApprovedOperation(project: Project, dir: string): Promise<s
     const sourceShas = Object.fromEntries(
       snapshot.sources.map((s) => [s.id, s.sha256]),
     );
-    // Legendas são best-effort: qualquer falha (ou ausência de falas) vira
-    // registro de indisponibilidade — nunca derruba MP4 nem OTIO. O mesmo
-    // registro serve a legenda da prévia (rota project/subtitles).
     const { legendas, subtitles } = subtitleRecord(project);
     const vttText = subtitles?.vtt ?? null;
     const srtText = subtitles?.srt ?? null;
@@ -380,15 +342,12 @@ async function exportApprovedOperation(project: Project, dir: string): Promise<s
         return dest;
       }
     } catch {
-      // Sem manifest válido: publica abaixo.
     }
     if (localValid) {
       await addPortablePackage(project, dir, dest, instructionsText,
         Buffer.byteLength(otioText) + 2 * Buffer.byteLength(instructionsText) + 3 * Buffer.byteLength(JSON.stringify(project.assembly.sources)) + 1024 * 1024);
       return dest;
     }
-    // Prepara e valida toda a substituta ANTES de retirar a entrega
-    // existente: falha de gravação nunca apaga o destino anterior (R4).
     const tmp = join(dir, "exports", `.tmp-${project.revision}-${process.pid}-${Date.now()}`);
     const destDevice = (await stat(dir)).dev;
     const copyClaims: SpaceClaim[] = [
@@ -403,8 +362,6 @@ async function exportApprovedOperation(project: Project, dir: string): Promise<s
         copyClaims.push({ path: dir, bytes: sourceInfo.size, materializedPath: join(tmp, alias.relativePath) });
       }
     }
-    // Retorno idempotente acima não reserva nem grava. No mesmo volume,
-    // aliases são hardlinks; só a cópia real consome reserva de bytes.
     const reservation = await createSpaceManager(storageRootForProject(dir)).reserve(`export:${project.revision}`, copyClaims);
     try {
     try {
@@ -418,7 +375,6 @@ async function exportApprovedOperation(project: Project, dir: string): Promise<s
         revision: project.revision,
         artefato: { timeline: otioSha, reference: refSha },
         origem: null,
-        // O rail lê verificacao.legendas.status sem buscar o manifest.
         legendas: { status: legendas.status },
       } satisfies VerificationRecord)}\n`, "utf8");
       await writeFile(join(tmp,"handoff.json"),handoffText);
@@ -476,7 +432,6 @@ async function exportApprovedOperation(project: Project, dir: string): Promise<s
       await rm(tmp, { recursive: true, force: true });
       throw err;
     }
-    // Substituta pronta e validada: só agora retira a entrega anterior.
     {
       const { rm } = await import("node:fs/promises");
       await rm(dest, { recursive: true, force: true });
@@ -486,7 +441,6 @@ async function exportApprovedOperation(project: Project, dir: string): Promise<s
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
       if (code === "EEXIST" || code === "ENOTEMPTY" || code === "EISDIR") {
-        // Colisão de rename só reutiliza destino verificado e esperado.
         try {
           const existing = JSON.parse(await readFile(manifestPath, "utf8")) as ExportManifest;
           const same =
@@ -499,7 +453,6 @@ async function exportApprovedOperation(project: Project, dir: string): Promise<s
             && JSON.stringify(existing.legendas) === JSON.stringify(legendas);
           if (same && (await exportedDirValid(dest, aliases)) && await packageValid(dest, { statOnly: true })) return dest;
         } catch {
-          // Manifest ilegível: destino inconsistente abaixo.
         }
         throw new Error(`export da revisão ${project.revision} está inconsistente: reexporte`);
       }

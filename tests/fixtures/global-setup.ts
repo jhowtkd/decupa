@@ -8,14 +8,10 @@ const run = promisify(execFile);
 
 export const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "generated");
 
-/** Verdade absoluta dos fixtures. Os testes comparam contra estes números. */
 export const TRUTH = {
-  /** tone-gap.wav: silêncio exato entre 1000 ms e 1600 ms, duração total 2600 ms */
   toneGapSilence: { startMs: 1000, endMs: 1600 },
   toneGapDurationMs: 2600,
-  /** clip.mp4: 3000 ms, 320x240, 25 fps */
   clipDurationMs: 3000,
-  /** par raw.wav (6000 ms) -> edited.wav (4600 ms): estes intervalos foram removidos */
   removed: [
     { startMs: 1200, endMs: 2000 },
     { startMs: 3500, endMs: 4100 },
@@ -68,8 +64,6 @@ export default async function setup(): Promise<void> {
     ]);
   }
 
-  // Timecode embutido: 01:00:00:00 a 25 fps (NDF) e 01:00:00;00 a
-  // 30000/1001 (drop-frame). .mov carrega tmcd; mp4/ffmpeg do CI também.
   const tc25 = join(FIXTURES, "tc-1h-25.mov");
   if (!(await exists(tc25))) {
     await ff([
@@ -87,8 +81,6 @@ export default async function setup(): Promise<void> {
     ]);
   }
 
-  // Retrato nativo e landscape com metadado de rotação (displaymatrix)
-  // — cobrem a escolha de formato do projeto.
   const vertical = join(FIXTURES, "vertical-360x640.mov");
   if (!(await exists(vertical))) {
     await ff([

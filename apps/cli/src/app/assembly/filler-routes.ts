@@ -18,7 +18,6 @@ export function parseFillerTargets(raw: unknown, project: Project): FillerTarget
   });
 }
 
-/** A leitura acústica já terminou; o callback do escritor continua síncrono. */
 export async function commitFillerChange(dir: string, revision: number, change: (project: Project) => Project, label: string): Promise<Project> {
   const before = await loadProject(dir);
   if (before.revision !== revision) throw Error("revisão desatualizada");

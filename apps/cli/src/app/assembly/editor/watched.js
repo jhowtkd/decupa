@@ -1,6 +1,3 @@
-// Estado "assistido de verdade" (Task 9): pura e testável. Assistida é a
-// prévia da revisão atual vista até o fim. Aprovar só exige a prévia atual:
-// sem ter visto tudo, o botão pede confirmação antes de enviar.
 export function watchedState(project, watched) {
   const revision = project ? project.revision : null;
   const previewRevision = project ? project.previewRevision : null;

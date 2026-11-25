@@ -1,13 +1,8 @@
-/** Intervalo de tempo em milissegundos inteiros. Meio-aberto: [startMs, endMs). */
 export interface Interval {
   startMs: number;
   endMs: number;
 }
 
-/**
- * Ordena, funde sobreposições e junta vizinhos separados por até
- * `gapToleranceMs`. Não muta a entrada.
- */
 export function mergeIntervals(
   intervals: Interval[],
   gapToleranceMs = 0,
@@ -30,7 +25,6 @@ export function mergeIntervals(
   return merged;
 }
 
-/** Duração total coberta, sem contar sobreposição duas vezes. */
 export function totalDurationMs(intervals: Interval[]): number {
   return mergeIntervals(intervals).reduce(
     (sum, i) => sum + (i.endMs - i.startMs),

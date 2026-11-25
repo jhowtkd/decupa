@@ -34,8 +34,6 @@ const localRenderOnly: Executor = {
       await copyFile(join(FIXTURES, "clip.mp4"), destination);
       return { code: 0, stdout: "", stderr: "" };
     }
-    // O ingest pode capturar falhas do executor; o teste verifica o registro
-    // das chamadas ao final para que uma tentativa não passe despercebida.
     return { code: 1, stdout: "", stderr: "chamada fora do render local" };
   },
 };
@@ -64,8 +62,6 @@ it("exibe Limpeza pronta sem Retomar e exporta dois MP4s por rotas HTTP após re
     expect(initial).toHaveLength(2);
     await app.close();
 
-    // Reabre a raiz como um processo novo: só o plano persistido deve ser
-    // necessário para exportar, sem disparar transcrição/indexação no boot.
     app = await startApp({ projectsRoot: root, port: 0, executor: localRenderOnly, env: {} });
     const base = `http://127.0.0.1:${app.port}`;
     const fetchImpl = (url: string, init: RequestInit) => fetch(`${base}${url}`, init);
@@ -79,8 +75,6 @@ it("exibe Limpeza pronta sem Retomar e exporta dois MP4s por rotas HTTP após re
     const exportable = eligibleProjects(projects, selected, "export");
     expect(exportable.map(project => project.id).sort()).toEqual(["cleanup-a", "cleanup-b"]);
 
-    // Uma reserva pode surgir depois do snapshot elegível; a rota continua
-    // sendo a autoridade e deve impedir o export daquele Projeto.
     const reserved = exportable[0]!;
     await writeFile(join(root, reserved.id, EDIT_RESERVATION_FILE), JSON.stringify({
       tabId: `tab-${reserved.id}`, nome: "Ana", ultimoSinal: Date.now(),
@@ -88,8 +82,6 @@ it("exibe Limpeza pronta sem Retomar e exporta dois MP4s por rotas HTTP após re
     await expect(runProjectAction(reserved, "export", fetchImpl)).rejects.toThrow(/reservado para edição/);
     await rm(join(root, reserved.id, EDIT_RESERVATION_FILE), { force: true });
 
-    // O executor registra toda chamada. O único trabalho permitido é render;
-    // uma tentativa de ingest seria registrada mesmo que o runtime a capturasse.
     for (const project of exportable) {
       const result = await runProjectAction(project, "export", fetchImpl) as {
         path: string;

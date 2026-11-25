@@ -1,9 +1,7 @@
 import { mergeIntervals, totalDurationMs, type Interval } from "@decupa/core";
 
 export interface IntervalScore {
-  /** Fração dos ms preditos que caem dentro da verdade. */
   precisionMs: number;
-  /** Fração dos ms da verdade que foram preditos. */
   recallMs: number;
   f1: number;
   iou: number;
@@ -39,7 +37,6 @@ export function scoreIntervals(opts: {
   const overlap = intersectionMs(opts.predicted, opts.truth);
   const unionMs = predictedMs + truthMs - overlap;
 
-  // Nada predito e nada esperado é acerto perfeito, não divisão por zero.
   const precisionMs = predictedMs === 0 ? (truthMs === 0 ? 1 : 0) : overlap / predictedMs;
   const recallMs = truthMs === 0 ? (predictedMs === 0 ? 1 : 0) : overlap / truthMs;
   const f1 = precisionMs + recallMs === 0 ? 0 : (2 * precisionMs * recallMs) / (precisionMs + recallMs);

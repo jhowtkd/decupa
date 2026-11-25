@@ -11,7 +11,6 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PYTHON_REL = process.platform === "win32" ? "Scripts/python.exe" : "bin/python";
 const START_URL = pathToFileURL(join(ROOT, "scripts/start.mjs")).href;
 
-/** Porta livre de verdade: o SO escolhe, o teste libera antes do CLI ocupar. */
 async function ephemeralPort(): Promise<number> {
   const server = createServer();
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -20,11 +19,6 @@ async function ephemeralPort(): Promise<number> {
   return port;
 }
 
-/**
- * Root só de teste: o Python do motor é um arquivo vazio (o launcher só faz
- * access) e apps/node_modules são symlinks do repositório. Nada é escrito em
- * `<repo>/work` — um placeholder lá seria executado por enginePython().
- */
 async function launcherRoot(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "decupa launcher "));
   const python = join(root, "work/engine-venv", PYTHON_REL);
@@ -36,7 +30,6 @@ async function launcherRoot(): Promise<string> {
   return root;
 }
 
-/** PATH vazio e sem chaves: o `open` não existe e nenhuma credencial é gravada. */
 async function ambienteIsolado(): Promise<{ env: NodeJS.ProcessEnv; dir: string }> {
   const dir = await mkdtemp(join(tmpdir(), "decupa path-"));
   const env: NodeJS.ProcessEnv = { ...process.env };
@@ -49,10 +42,6 @@ async function ambienteIsolado(): Promise<{ env: NodeJS.ProcessEnv; dir: string 
   return { env, dir };
 }
 
-/**
- * Launcher em processo próprio e grupo próprio (`detached`). O CLI nasce no
- * mesmo grupo, então `kill(-pid)` imita o terminal sem atingir o vitest.
- */
 function spawnLauncher(root: string, argv: string[], env: NodeJS.ProcessEnv, sidecarReady: string): ChildProcess {
   const script = `
     const m = await import(${JSON.stringify(START_URL)});
@@ -65,7 +54,7 @@ function spawnLauncher(root: string, argv: string[], env: NodeJS.ProcessEnv, sid
 
 function matarGrupo(child: ChildProcess | null): void {
   if (!child?.pid || child.exitCode !== null) return;
-  try { process.kill(-child.pid, "SIGKILL"); } catch { try { child.kill("SIGKILL"); } catch { /* já saiu */ } }
+  try { process.kill(-child.pid, "SIGKILL"); } catch { try { child.kill("SIGKILL"); } catch {} }
 }
 
 async function esperarServidor(port: number, child: ChildProcess, saida: string[]): Promise<void> {
@@ -73,11 +62,9 @@ async function esperarServidor(port: number, child: ChildProcess, saida: string[
   while (Date.now() < limite) {
     if (child.exitCode !== null) break;
     try {
-      // O Projeto vive sob `/projects/:id/` desde o modo Raiz; `/healthz` responde
-      // em qualquer modo, sem sessão nem chave.
       const res = await fetch(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(1_000) });
       if (res.status === 200) return;
-    } catch { /* ainda subindo */ }
+    } catch {}
     await new Promise((r) => setTimeout(r, 200));
   }
   throw new Error(`o servidor não subiu; saída:\n${saida.join("")}`);
@@ -118,10 +105,6 @@ it("recusa duas fontes, flags pagas e porta fora de 1–65535", () => {
 });
 
 it("sem runtime local, falha orientando executar o setup", async () => {
-  // Root temporário com caminho com espaços: prova a mensagem sem tocar no
-  // work/ do repositório (main aceita root opcional justamente para isso).
-  // O Python falta antes de node_modules, e node_modules falta antes dos
-  // sidecars — a checagem do uv não chega a rodar.
   const root = await mkdtemp(join(tmpdir(), "decupa sem runtime "));
   try {
     await expect(main(root, ["--project", join(root, "projeto")]))
@@ -143,7 +126,6 @@ it("recusa o sidecar de fala incompleto antes de subir o CLI", async () => {
   const projectDir = await mkdtemp(join(tmpdir(), "decupa start "));
   const { env, dir: pathVazio } = await ambienteIsolado();
   const port = await ephemeralPort();
-  // Terceiro argumento injetável: false reprova sem chamar `uv sync`.
   const child = spawnLauncher(root, ["--project", projectDir, "--port", String(port)], env, "async () => false");
   const saida: string[] = [];
   child.stderr!.on("data", (d) => saida.push(String(d)));
@@ -165,8 +147,6 @@ it("recusa o sidecar de fala incompleto antes de subir o CLI", async () => {
   }
 });
 
-// O launcher ignora SIGINT (o CLI já recebeu o do terminal) e repassa
-// SIGTERM/SIGHUP. No prefix o SIGINT era repassado e o CLI saía com 1.
 async function encerraNoSinal(sinal: "SIGINT" | "SIGHUP" | "SIGTERM"): Promise<void> {
   const port = await ephemeralPort();
   const projectDir = await mkdtemp(join(tmpdir(), "decupa start "));

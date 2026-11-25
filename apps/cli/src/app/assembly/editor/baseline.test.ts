@@ -1,4 +1,3 @@
-// apps/cli/src/app/assembly/editor/baseline.test.ts
 import { expect, it } from "vitest";
 import { watchedState } from "./watched.js";
 import { createState } from "./state.js";

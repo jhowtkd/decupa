@@ -1,5 +1,3 @@
-// A bancada do studio sobre o body real do studio.html: player único, navegação
-// sem API, preferência local à prova de lixo, etapa inicial, tablist e painéis.
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { mountContexto, mountStage } from "./contexto.js";
@@ -31,7 +29,6 @@ const REGIOES = ["rail", "center", "palco", "inspector", "faixa"];
 const LARGO = 1500;
 const ESTREITO = 800;
 
-/** matchMedia de mentira por largura simulada: `(min-width: Npx)` bate com largura >= N; `set` dispara o `change`. */
 function fakeMedia(inicial: number) {
   let largura = inicial;
   const ouvintes: Array<() => void> = [];
@@ -94,14 +91,11 @@ function projeto(over: Record<string, unknown> = {}) {
 type Opcoes = {
   storage?: ReturnType<typeof fakeStorage>;
   largura?: number;
-  /** null: não passa `projeto` (a chave vem da meta ou de location.pathname). */
   projeto?: string | null;
   project?: unknown;
-  /** HTML extra no body (a meta decupa-project-dir). */
   extra?: string;
 };
 
-/** Bancada montada como no page.js: setStage valida e delega, "stage" assina o show. */
 function monta({ storage = fakeStorage(), largura: inicial = ESTREITO, projeto: nome = "p1", project, extra = "" }: Opcoes = {}) {
   const document = installDom(BODY + extra);
   const state = createState({});
@@ -137,8 +131,6 @@ function monta({ storage = fakeStorage(), largura: inicial = ESTREITO, projeto: 
   return { document, state, storage, setStage, show: bancada.show!, tab, pressiona, body, ...largura };
 }
 
-// ---- Puros ----
-
 it("abaPorTecla: setas circulam, Home/End vão às pontas, o resto não é da tablist", () => {
   expect(abaPorTecla("materiais", "ArrowRight")).toBe("edicao");
   expect(abaPorTecla("entrega", "ArrowRight")).toBe("materiais");
@@ -153,7 +145,6 @@ it("abaPorTecla: setas circulam, Home/End vão às pontas, o resto não é da ta
 it("estadoPainel: existência por etapa, fixo só com largura, gaveta aberta", () => {
   type Entrada = { fixavel: boolean; escolha: string | undefined; aberto: string | null };
   const casos: Array<[string, string, Entrada, string | null]> = [
-    // Rail: só em Edição; padrão recolhido.
     ["rail", "materiais", { fixavel: true, escolha: "fixo", aberto: "rail" }, null],
     ["rail", "revisao", { fixavel: true, escolha: "fixo", aberto: null }, null],
     ["rail", "entrega", { fixavel: false, escolha: undefined, aberto: "rail" }, null],
@@ -163,10 +154,8 @@ it("estadoPainel: existência por etapa, fixo só com largura, gaveta aberta", (
     ["rail", "edicao", { fixavel: false, escolha: "fixo", aberto: null }, "recolhido"],
     ["rail", "edicao", { fixavel: false, escolha: "fixo", aberto: "rail" }, "aberto"],
     ["rail", "edicao", { fixavel: false, escolha: undefined, aberto: "inspector" }, "recolhido"],
-    // Com largura para fixar não há gaveta: vale a escolha gravada.
     ["rail", "edicao", { fixavel: true, escolha: "fixo", aberto: "rail" }, "fixo"],
     ["rail", "edicao", { fixavel: true, escolha: "recolhido", aberto: "rail" }, "recolhido"],
-    // Inspector: Edição e Revisão; padrão fixo.
     ["inspector", "materiais", { fixavel: true, escolha: undefined, aberto: null }, null],
     ["inspector", "entrega", { fixavel: true, escolha: "fixo", aberto: "inspector" }, null],
     ["inspector", "edicao", { fixavel: true, escolha: undefined, aberto: null }, "fixo"],
@@ -197,15 +186,12 @@ it("readPreferencia/writePreferencia: ida e volta, e o limite de 30 projetos fic
   const lida = readPreferencia(storage);
   expect([...lida.etapas.keys()]).toEqual(Array.from({ length: 30 }, (_, i) => "p" + (i + 5)));
   expect(lida.paineis).toEqual({ rail: "fixo" });
-  // Sem storage ou com storage que lança, vira o padrão e a escrita não propaga.
   expect(readPreferencia(null)).toEqual({ etapas: new Map(), paineis: {} });
   expect(() => writePreferencia(null, { projeto: "p1", etapa: "edicao" })).not.toThrow();
   const quebrado = { getItem: () => { throw new Error("negado"); }, setItem: () => { throw new Error("cota"); } };
   expect(readPreferencia(quebrado)).toEqual({ etapas: new Map(), paineis: {} });
   expect(() => writePreferencia(quebrado, { painel: "rail", escolha: "fixo" })).not.toThrow();
 });
-
-// ---- 3. Preferência ausente ou corrompida ----
 
 const LIXO = [
   "{não é json",
@@ -255,7 +241,6 @@ it("preferência válida: etapa é por projeto e a escolha de painel é respeita
   expect(mesmo.body.dataset.rail).toBe("fixo");
   expect(mesmo.body.dataset.inspector).toBe("recolhido");
 
-  // Outro projeto não herda a etapa, mas os painéis são globais.
   const outro = monta({ storage: prefs(gravada), largura: LARGO, projeto: "p2" });
   expect(outro.state.get("stage")).toBe("materiais");
   outro.setStage("edicao");
@@ -271,13 +256,10 @@ it("navegar grava a etapa do projeto sem apagar os outros; passar de 30 derruba 
   expect(gravado.novo).toBe("revisao");
   expect(gravado.p0).toBeUndefined();
   expect(gravado.p1).toBe("edicao");
-  // Revisitar um projeto antigo o põe como o mais recente.
   const t2 = monta({ storage: prefs({ etapas: { a: "edicao", b: "edicao" }, paineis: {} }), projeto: "a" });
   t2.setStage("revisao");
   expect(Object.keys(t2.storage.json().etapas)).toEqual(["b", "a"]);
 });
-
-// ---- 4. Etapa inicial sem preferência ----
 
 it("sem cena, a primeira resposta mantém Materiais", async () => {
   const t = monta({});
@@ -331,7 +313,6 @@ it("quem navegou antes da primeira resposta fica onde foi", async () => {
 it("a troca de etapa do state.js (transcrição chegando na preparação) vence a decisão", async () => {
   const t = monta({});
   const palavras = [{ id: "w1", sourceId: "a", text: "oi", confidence: null, start: 0.1, end: 0.4 }];
-  // Aprovada: sozinha, a decisão levaria a Entrega.
   t.state.set("project", projeto({
     finalApprovedRevision: 3,
     preparation: { status: "running" },
@@ -367,8 +348,6 @@ it("decidir a etapa inicial não dispara fetch nem api", async () => {
   expect(t.state.get("stage")).toBe("edicao");
   expect(fetchMock).not.toHaveBeenCalled();
 });
-
-// ---- 5. Tablist por teclado ----
 
 it("tablist: setas e Home/End, foco na tab nova, aria-selected/tabIndex e aria-labelledby", () => {
   const t = monta({});
@@ -419,8 +398,6 @@ it("seta fora de uma tab não navega, mesmo com o body carregando data-stage", (
   expect(t.state.get("stage")).toBe("materiais");
 });
 
-// ---- 6. Painéis ----
-
 it("botões existem só onde o painel existe, com aria-expanded e data-* coerentes", () => {
   const t = monta({ largura: LARGO });
   const rail = t.document.getElementById("railToggle")!;
@@ -457,11 +434,9 @@ it("largura fixável: o clique alterna fixo e recolhido e grava a escolha", () =
   expect(t.body.dataset.inspector).toBe("fixo");
   expect(inspector.getAttribute("aria-expanded")).toBe("true");
   expect(t.storage.json().paineis.inspector).toBe("fixo");
-  // O rail começa recolhido por padrão e o clique o fixa.
   t.document.getElementById("railToggle")!.click();
   expect(t.body.dataset.rail).toBe("fixo");
   expect(t.storage.json().paineis).toEqual({ inspector: "fixo", rail: "fixo" });
-  // A escolha vale em outra etapa.
   t.setStage("revisao");
   expect(t.body.dataset.inspector).toBe("fixo");
 });
@@ -475,13 +450,11 @@ it("largura não fixável: o clique abre a gaveta e leva o foco; Esc fecha e dev
   expect(t.body.dataset.inspector).toBe("aberto");
   expect(botao.getAttribute("aria-expanded")).toBe("true");
   expect(t.document.activeElement).toBe(t.document.getElementById("inspector"));
-  // Gaveta não é escolha: nada é gravado.
   expect(t.storage.json()?.paineis ?? {}).toEqual({});
   t.document.dispatchEvent({ type: "keydown", key: "Escape" });
   expect(t.body.dataset.inspector).toBe("recolhido");
   expect(botao.getAttribute("aria-expanded")).toBe("false");
   expect(t.document.activeElement).toBe(botao);
-  // Clicar de novo no botão aberto também fecha.
   botao.click();
   botao.click();
   expect(t.body.dataset.inspector).toBe("recolhido");
@@ -500,7 +473,6 @@ it("Esc não fecha com dialog aberto nem com o evento já tratado", () => {
   expect(t.body.dataset.rail).toBe("aberto");
   t.document.dispatchEvent({ type: "keydown", key: "Escape" });
   expect(t.body.dataset.rail).toBe("recolhido");
-  // Outra tecla nunca fecha.
   t.document.getElementById("railToggle")!.click();
   t.document.dispatchEvent({ type: "keydown", key: "Enter" });
   expect(t.body.dataset.rail).toBe("aberto");
@@ -527,7 +499,6 @@ it("recolher com o foco dentro do painel devolve o foco ao botão", () => {
   const t = monta({ largura: 1400 });
   t.setStage("edicao");
   const botao = t.document.getElementById("inspectorToggle")!;
-  // Foco dentro do inspector: o painel que recolhe não deixa o foco escondido.
   t.document.getElementById("contexto")!.focus();
   botao.click();
   expect(t.body.dataset.inspector).toBe("recolhido");
@@ -545,7 +516,6 @@ it("o change da media recalcula: ganhar largura fixa o inspector, perder vira ga
   t.set(ESTREITO);
   expect(t.body.dataset.inspector).toBe("recolhido");
   expect(botao.getAttribute("aria-expanded")).toBe("false");
-  // Largura que fixa o rail não o abre: o padrão dele é recolhido.
   t.set(1100);
   expect(t.body.dataset.rail).toBe("recolhido");
 });
@@ -560,19 +530,15 @@ it("a largura que fixa é por etapa: a 1280 px o inspector fixa na Revisão e vi
   botao.click();
   expect(t.body.dataset.inspector).toBe("aberto");
   expect(t.document.activeElement).toBe(t.document.getElementById("inspector"));
-  // Na Revisão o clique recolhe/fixa e grava; na Edição, gaveta não grava.
   t.setStage("revisao");
   botao.click();
   expect(t.body.dataset.inspector).toBe("recolhido");
   expect(t.storage.json().paineis.inspector).toBe("recolhido");
-  // O limite da Revisão é 1024: abaixo disso vira gaveta também lá.
   t.set(1023);
   t.setStage("edicao");
   t.setStage("revisao");
   t.document.getElementById("inspectorToggle")!.click();
   expect(t.body.dataset.inspector).toBe("aberto");
-  // Ganhar largura para fixar fecha a gaveta e vale a escolha gravada (recolhido);
-  // o foco que estava nela volta ao botão, e estreitar de novo não a reabre.
   expect(t.document.activeElement).toBe(t.document.getElementById("inspector"));
   t.set(1400);
   expect(t.body.dataset.inspector).toBe("recolhido");
@@ -581,9 +547,6 @@ it("a largura que fixa é por etapa: a 1280 px o inspector fixa na Revisão e vi
   expect(t.body.dataset.inspector).toBe("recolhido");
 });
 
-// ---- 1 e 2. Player único e navegação sem API ----
-
-/** Monta os controladores reais sobre o body do studio.html, com o projeto já carregado. */
 async function carregado() {
   const document = installDom(BODY);
   const state = createState({});
@@ -680,11 +643,9 @@ it("navegar e abrir/fechar painel não chama a API nem o fetch", async () => {
     if (tab) setStage(tab.dataset.stage!);
   });
   state.set("project", projeto({ previewRevision: 3 }));
-  // Os controladores reais estão de pé: sem isto "zero chamadas" seria vácuo.
   expect(document.getElementById("reviewCard")).not.toBeNull();
   expect(document.querySelector(".seq-strip")).not.toBeNull();
   setStage(bancada.initialStage);
-  // A hidratação da waveform e a decisão inicial são do carregamento, não da navegação.
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
   const fetchMock = vi.mocked(fetch);
   api.call.mockClear();
@@ -715,8 +676,6 @@ it("navegar e abrir/fechar painel não chama a API nem o fetch", async () => {
   expect([...chamadas, ...api.call.mock.calls.map((call) => String(call[0])), ...fetchMock.mock.calls.map((call) => String(call[0]))]
     .filter((url) => proibidas.test(url))).toEqual([]);
 });
-
-// ---- Ajustes da revisão do PR 2 ----
 
 const SEM_MIDIA = { assembly: { fps: { num: 25, den: 1 }, sources: [], tracks: [] } };
 const espera = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -797,7 +756,6 @@ it("etapaDerivada: sem fontes é Materiais, mesmo havendo cenas", () => {
 
 it("duas abas sobre o mesmo storage: etapas de projetos diferentes e escolhas de painéis diferentes se somam", () => {
   const storage = fakeStorage();
-  // As duas leram a preferência vazia no boot; nenhuma relê depois por conta própria.
   const a = monta({ storage, largura: LARGO, projeto: "pA" });
   const b = monta({ storage, largura: LARGO, projeto: "pB" });
   const em = (t: typeof a, fn: () => void) => { vi.stubGlobal("document", t.document); fn(); };
@@ -813,15 +771,11 @@ it("duas abas sobre o mesmo storage: etapas de projetos diferentes e escolhas de
   expect(storage.json().paineis).toEqual({ rail: "fixo", inspector: "recolhido" });
   expect(storage.json().etapas).toEqual({ pA: "edicao", pB: "revisao" });
 
-  // A volta não apaga o que a outra gravou, nem uma nova etapa apaga as escolhas.
   em(a, () => a.setStage("revisao"));
   expect(storage.json().etapas).toEqual({ pA: "revisao", pB: "revisao" });
   expect(storage.json().paineis).toEqual({ rail: "fixo", inspector: "recolhido" });
 });
 
-// ---- Foco que sai da gaveta ----
-
-/** Gaveta aberta (largura não fixável) e o disparo manual de focusout, que o DOM falso não gera. */
 function gaveta(painel: "rail" | "inspector") {
   const t = monta({});
   t.setStage("edicao");
@@ -858,7 +812,6 @@ it.each(["inspector", "rail"] as const)("gaveta do %s: empilhada (position stati
   vi.stubGlobal("getComputedStyle", () => ({ position: "static" }));
   g.sai(g.t.tab("revisao"));
   expect(g.t.body.dataset[painel]).toBe("aberto");
-  // Fora do empilhado volta a fechar.
   vi.stubGlobal("getComputedStyle", () => ({ position: "fixed" }));
   g.sai(g.t.tab("revisao"));
   expect(g.t.body.dataset[painel]).toBe("recolhido");
@@ -870,8 +823,6 @@ it("focusout sem gaveta aberta não faz nada", () => {
   t.document.getElementById("inspector")!.dispatchEvent({ type: "focusout", relatedTarget: t.tab("revisao") } as never);
   expect(t.body.dataset.inspector).toBe("fixo");
 });
-
-// ---- Zoom da sequência ----
 
 const lerZoom = (storage: ReturnType<typeof fakeStorage>) => (JSON.parse(storage.raw() ?? "null") as { zoom?: number } | null)?.zoom;
 
@@ -886,13 +837,11 @@ it("zoom: gravado e lido; inválido vira ausente (a faixa abre em 1×); etapa e 
   expect(lida.zoom).toBe(4);
   expect(lida.etapas.get("p1")).toBe("revisao");
   expect(lida.paineis).toEqual({ rail: "recolhido" });
-  // Zoom inválido na escrita não troca o gravado.
   writePreferencia(storage, { zoom: 3 });
   writePreferencia(storage, { zoom: "8" as never });
   expect(readPreferencia(storage).zoom).toBe(4);
   writePreferencia(storage, { zoom: 8 });
   expect(readPreferencia(storage).zoom).toBe(8);
-  // Zoom inválido já no storage vira ausente.
   for (const ruim of [0, 3, -1, "2", null, 1.5]) {
     expect(readPreferencia(prefs({ etapas: {}, paineis: {}, zoom: ruim })).zoom, String(ruim)).toBeUndefined();
   }
@@ -908,7 +857,6 @@ it("mountBancada: o zoom gravado entra em zoomSequencia e cada mudança é grava
   const gravado = storage.json() as { etapas: Record<string, string>; paineis: Record<string, string> };
   expect(gravado.etapas.p1).toBe("edicao");
   expect(gravado.paineis).toEqual({ rail: "fixo" });
-  // Navegar entre etapas grava a etapa e mantém o zoom.
   t.setStage("revisao");
   t.setStage("edicao");
   expect(lerZoom(storage)).toBe(2);

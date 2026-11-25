@@ -12,12 +12,11 @@ import { validateAssembly } from "./validate.ts";
 
 const run = promisify(execFile);
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../..");
-// Mesmo critério do render.test.ts: o motor não é clonado no CI.
 const ENGINE = process.env.VE_PLUGIN_ROOT ?? join(REPO, "work", "video-agent-kit-plugin");
 const temMotor = await access(join(ENGINE, "mcp", "ve_tools", "render.py")).then(() => true, () => false);
 
 const CUTS = 40;
-const CUT_FRAMES = 15; // 0,5 s a 30 fps
+const CUT_FRAMES = 15;
 const SAMPLE_RATE = 16000;
 
 async function tone(dir: string, name: string, hz: number): Promise<string> {
@@ -50,7 +49,6 @@ it.skipIf(!temMotor)("muitos cortes de áudio: disco proporcional à timeline e 
     fps: { num: 30, den: 1 }, width: 160, height: 120, role: "speech" as const, included: true, name: `${id}.mp4`,
   });
   assembly.sources = [await source("low", low), await source("high", high)];
-  // Cortes contíguos alternando as fontes, cada um de um ponto diferente da fonte.
   const clips = Array.from({ length: CUTS }, (_, i) => ({
     id: `c${i}`, sceneId: "s", sourceId: i % 2 === 0 ? "low" : "high",
     sourceStartSeconds: (i * 0.7) % 20, startFrame: i * CUT_FRAMES, durationFrames: CUT_FRAMES,
@@ -69,10 +67,8 @@ it.skipIf(!temMotor)("muitos cortes de áudio: disco proporcional à timeline e 
     "--timeline", timeline, "--out", out, "--work", work, "--encoder", "libx264"],
   { cwd: work, env: { ...process.env, CLAUDE_PROJECT_DIR: work, VE_PLUGIN_ROOT: ENGINE }, maxBuffer: 64 * 1024 * 1024 });
 
-  // Um WAV estéreo 48 kHz de 16 bits da timeline inteira: 192 kB/s.
   const timelineSeconds = (CUTS * CUT_FRAMES) / 30;
   const fullBed = timelineSeconds * 48000 * 2 * 2;
-  // Antes: um WAV da timeline inteira por corte (40x). Agora a pista vira um só.
   expect(await bytesUnder(join(work, "audio_beds"))).toBeLessThan(4 * fullBed);
 
   const pcm = join(dir, "mix.pcm");
@@ -88,7 +84,6 @@ it.skipIf(!temMotor)("muitos cortes de áudio: disco proporcional à timeline e 
     }
     return re * re + im * im;
   };
-  // Miolo de cada corte (sem as bordas): o tom esperado domina, do primeiro ao último.
   for (let i = 0; i < CUTS; i++) {
     const start = Math.round((i * 0.5 + 0.1) * SAMPLE_RATE);
     const end = Math.round((i * 0.5 + 0.4) * SAMPLE_RATE);

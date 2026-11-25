@@ -1,6 +1,5 @@
 import { ProviderHttpError } from "../../../packages/triage/src/openai-retry.ts";
 
-/** A causa da falha visual deve aparecer sem ecoar corpo ou chave do provedor. */
 export function inspectFailure(error: unknown): { message: string; permanent: boolean } {
   const message = error instanceof Error ? error.message : "";
   if (/OPENAI_API_KEY/.test(message)) return { message: "visão: chave OpenAI ausente", permanent: true };

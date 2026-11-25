@@ -84,7 +84,6 @@ describe("OpenAiCompatClient", () => {
   });
 
   it("timeout cresce com o teto de tokens", async () => {
-    // 64k é 4× o orçamento de 16k: 1s de base vira 4s, senão a chamada morre cedo.
     const fetchImpl = ((_url: string, init: { signal: AbortSignal }) =>
       new Promise((_resolve, reject) => {
         init.signal.addEventListener("abort", () => reject(init.signal.reason));

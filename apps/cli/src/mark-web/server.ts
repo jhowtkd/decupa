@@ -14,7 +14,6 @@ export { parseRange } from "../http/media.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const BUCKETS_PER_SECOND = 200;
-/** Uma marcação de horas tem dezenas de milhares de números: 1 MiB sobra. */
 const MAX_TRUTH_BYTES = 1024 * 1024;
 
 function sendJson(res: ServerResponse, body: unknown, status = 200): void {
@@ -32,20 +31,11 @@ export interface MarkWebResult {
   outPath: string;
 }
 
-/**
- * Sobe o marcador web e resolve quando a página salvar.
- *
- * A página nunca recebe transcrição nem predição — só o vídeo e a forma de
- * onda, que são o sinal cru. Ver a onda é o que um editor sempre teve; ver a
- * resposta do alinhador é o que invalidaria a medição.
- */
 export async function runMarkWeb(opts: {
   input: string;
   outPath: string;
   port?: number;
   cacheDir?: string;
-  /** Avisa em que porta o bind caiu — com `port: 0` só o servidor sabe, e o
-   * retorno só resolve depois de a página salvar. */
   onListen?: (port: number) => void;
   env?: Record<string, string | undefined>;
   configDir?: string;
@@ -55,7 +45,6 @@ export async function runMarkWeb(opts: {
   const env = opts.env ?? process.env;
   const network = resolveHostConfig(hostConfig(env));
   assertSafeBind(network, Boolean(env.DECUPA_AUTH_PASSWORD));
-  // Mesma variável e mesmo env do app: o studio deriva o shell do page.html (script inline).
   const editorUi = editorUiFromEnv(env);
   const auth = await createAuthRuntime({ env, configDir: opts.configDir, network, now: opts.now, editorUi });
   const info = await probe(opts.input);
@@ -79,14 +68,10 @@ export async function runMarkWeb(opts: {
   };
 
   return new Promise<MarkWebResult>((resolvePromise, rejectPromise) => {
-    // `port: 0` pede porta efêmera: o portão de origem precisa da que o bind
-    // escolheu, e o listen abaixo atualiza isso antes de aceitar conexões.
     let boundPort = opts.port ?? 7777;
     const server = createServer((req, res) => {
       const handle = async (): Promise<void> => {
         if (!guardLocalRequest(req, res, boundPort, network)) return;
-        // Dentro do handle: `GET //` faz o `new URL` estourar, e fora do catch
-        // isso derrubava o marcador no meio da medição.
         let url: URL;
         try {
           url = new URL(req.url ?? "/", "http://localhost");
@@ -94,8 +79,6 @@ export async function runMarkWeb(opts: {
           sendJson(res, { error: "URL inválida" }, 400);
           return;
         }
-        // Mesmo portão do app limpar: bind em 127.0.0.1 protege da rede, não
-        // do navegador — e aqui o POST sobrescreve o truth-file da medição.
         if (req.method !== "GET" && !originAllowed(req.headers.origin, boundPort, network, req)) {
           sendJson(res, { error: "origem não permitida" }, 403);
           return;
@@ -129,8 +112,6 @@ export async function runMarkWeb(opts: {
           return;
         }
         if (url.pathname === "/truth" && req.method === "POST") {
-          // Passou do teto: para de guardar, mas drena até o fim — largar o
-          // stream no meio derruba o socket antes de o 413 sair.
           const declared = Number(req.headers["content-length"]);
           const chunks: Buffer[] = [];
           let size = 0;
@@ -167,9 +148,6 @@ export async function runMarkWeb(opts: {
             }, null, 2)}\n`,
             "utf8",
           );
-          // Só encerrar depois que a resposta saiu. E `close()` sozinho não
-          // basta: ele para de aceitar conexões novas mas deixa as keep-alive
-          // do navegador abertas, e o processo fica pendurado segurando a porta.
           res.once("finish", () => {
             server.close();
             server.closeAllConnections();

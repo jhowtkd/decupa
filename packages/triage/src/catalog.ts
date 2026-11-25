@@ -29,7 +29,6 @@ export interface EditCatalog {
   candidates: EditCandidate[];
   coveredUnitIds: string[];
   uncoveredUnitIds: string[];
-  /** Nunca inferido da lista vazia: falta de candidato não é fonte limpa. */
   sourceClean: false;
 }
 

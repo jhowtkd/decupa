@@ -20,8 +20,6 @@ const INDEX = {
   }],
 };
 
-// Pausa grande no meio da fala (0.3–1.4 = 1.1s), alinhada por palavra;
-// a segunda pausa (1.6–1.95 = 0.35s+) só é cortada pelo perfil direto.
 const TRANSCRIPT = {
   segments: [{
     words: [
@@ -42,7 +40,6 @@ function executor(): Executor {
         await writeFile(join(work, "out", "speech_index.json"), `${JSON.stringify(INDEX)}\n`);
         await writeFile(join(work, "transcript.json"), `${JSON.stringify(TRANSCRIPT)}\n`);
       }
-      // Render da amostra/prévia: materializa o mp4 no diretório de trabalho.
       if (!(await writeTimelineReference(call)) && work) {
         await copyFile(join(FIXTURES, "clip.mp4"), join(work, "reference.mp4"));
       }
@@ -117,7 +114,6 @@ it("controle de ritmo: comparar perfis, amostra, aplicar e desfazer (#66)", asyn
   stop = app.close;
   const base = `http://127.0.0.1:${app.port}`;
 
-  // Semeia: brief + análise + montagem com a fala toda.
   const opened = (await view(base)).project;
   await post(base, "/project/input", {
     baseRevision: opened.revision,
@@ -129,8 +125,6 @@ it("controle de ritmo: comparar perfis, amostra, aplicar e desfazer (#66)", asyn
   const analyzed = (await analyze.json() as { project: ProjectView }).project;
   const speechId = analyzed.analyses[0]!.speech[0]!.id;
   const sourceId = analyzed.assembly.sources[0]!.id;
-  // Montagem sem a compactação automática do tightenSpeechTake: take cru
-  // 0–2s, como uma montagem feita antes do alinhamento existir.
   await saveProject(dir, analyzed.revision, (current) => ({
     ...current,
     scenes: [{
@@ -144,7 +138,6 @@ it("controle de ritmo: comparar perfis, amostra, aplicar e desfazer (#66)", asyn
   }));
   const applied = (await view(base)).project;
 
-  // Perfis documentados e proposta determinística (sem chamada paga).
   const list = await view(base);
   expect(Object.keys(list.rhythmProfiles)).toEqual(["natural", "direto"]);
   const proposed = await post(base, "/project/rhythm-proposal", {
@@ -157,11 +150,9 @@ it("controle de ritmo: comparar perfis, amostra, aplicar e desfazer (#66)", asyn
   expect(proposal.unaligned).toEqual([]);
   expect(proposal.takes[0]!.pauses.length).toBeGreaterThan(0);
   expect(proposal.afterSeconds).toBeLessThan(proposal.beforeSeconds);
-  // Propor não muda a montagem.
   expect(withProposal.project.revision).toBe(applied.revision);
   expect(withProposal.project.assembly.rhythmProfile).toBeUndefined();
 
-  // Amostra auditável: mesmo trecho, antes e depois, servido como mídia.
   expect(proposal.sample).not.toBeNull();
   for (const which of ["antes", "depois"]) {
     const sample = await fetch(`${base}/project/rhythm-sample/${proposal.id}/${which}`);
@@ -170,7 +161,6 @@ it("controle de ritmo: comparar perfis, amostra, aplicar e desfazer (#66)", asyn
     expect((await sample.arrayBuffer()).byteLength).toBeGreaterThan(0);
   }
 
-  // Aceitar aplica a camada de ritmo e invalida prévia/aprovação.
   const accepted = await post(base, "/project/rhythm-accept", {
     baseRevision: applied.revision, proposalId: proposal.id,
   });
@@ -185,7 +175,6 @@ it("controle de ritmo: comparar perfis, amostra, aplicar e desfazer (#66)", asyn
   expect(take.rhythm!.profile).toBe("direto");
   expect(take.removed.length).toBeGreaterThan(0);
 
-  // Desfazer restaura takes e montagem pelo mecanismo de revisão.
   expect(after.undoRevision).not.toBeNull();
   const undone = await post(base, "/project/undo", {
     baseRevision: after.project.revision, revision: after.undoRevision,
@@ -197,7 +186,6 @@ it("controle de ritmo: comparar perfis, amostra, aplicar e desfazer (#66)", asyn
   expect(restoredTake.removed).toEqual([]);
   expect(restored.project.assembly.rhythmProfile).toBeNull();
 
-  // Rejeitar dispensa a proposta sem tocar a montagem.
   const reposted = await post(base, "/project/rhythm-proposal", {
     baseRevision: restored.project.revision, profileId: "natural",
   });

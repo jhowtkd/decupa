@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 
-// Arquivo separado: o mock não pode vazar para routes.test.ts.
 const hashes = vi.hoisted(() => ({ n: 0 }));
 vi.mock("@decupa/media", async () => {
   const real = await vi.importActual<typeof import("@decupa/media")>("@decupa/media");
@@ -27,7 +26,6 @@ afterEach(async () => {
 
 it("não refaz o sha256 a cada Range e responde 409 quando a referência muda", async () => {
   const dir = await mkdtemp(join(tmpdir(), "template-hash-"));
-  // Cópia: o teste troca o arquivo, e a fixture compartilhada não pode mudar.
   await copyFile(join(FIXTURES, "clip.mp4"), join(dir, "clip.mp4"));
   const clip = await realpath(join(dir, "clip.mp4"));
   let port = 0;
@@ -67,7 +65,6 @@ it("não refaz o sha256 a cada Range e responde 409 quando a referência muda", 
     expect(res.status).toBe(206);
     await res.arrayBuffer();
   }
-  // Memo de tamanho+mtime: o primeiro GET hasheia, os Range seguintes não.
   expect(hashes.n).toBe(afterCreate + 1);
 
   await writeFile(clip, Buffer.from("referencia trocada"));

@@ -7,18 +7,10 @@ import type { AssemblyTextProvider } from "./provider.ts";
 import { isRestrictedSddlAcl, parseIcaclsSaveOutput, parseWhoamiUserSid, resolveSddlSid } from "./windows-acl.ts";
 
 export type Credentials = {
-  /** Chave do Jev (TypeSafe). Independente da chave da OpenAI. */
   typesafeApiKey?: string;
-  /** Equivale a DECUPA_TYPESAFE=1 persistido neste usuário. */
   typesafe?: boolean;
-  /** Única chave de IA de texto e imagem (e do texto da Montagem). */
   openaiApiKey?: string;
   assemblyTextProvider?: AssemblyTextProvider;
-  /**
-   * O arquivo veio da versão com Z.ai, Gemini, MiniMax ou endpoint próprio
-   * (preset, apiKey, baseUrl, model, visualProvider). Só marca o fato: nada
-   * desses campos é lido, enviado ou regravado.
-   */
   legacyProvider?: true;
 };
 
@@ -48,7 +40,6 @@ export async function readWindowsAcl(path: string, execute: WindowsCommandRunner
     try {
       return parseIcaclsSaveOutput(saved);
     } catch (error) {
-      // A SDDL não tem segredo; o trecho evita depurar o formato às cegas.
       const sample = JSON.stringify(saved.subarray(0, 240).toString("latin1"));
       throw new Error(`ACL do Windows não interpretável: ${sample}`, { cause: error });
     }
@@ -57,10 +48,6 @@ export async function readWindowsAcl(path: string, execute: WindowsCommandRunner
   }
 }
 
-/**
- * ACLs do Windows não são reduzidas por chmod. O arquivo já existe vazio para
- * que nenhuma chave atravesse a janela entre criação e restrição.
- */
 export async function restrictWindowsCredentials(path: string, execute: WindowsCommandRunner = runWindowsCommand): Promise<void> {
   const { stdout: whoami } = await execute("whoami.exe", ["/user", "/fo", "csv", "/nh"], WINDOWS_COMMAND_OPTIONS);
   const sid = parseWhoamiUserSid(whoami);
@@ -69,8 +56,6 @@ export async function restrictWindowsCredentials(path: string, execute: WindowsC
 
   let acl = await readWindowsAcl(path, execute);
   if (!isRestrictedSddlAcl(acl, sid)) {
-    // /grant:r troca a concessão do SID informado, mas não remove outras
-    // entradas explícitas. A SDDL fornece os SIDs sem depender do idioma.
     const removed = new Set<string>();
     const removals = acl.entries.map(entry => {
       const entrySid = resolveSddlSid(entry, sid);
@@ -116,8 +101,6 @@ export async function readCredentials(dir: string): Promise<Credentials | null> 
     throw new Error("credentials do Decupa ilegíveis");
   }
   const rec = parsed as Record<string, unknown>;
-  // Arquivo antigo não derruba a abertura: os campos de outro provedor são
-  // ignorados e a chave antiga jamais vira chave da OpenAI.
   const out: Credentials = {};
   if (["preset", "apiKey", "baseUrl", "model", "visualProvider"].some((field) => field in rec)) out.legacyProvider = true;
   if (typeof rec.typesafeApiKey === "string" && rec.typesafeApiKey.length > 0) {
@@ -134,7 +117,6 @@ export async function writeCredentials(dir: string, creds: Credentials,
   const path = credentialsPath(dir);
   await mkdir(join(resolve(dir), ".decupa"), { recursive: true });
   const previous = await readCredentials(dir).catch(() => null);
-  // Só os campos atuais voltam ao disco: o que era de outro provedor some na próxima gravação.
   const body: Credentials = {};
   const typesafeApiKey = opts.removeKeys?.includes("typesafeApiKey") ? undefined : creds.typesafeApiKey ?? previous?.typesafeApiKey;
   if (typesafeApiKey) body.typesafeApiKey = typesafeApiKey;
@@ -145,7 +127,6 @@ export async function writeCredentials(dir: string, creds: Credentials,
   const assemblyTextProvider = creds.assemblyTextProvider ?? previous?.assemblyTextProvider;
   if (assemblyTextProvider) body.assemblyTextProvider = assemblyTextProvider;
   if (process.platform === "win32") {
-    // Cria somente arquivo vazio; restringe antes de truncar/gravar uma chave.
     const empty = await open(path, "a");
     await empty.close();
     try {

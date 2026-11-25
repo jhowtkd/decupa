@@ -13,7 +13,6 @@ export async function cleanupFixture(supported = true, extra?: { fetchImpl?: typ
   const dir = await mkdtemp(join(tmpdir(), "decupa-fillers-")), video = join(dir, "video.mp4"), engine = join(dir, "engine");
   await writeFile(video, "fake video");
   const configDir = join(dir, "project-config"); await mkdir(configDir);
-  // A configuração da Limpeza é a do cwd; a sessão e o diário ficam no workDir.
   vi.spyOn(process, "cwd").mockReturnValue(configDir);
   const source = await stat(video);
   await writeFile(sourceManifestPath(dir), JSON.stringify({ path: video, size: source.size, mtimeMs: source.mtimeMs }));

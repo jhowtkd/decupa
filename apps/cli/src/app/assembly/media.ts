@@ -10,20 +10,11 @@ import type { Source } from "./types.ts";
 export type MediaOpts = {
   signal?: AbortSignal;
   onCacheMetric?: (metric: CacheMetric) => void;
-  /** Perfil já comprovado: reutiliza o encoder sem redetectar hardware na fila. */
   profile?: HardwareProfile;
-  /**
-   * Sem `profile`, usa o perfil comprovado do projeto (mesma prova e mesmo
-   * cache `hardware-proof/` do render da prévia). Desligado, o proxy segue
-   * em software, como antes.
-   */
   detectHardware?: boolean;
 };
 
-/** Bitrate do proxy de hardware: 960px de largura não precisa dos 8M do render. */
 const PROXY_HW_BITRATE = "4M";
-// Identity of the reusable playback contract. Encoders may fall back to software;
-// the cache promises compatible playback, not identical encoded bytes.
 const PROXY_CONFIG_KEY = cacheConfigKey({
   version: "proxy-playback-v1", width: 960, video: "h264", pixelFormat: "yuv420p", audio: "aac",
   hardwareBitrate: PROXY_HW_BITRATE, softwareEncoder: "libx264", faststart: true,
@@ -41,12 +32,6 @@ export function thumbnailPath(dir: string, sha256: string): string {
   return join(playbackDir(dir, sha256), "thumb.jpg");
 }
 
-/**
- * Confere que a fonte registrada continua a mesma: caminho rápido por
- * tamanho+mtime, caminho lento por hash quando as sentinelas faltam
- * (dados antigos) ou divergem. Troca no mesmo caminho nunca passa em
- * silêncio — pede reanálise ou relink.
- */
 export async function verifySourceIdentity(source: Source): Promise<void> {
   let current: { size: number; mtimeMs: number };
   try {
@@ -68,7 +53,6 @@ export async function verifySourceIdentity(source: Source): Promise<void> {
   }
 }
 
-/** Diferença máxima entre o proxy de reprodução e a fonte, em segundos. */
 export const PROXY_DURATION_TOLERANCE_SECONDS = 1;
 
 async function proxyIsValid(path: string, source: Source): Promise<boolean> {
@@ -76,17 +60,12 @@ async function proxyIsValid(path: string, source: Source): Promise<boolean> {
     const info = await probe(path);
     if (!info.hasVideo && !info.hasAudio) return false;
     const duration = info.durationMs / 1000;
-    // Folga absoluta: 3% de uma fonte de 1 h aceitava um proxy 108 s mais curto.
     return Math.abs(duration - source.durationSeconds) <= PROXY_DURATION_TOLERANCE_SECONDS;
   } catch {
     return false;
   }
 }
 
-/**
- * Proxy no perfil pedido; se o encode de hardware falhar ou sair inválido,
- * refaz em software — o proxy nunca fica indisponível por causa do hardware.
- */
 async function buildProxy(
   source: Source,
   dir: string,
@@ -172,7 +151,6 @@ async function buildThumbnail(
   return thumbnailPath(dir, source.sha256);
 }
 
-/** Miniatura independente do proxy; arquivos parciais nunca entram no cache. */
 export async function ensureThumbnail(
   source: Source,
   dir: string,
@@ -196,13 +174,11 @@ export async function ensureThumbnail(
     signal?.throwIfAborted();
     const ready = await cachedThumbnail();
     if (ready) return ready;
-    // Extração direta: uma miniatura não precisa transcodificar o vídeo inteiro.
     await mkdir(playbackDir(dir, source.sha256), { recursive: true });
     return buildThumbnail(source, dir, source.path, exec, { ...opts, signal });
   }, { key: thumbnailPath(dir, source.sha256), signal: opts.signal });
 }
 
-/** Proxy H.264/AAC validado por probe; exportação continua usando o original. */
 export async function ensurePlayback(
   source: Source,
   dir: string,
@@ -217,11 +193,9 @@ export async function ensurePlayback(
   try {
     await verifySourceIdentity(source);
     opts.signal?.throwIfAborted();
-    // Cache validado responde mesmo enquanto um render ocupa mediaWork.
     firstCheckHit = await proxyIsValid(proxy, source);
     if (firstCheckHit) videoPath = proxy;
     else {
-      // Detect outside the non-reentrant media slot, as before.
       let profile = opts.profile;
       if (profile == null && opts.detectHardware && source.hasVideo) {
         profile = await detectHardwareProfile(source.path, join(dir, "hardware-proof"), exec, { signal: opts.signal });
@@ -239,6 +213,5 @@ export async function ensurePlayback(
     emitCacheMetric(opts.onCacheMetric, { stage: "proxy", sha256: source.sha256, configKey: PROXY_CONFIG_KEY,
       outcome, durationMs: Math.max(0, performance.now() - (built ? buildStarted : started)) });
   }
-  // Thumbnail failures do not turn a successfully built proxy into an error.
   return { videoPath, thumbnailPath: await ensureThumbnail(source, dir, exec, opts) };
 }

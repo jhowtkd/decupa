@@ -1,5 +1,3 @@
-// Materiais do studio no DOM falso: a fila desenhada no rail, o modo local
-// (POST project/import) e os transportes do modo equipe com cliente falso.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createState } from "./state.js";
 import { uploadFingerprint } from "./media-upload.js";
@@ -36,7 +34,6 @@ function storage() {
   };
 }
 
-/** Cliente de envio falso, no formato de ResumableMediaUpload. */
 function envioFalso() {
   const clientes: Array<{
     opcoes: unknown; start: ReturnType<typeof vi.fn>; pause: ReturnType<typeof vi.fn>; cancel: ReturnType<typeof vi.fn>;
@@ -51,7 +48,6 @@ function envioFalso() {
       resolver: undefined as undefined | ((v: unknown) => void),
       rejeitar: undefined as undefined | ((e: unknown) => void),
       start: vi.fn(() => new Promise((resolve, reject) => { cliente.resolver = resolve; cliente.rejeitar = reject; })),
-      // Como o cliente real: pausar aborta o envio em voo com UploadPausedError.
       pause: vi.fn(() => cliente.rejeitar?.(Object.assign(new Error("envio pausado"), { name: "UploadPausedError" }))),
       cancel: vi.fn(async () => {}),
       readSaved: vi.fn((alvo: File) => salvos.get(uploadFingerprint(alvo)) ?? null),
@@ -142,7 +138,6 @@ it("modo local: POST project/import com baseRevision, nome e x-file-size", async
   expect(init.method).toBe("POST");
   expect(init.headers["x-file-size"]).toBe("12");
   expect(init.body).toBe(arq);
-  // Em voo no local: só "remover" (o POST pode ser abortado), e o bootstrap segura as edições.
   expect(init.signal).toBeInstanceOf(AbortSignal);
   expect(lis(document)[0]!.querySelectorAll("button").map((b) => b.dataset.acao)).toEqual(["remover"]);
   expect(onAtividade).toHaveBeenLastCalledWith({ importando: true, rotulo: "Enviando 1/1 · meu clipe.mp4…" });
@@ -182,7 +177,6 @@ it("modo local: dois 409 seguidos viram erro (uma tentativa só)", async () => {
   expect(item.mensagem).toBe("O projeto mudou durante o envio. Tente de novo.");
 });
 
-/** fetch que fica pendente até o abort do `signal`, como o POST de um arquivo grande. */
 function fetchPendente() {
   const sinais: AbortSignal[] = [];
   const fetchImpl = vi.fn((_url: string, init: { signal: AbortSignal }) => new Promise((_resolve, reject) => {
@@ -230,7 +224,6 @@ describe("Reserva perdida", () => {
     const { document, mat, api } = montar({ fetchImpl, onConflitoDeReserva });
     mat.adicionar([arquivo("a.mp4"), arquivo("b.mp4", 11)]);
     await flush();
-    // Sem repetir o arquivo inteiro e sem reconciliar como um 409 de revisão.
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(api.call).not.toHaveBeenCalled();
     expect(onConflitoDeReserva).toHaveBeenCalledTimes(1);
@@ -241,7 +234,6 @@ describe("Reserva perdida", () => {
     expect(visao.resumo).toContain(RESERVA_PERDIDA);
     expect(document.getElementById("filaResumo")!.textContent).toContain(RESERVA_PERDIDA);
     expect(lis(document)[0]!.querySelector(".fila-msg")!.textContent).toBe(RESERVA_PERDIDA);
-    // Retomar: o primeiro volta a enviar, e o segundo continua esperando.
     document.getElementById("filaPausar")!.click();
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     expect(onConflitoDeReserva).toHaveBeenCalledTimes(1);
@@ -260,13 +252,11 @@ describe("Reserva perdida", () => {
     expect(visao.itens.map((item) => item.estado)).toEqual(["pausado", "aguardando"]);
     expect(visao.itens[0]!.texto).toBe("Pausado · falta adicionar ao projeto");
     expect(visao.pausado).toBe(true);
-    // O segundo não subiu: a fila parou.
     expect(envio.clientes).toHaveLength(1);
     document.getElementById("filaPausar")!.click();
     await flush();
     expect(api.call).toHaveBeenCalledTimes(2);
     expect(JSON.parse((api.call.mock.calls[1]![1] as { body: string }).body).mediaId).toBe(sha(8));
-    // O item concluído não foi reenviado: o cliente 0 é o único que fez start do primeiro arquivo.
     expect(envio.clientes[0]!.start).toHaveBeenCalledTimes(1);
     expect(mat.fila.instantanea().itens[0]!.estado).toBe("pronto");
     expect(envio.clientes).toHaveLength(2);
@@ -301,7 +291,6 @@ it("equipe: remover durante o POST de criação apaga a sessão e a impressão d
   const chamadas: Array<{ url: string; metodo: string }> = [];
   let criacao: (valor: unknown) => void = () => {};
   const { document, mat } = montar({ teamMode: true, store });
-  // installDom (dentro de montar) troca o fetch global: o falso entra depois.
   vi.stubGlobal("fetch", vi.fn((url: string, init?: { method?: string }) => {
     chamadas.push({ url, metodo: init?.method ?? "GET" });
     if (url === "/api/uploads" && init?.method === "POST") {
@@ -318,7 +307,6 @@ it("equipe: remover durante o POST de criação apaga a sessão e a impressão d
   lis(document)[0]!.querySelector('button[data-acao="remover"]')!.click();
   await flush();
   expect(lis(document)).toHaveLength(0);
-  // Só agora o servidor responde, com a sessão já criada.
   criacao(undefined);
   await flush();
   await flush();
@@ -367,13 +355,11 @@ it("equipe: selecionar de novo durante o cancelamento preserva Pausar e a retoma
   mat.adicionar([arq]);
   lis(document)[0]!.querySelector('button[data-acao="remover"]')!.click();
   mat.adicionar([arq]);
-  // A identidade continua ocupada enquanto o POST antigo ainda não respondeu.
   expect(criacoes).toHaveLength(1);
   expect(lis(document)[0]!.dataset.estado).toBe("aguardando");
   criacoes[0]!(respostaOk({ id: "antigo", offset: 0, tamanhoParte: 5 }, 201));
   await flush();
   expect(removidos).toEqual(["/api/uploads/antigo"]);
-  // Nem a resposta de criação basta: a exclusão também precisa terminar.
   expect(criacoes).toHaveLength(1);
   terminarLimpeza();
   await flush();
@@ -390,7 +376,6 @@ it("equipe: selecionar de novo durante o cancelamento preserva Pausar e a retoma
   expect(salvo()?.id).toBe("novo");
   document.getElementById("filaPausar")!.click();
   await flush();
-  // Retomar consulta a sessão nova, sem criar outro envio.
   expect(criacoes).toHaveLength(2);
   expect(sinais).toHaveLength(2);
   expect(sinais[1]!.aborted).toBe(false);
@@ -416,7 +401,6 @@ it("equipe: o botão Pausar chama o pausar do cliente de envio e o clique em Rem
   const remover = lis(document)[0]!.querySelector('button[data-acao="remover"]')!;
   remover.click();
   await flush();
-  // Pausado, o cliente em voo já saiu do mapa: o cancelamento usa um cliente novo.
   expect(envio.clientes.reduce((n, c) => n + c.cancel.mock.calls.length, 0)).toBe(1);
   expect(lis(document)).toHaveLength(0);
   expect(document.getElementById("filaMateriais")!.hidden).toBe(true);

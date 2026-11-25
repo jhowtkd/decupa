@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-/**
- * Prova de intercâmbio: gera fontes sintéticas, assembly, OTIO e tenta o MP4
- * da mesma revisão. Reexecutável — cada corrida usa um diretório novo.
- */
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { isAbsolute, dirname, join, resolve } from "node:path";
@@ -140,11 +136,6 @@ async function tryRender(valid: Assembly, dir: string) {
   }
 }
 
-/**
- * Decodifica o MP4 em 1px RGB por frame: a prova falha automaticamente se
- * o total de frames ou o primeiro frame azul divergir do esperado. Pega
- * fronteira de composição errada mesmo quando o render "conclui".
- */
 async function assertFrames(mp4: string, expectedFrames: number, expectedFirstBlue: number) {
   const proc = await run("ffmpeg", [
     "-v", "error", "-i", mp4,

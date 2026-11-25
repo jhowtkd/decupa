@@ -1,0 +1,21 @@
+{
+  "apps/cli/src/app/assembly/editor/cobertura.js": 1,
+  "apps/cli/src/app/assembly/editor/contexto.js": 3,
+  "apps/cli/src/app/assembly/editor/montage.js": 4,
+  "apps/cli/src/app/assembly/editor/playback.js": 8,
+  "apps/cli/src/app/assembly/editor/progress.js": 1,
+  "apps/cli/src/app/assembly/editor/rail.js": 6,
+  "apps/cli/src/app/assembly/editor/sequencia.js": 9,
+  "apps/cli/src/app/assembly/editor/studio-busca.js": 1,
+  "apps/cli/src/app/assembly/editor/studio-fila.js": 2,
+  "apps/cli/src/app/assembly/editor/studio-renomear.js": 1,
+  "apps/cli/src/app/assembly/editor/studio-revisao.js": 1,
+  "apps/cli/src/app/assembly/editor/texto.js": 12,
+  "apps/cli/src/app/assembly/page.js": 3,
+  "apps/cli/src/app/edit-reservation-ui.js": 2,
+  "apps/cli/src/app/hub/batch.js": 2,
+  "apps/cli/src/app/hub/gaveta.js": 1,
+  "apps/cli/src/app/keeplist.js": 7,
+  "apps/cli/src/app/project-path.js": 2,
+  "scripts/setup.mjs": 3
+}

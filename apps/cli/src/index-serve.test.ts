@@ -25,7 +25,7 @@ async function waitForHealth(port: number, output: string[]): Promise<void> {
     try {
       const response = await fetch(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(500) });
       if (response.status === 200) return;
-    } catch { /* o processo ainda está subindo */ }
+    } catch {}
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   throw new Error(`serve não subiu; saída:\n${output.join("")}`);
@@ -46,8 +46,6 @@ it("decupa serve sobe a Raiz sem abrir Projeto inicial", async () => {
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
-  // Registrado já no spawn: se o processo sair antes do healthcheck (porta tomada,
-  // erro de subida), a limpeza não fica esperando um evento que já passou.
   const closed = new Promise<void>(resolve => child.once("close", () => resolve()));
   child.stdout.on("data", chunk => output.push(String(chunk)));
   child.stderr.on("data", chunk => output.push(String(chunk)));

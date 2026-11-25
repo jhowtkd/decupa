@@ -28,8 +28,6 @@ async function fixture() {
   return { dir, indexPath, videoPath };
 }
 
-// O runTriage lê a chave da OpenAI do ambiente quando ninguém passa uma — sem o
-// stub, a suíte dependeria de OPENAI_API_KEY existir no shell que roda os testes.
 beforeEach(() => {
   vi.stubEnv("OPENAI_API_KEY", "test");
 });
@@ -125,7 +123,6 @@ describe("runTriage", () => {
   it("não aplica alegação que não confere, e mantém as unidades", async () => {
     const { dir, indexPath, videoPath } = await fixture();
     const model = new FakeTriageModel([
-      // u003 está num topic_run: não pode ser aparte
       { unit_ids: ["u003"], reason: "aside", restated_by: null, note: "chute", source: "model" },
     ]);
     const out = await runTriage({ indexPath, videoPath, outDir: dir, model });
@@ -171,12 +168,10 @@ describe("runTriage", () => {
     await runTriage({ indexPath, videoPath, outDir: dir, model: model1, targetSeconds: 18 });
     expect(model1.calls.filter((c) => c.kind === "density")).toHaveLength(1);
 
-    // Alvo diferente: deve invalidar a densidade e consultar o modelo novamente
     const model2 = new FakeTriageModel([], [{ unit_ids: ["u004"], note: "aparte", rank: 1 }]);
     await runTriage({ indexPath, videoPath, outDir: dir, model: model2, targetSeconds: 15 });
     expect(model2.calls.filter((c) => c.kind === "density")).toHaveLength(1);
 
-    // Mesmo alvo: deve bater no cache sem chamar o modelo
     const model3 = new FakeTriageModel([], [{ unit_ids: ["u004"], note: "aparte", rank: 1 }]);
     await runTriage({ indexPath, videoPath, outDir: dir, model: model3, targetSeconds: 15 });
     expect(model3.calls.filter((c) => c.kind === "density")).toHaveLength(0);
@@ -276,8 +271,6 @@ describe("runTriage", () => {
   });
 
   it("a triagem vai sempre para a OpenAI no Luna, com fotogramas e a chave da OpenAI, mesmo com opt-in do Sol na Montagem", async () => {
-    // Sem `model` injetado: runTriage monta o OpenAiTriageModel de verdade, o mesmo caminho
-    // de produção. O Sol é só do texto da Montagem e nunca da triagem da Limpeza.
     const { dir, indexPath, videoPath } = await fixture();
     const stored = { openaiApiKey: "openai-secret" };
     const calls: { url: string; auth: string | null; model: string; kinds: string[] }[] = [];
@@ -293,11 +286,11 @@ describe("runTriage", () => {
       fetchImpl,
       triageFrames: async () => ({ dataUrls: ["data:image/jpeg;base64,AAAA"], everySeconds: 5 }),
     });
-    expect(out.keepList).toBe("u001-u005"); // claims/candidates vazios: nada é descartado pelo modelo.
+    expect(out.keepList).toBe("u001-u005");
     expect(calls.length).toBeGreaterThan(0);
     for (const call of calls) {
       expect(call.url).toBe("https://api.openai.com/v1/chat/completions");
-      expect(call.auth).toBe("Bearer outra-chave-do-ambiente"); // a chave do ambiente tem prioridade sobre a salva
+      expect(call.auth).toBe("Bearer outra-chave-do-ambiente");
       expect(call.model).toBe("gpt-6-luna");
       expect(call.kinds).toContain("image_url");
       expect(call.kinds).not.toContain("video_url");
@@ -809,7 +802,6 @@ describe("ensureLightVideo", () => {
     const outDir = join(dirname(big), "out");
     mkdirSync(outDir, { recursive: true });
     writeFileSync(join(outDir, "triage-proxy.mp4"), "x");
-    // Sidecar provando que este proxy veio deste vídeo.
     writeFileSync(sidecarPath(outDir), `${sha256File(big)}\n`);
     const transcode = vi.fn();
     expect(await ensureLightVideo(big, outDir, { transcode })).toContain("triage-proxy.mp4");
@@ -818,7 +810,6 @@ describe("ensureLightVideo", () => {
 
   it("re-transcodifica quando o proxy existe mas veio de outro vídeo", async () => {
     const big = mk(20);
-    // Buffer de zeros seria byte-idêntico ao mk acima; conteúdo distinto dá sha distinto.
     const other = join(dirname(big), "outro.mp4");
     writeFileSync(other, Buffer.alloc(Math.round(20 * 1024 * 1024), 1));
     const outDir = join(dirname(big), "out");

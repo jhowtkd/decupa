@@ -1,34 +1,13 @@
-// Legenda do studio (DECUPA_EDITOR_UI=studio). O <track> entra no
-// #previewPlayer único e acompanha a revisão do vídeo carregado (data-rev),
-// nunca a revisão atual: uma prévia antiga leva a legenda dela ou fica sem
-// track, com o motivo na linha sob o monitor. O player não é recriado e o src
-// não é tocado. A faixa recebe os cues da revisão atual pela chave
-// "legendasFaixa" do estado. Tudo vem de GET project/subtitles, o mesmo
-// gerador da exportação; nada aqui processa nem cobra.
 import { projectHeaders, projectPath } from "../project-path.js";
-// Texto (b) do plano: o monitor confere a legenda, o MP4 sai sem ela. A frase
-// mora em rail.js, a mesma do diálogo de formato e da Entrega.
 import { LEGENDA_FORA_DO_MP4 } from "./rail.js";
 
-/**
- * O que muda a legenda sem mudar a revisão (pura): a correção que termina de
- * alinhar em segundo plano e a análise refeita de uma fonte (gravadas sem
- * subir a revisão) trocam as palavras na mesma revisão.
- */
 export function assinaturaLegenda(project) {
   return project.revision + ":" + (project.corrections || []).map((item) => item.id + "=" + item.status).join(",")
     + "|" + (project.analyses || []).map((item) => item.sourceId + ":" + item.key + ":" + item.wordsStatus).join(",");
 }
 
-/** Motivo da entrega para revisão sem fala (o mesmo texto de subtitleRecord). */
 const SEM_FALA = "sem falas retidas na montagem";
 
-/**
- * Resposta de GET project/subtitles/<rev>/json → resultado (pura).
- * `pronto` traz vttSha e cues; `sem-fala` é a revisão sem fala retida (como
- * a entrega registra); `indisponivel` é o gerador que falhou, com o motivo;
- * `sem-revisao` é a revisão sem como gerar a legenda.
- */
 export function resultadoDaResposta(status, body) {
   if (status === 200 && body?.legendas?.status === "pronto") {
     return { estado: "pronto", origem: body.origem, vttSha: body.legendas.vttSha, cues: Array.isArray(body.cues) ? body.cues : [] };
@@ -41,10 +20,6 @@ export function resultadoDaResposta(status, body) {
   return { estado: "erro", motivo: body?.error || "erro " + status, cues: [] };
 }
 
-/**
- * Linha sob o monitor (pura): de que revisão é a legenda do vídeo carregado,
- * ou por que ele está sem legenda. Sem prévia no player, some.
- */
 export function linhaDoMonitor({ videoRev, atual, resultado }) {
   if (videoRev == null) return { hidden: true, tom: "", texto: "" };
   const v = "v" + videoRev;
@@ -59,18 +34,11 @@ export function linhaDoMonitor({ videoRev, atual, resultado }) {
   return { hidden: false, tom: "sem", texto: "Sem legenda no monitor para a " + v + exibida + ": " + resultado.motivo + "." };
 }
 
-/** O <track> que este módulo pôs no player (só um por vez). */
 function trackDo(el) {
   return el.querySelector("track[data-legenda]");
 }
 
-/**
- * Liga o track ao player e a faixa ao estado. `player.el()` é o
- * #previewPlayer único. Devolve `sincronizar` para quem precisa forçar.
- */
 export function mountLegendas({ state, player, fetchFn = (url, init) => fetch(url, init) }) {
-  // Por revisão: o pedido e, enquanto ela é a atual, a assinatura com que foi
-  // feito. Revisão passada não muda mais: o que veio quando era atual vale.
   const cache = new Map();
   function buscar(revision) {
     const p = state.get("project");
@@ -87,9 +55,7 @@ export function mountLegendas({ state, player, fetchFn = (url, init) => fetch(ur
       }
     })();
     cache.set(revision, { assinatura: atual, pedido });
-    // Erro de rede não fica guardado: o próximo aviso tenta de novo.
     void pedido.then((resultado) => { if (resultado.estado === "erro" && cache.get(revision)?.pedido === pedido) cache.delete(revision); });
-    // Guarda poucas revisões: a atual, a da prévia e alguma recém-passada.
     while (cache.size > 6) cache.delete(cache.keys().next().value);
     return pedido;
   }
@@ -103,7 +69,6 @@ export function mountLegendas({ state, player, fetchFn = (url, init) => fetch(ur
     el.textContent = view.texto;
   }
 
-  /** Troca o track só quando a revisão ou o conteúdo mudam; nunca toca no src do vídeo. */
   function colocarTrack(el, alvo) {
     const atual = trackDo(el);
     if (atual && alvo && atual.dataset.legenda === String(alvo.revision) && atual.dataset.sha === alvo.vttSha) return;
@@ -123,8 +88,6 @@ export function mountLegendas({ state, player, fetchFn = (url, init) => fetch(ur
       pintar(linhaDoMonitor({ videoRev: alvo.revision, atual: state.get("project")?.revision, resultado: { estado: "erro" } }));
     });
     el.append(track);
-    // O track recém-posto começa desligado: mostra (a pessoa ainda pode
-    // desligar pelo botão de legendas do player).
     if (track.track) track.track.mode = "showing";
   }
 
@@ -143,7 +106,6 @@ export function mountLegendas({ state, player, fetchFn = (url, init) => fetch(ur
     }
     const posto = trackDo(el);
     if (!posto || posto.dataset.legenda !== String(videoRev)) {
-      // Vídeo novo: a legenda do anterior sai já, antes da resposta.
       colocarTrack(el, null);
       pintar(linhaDoMonitor({ videoRev, atual: p.revision, resultado: { estado: "carregando" } }));
     }
@@ -168,8 +130,6 @@ export function mountLegendas({ state, player, fetchFn = (url, init) => fetch(ur
     state.set("legendasFaixa", (ultimoDaFaixa = proximo));
   }
 
-  // O vídeo muda por src novo (loadstart), src removido (emptied) ou só pelo
-  // data-rev; o observador cobre o atributo onde o navegador o tem.
   const el = player.el();
   if (el) {
     el.addEventListener("loadstart", () => void sincronizar());

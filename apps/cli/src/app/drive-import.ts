@@ -1,7 +1,3 @@
-/** Importação direta do Google Drive: a VPS baixa com API key um arquivo
- *  compartilhado como "qualquer pessoa com o link". O runtime mantém
- *  retomada, validação e recibos; o adaptador só acessa o Drive. */
-
 export class DriveHttpError extends Error {
   readonly status: number;
   readonly code?: string;
@@ -21,7 +17,6 @@ export interface DriveFile {
 }
 
 export interface DriveReadResult {
-  /** Verdadeiro quando o Drive ignorou o Range e mandou do começo. */
   restarted: boolean;
   total: number;
   body: AsyncIterable<Uint8Array>;
@@ -108,7 +103,7 @@ async function throwDriveError(response: Response, fallback: string): Promise<ne
   try {
     const body = await response.json() as { error?: { errors?: { reason?: string }[] } };
     reason = body.error?.errors?.[0]?.reason ?? "";
-  } catch { /* corpo não-JSON: decide pelo status */ }
+  } catch {}
   if (reason === "API_KEY_INVALID" || reason === "API_KEY_SERVICE_BLOCKED") {
     throw new DriveHttpError(503, "chave da API do Drive inválida; confira DECUPA_DRIVE_API_KEY na VPS");
   }
@@ -118,7 +113,6 @@ async function throwDriveError(response: Response, fallback: string): Promise<ne
   if (response.status === 404) throw new DriveHttpError(404, "arquivo não encontrado no Drive ou sem link público");
   if (response.status === 403) throw new DriveHttpError(403, "o Google recusou o acesso (permissão ou cota)");
   if (response.status === 400) throw new DriveHttpError(400, "o Google recusou este arquivo; confira o link e a chave da API");
-  // Range além do fim: o arquivo no Drive ficou menor que o parcial gravado.
   if (response.status === 416) throw new DriveHttpError(416, "o arquivo no Drive mudou durante a importação");
   throw new DriveHttpError(502, fallback);
 }

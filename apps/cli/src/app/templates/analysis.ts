@@ -56,13 +56,11 @@ export async function analyzeRecipe(recipe:Recipe,deps:RecipeAnalysisDeps,signal
   const legacySpeech=()=>readCached<Span[]>(legacyWork,"speech");
   async function legacyVisual():Promise<VisualSpan[]|null>{
    const value=defaultVisual?await readCached<VisualSpan[]>(legacyWork,"visual"):null;
-   // Só migra cobertura completa; um cache legado inválido não impede o reparo.
    try{return value&&subtractRanges([{start:0,end:source.durationSeconds}],validateVisual(value,source)).length===0?value:null;}catch{return null;}
   }
   const speechWork=stageWork("speech",analysisKey(source.sha256));
   const visualKey=deps.visualClient?visualIdentityKey(deps.visualClient,"baseline",VISUAL_PROMPT_VERSION):deps.describe?hash([deps.modelKey,"injected-visual"]):null;
   const visualWork=visualKey?stageWork("visual",visualKey):null;
-  // Uma chave por etapa: trocar a visão não custa outra ASR, mas invalida seus consumidores.
   async function cached<T>(work:string|null,name:string,build:()=>Promise<T>,legacy?:()=>Promise<T|null>,onHit?:()=>void):Promise<T>{
    signal.throwIfAborted();const existing=await readCached<T>(work,name);if(existing!==null){onHit?.();return existing;}
    const previous=await legacy?.();if(previous!=null)onHit?.();
@@ -100,8 +98,6 @@ export async function analyzeRecipe(recipe:Recipe,deps:RecipeAnalysisDeps,signal
   }
   await stage("synthesis");
   const rulesWork=visualKey&&deps.modelKey!=="unconfigured"?stageWork("rules",hash([deps.modelKey,visualKey,hash(speech),hash(visual)])):null;
-  // Regras antigas só são válidas para as mesmas entradas. Uma edição no
-  // cache v2 ou a troca para Luna exige nova síntese, mesmo havendo recipe-v1.
   async function legacyRules():Promise<Rule[]|null>{
    if(!defaultVisual)return null;
    const [oldSpeech,oldVisual]=await Promise.all([legacySpeech(),legacyVisual()]);

@@ -1,9 +1,3 @@
-/**
- * Índice visual por unidade: o sidecar emite IDs, nunca timestamps de corte.
- *
- * Ruim se o sinal cobre ≥ 50% da unidade; ambíguo na faixa [25%, 50%).
- */
-
 export type VisualFlagCode = "looks_away" | "hand_on_face" | "no_face";
 
 export const LOOKS_AWAY_BAD = 0.5;
@@ -26,7 +20,6 @@ export interface VisualUnitFlags {
   looksAway: boolean;
   handOnFace: boolean;
   noFace: boolean;
-  /** Algum sinal na faixa [25%, 50%). Independente das flags ruins. */
   ambiguous: boolean;
   samples: VisualSample[];
 }
@@ -80,7 +73,6 @@ export function flagsFor(id: string, parsed: VisualUnitFlags[]): VisualUnitFlags
   return parsed.find((u) => u.id === id);
 }
 
-/** Sample do índice visual mais próximo de um instante de corte. */
 export function nearestSample(samples: VisualSample[], t: number): VisualSample | undefined {
   if (samples.length === 0) return undefined;
   let best = samples[0]!;
@@ -96,7 +88,6 @@ export function nearestSample(samples: VisualSample[], t: number): VisualSample 
   return best;
 }
 
-/** Junção ruim: mão no rosto, olhar baixo ou sem rosto. */
 export function sampleLooksBadAtJoin(sample: VisualSample | undefined): boolean {
   if (!sample) return false;
   return sample.handOnFace || sample.lookDown || !sample.face;

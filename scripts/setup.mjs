@@ -1,6 +1,3 @@
-// Setup local repetível do Decupa: pré-requisitos, pacote JS, motor de
-// condense pinado e ambientes Python. Sem dependências de aplicação e sem
-// alterar ferramentas globais. Este módulo não executa nada ao ser importado.
 import { execFileSync, spawn } from 'node:child_process';
 import { access, mkdir, mkdtemp, readFile, realpath, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -19,11 +16,6 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PIN = 'd9fe30076c00ce2968d570622dd22ba068337568';
 const exists = path => access(path).then(() => true, () => false);
 
-/**
- * Garante o motor em work/video-agent-kit-plugin no commit pinado com o patch
- * PT-BR aplicado. Nunca usa force/reset/stash/checkout forçado: um motor
- * existente incompatível é reportado e preservado intacto.
- */
 export async function installEngine(root, { pin = PIN, remote = join(root, 'scripts/engine/video-agent-kit.bundle') } = {}) {
   const engine = join(root, 'work/video-agent-kit-plugin');
   const patch = join(root, 'scripts/engine/local-engine.patch');
@@ -54,7 +46,6 @@ export async function installEngine(root, { pin = PIN, remote = join(root, 'scri
     }
   } else {
     await mkdir(dirname(engine), { recursive: true });
-    // Clone incompleto não ocupa o destino final nem impede uma retomada.
     const temp = await mkdtemp(join(dirname(engine), '.engine-install-'));
     try {
       await run('git', ['clone', remote, temp], root);
@@ -158,22 +149,14 @@ export async function findNpmCli(nodeExe = process.execPath) {
   return null;
 }
 
-/** Mínimo de vite 8 e oxlint; o mesmo número de `engines` e do doctor. */
 export const NODE_MIN = '22.12';
 
-/** Mensagem de pré-requisito quando o Node é anterior ao mínimo; null quando serve. */
 export function nodeMissing(version = process.versions.node) {
   const [major, minor] = version.split('.').map(Number);
   const [minMajor, minMinor] = NODE_MIN.split('.').map(Number);
   return major > minMajor || (major === minMajor && minor >= minMinor) ? null : `Node >=${NODE_MIN}: https://nodejs.org/`;
 }
 
-/**
- * Dependências Python do motor com as versões travadas em
- * scripts/engine/requirements.lock.txt: o requirements.txt do motor só dá
- * faixas, e cada setup instalava o que o índice tivesse no dia. O
- * scenedetect entra sem dependências para reaproveitar o OpenCV headless.
- */
 export async function installEnginePython(root, python, execute = run) {
   const lock = join(root, 'scripts/engine/requirements.lock.txt');
   step('Instalando as dependências Python do motor (versões travadas)');
@@ -205,7 +188,7 @@ export async function setup(root, { keepEngine = false } = {}) {
   try {
     const encoders = execFileSync('ffmpeg', ['-hide_banner', '-encoders'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     if (!/\blibx264\b/.test(encoders) || !/\baac\b/.test(encoders)) missing.push('FFmpeg com libx264 e AAC: https://ffmpeg.org/');
-  } catch { /* ffmpeg ausente já é reportado acima */ }
+  } catch {}
   if (missing.length) throw new Error(`Pré-requisitos ausentes:\n${missing.join('\n')}`);
 
   step('Localizando o npm local (nenhuma ferramenta global é alterada)');
@@ -265,8 +248,6 @@ export async function setup(root, { keepEngine = false } = {}) {
   console.log('Setup local concluído. Modelos padrão de fala PT-BR e visão instalados e carregados.');
 }
 
-// Node resolve o módulo principal via realpath; comparar sem realpath faria o
-// guard falhar silenciosamente quando o script é invocado por um symlink.
 const invokedAs = process.argv[1]
   ? await realpath(resolve(process.argv[1])).catch(() => resolve(process.argv[1]))
   : undefined;

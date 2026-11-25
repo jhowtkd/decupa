@@ -47,8 +47,6 @@ function project(fps: Rate, sources: Source[], scenes: Scene[], analyses: Analys
 
 it("ordem cena->take em multi-fonte: take posterior na fonte não passa na frente", () => {
   const fps = { num: 25, den: 1 };
-  // A cena 1 usa a fonte A no fim (5-7s); a cena 2 usa a fonte B no começo
-  // (0-2s). Ordenar por tempo de fonte (erro do buildSrt) inverteria as falas.
   const p = project(fps, [source("a", 10), source("b", 10)],
     [scene("s1", [take("t1", "a", 5, 7)]), scene("s2", [take("t2", "b", 0, 2)])],
     [analysis("a", [word("a", 1, 5.0, 5.4, "ola"), word("a", 2, 5.6, 6.0, "mundo")]),
@@ -57,14 +55,11 @@ it("ordem cena->take em multi-fonte: take posterior na fonte não passa na frent
   expect(subs).not.toBeNull();
   expect(subs!.cues.map((c) => c.text)).toEqual(["ola mundo", "bom dia"]);
   expect(subs!.cues[0]).toMatchObject({ startMs: 0, endMs: 1000 });
-  // A cena 2 começa no frame 50 (2000ms); a palavra em 0.2s da fonte B cai
-  // em 2200ms da timeline — a ordem é da cena, o offset é da timeline.
   expect(subs!.cues[1]).toMatchObject({ startMs: 2200, endMs: 3200 });
 });
 
 it("fala reutilizada em cenas distintas recebe a posição de timeline da cena certa", () => {
   const fps = { num: 25, den: 1 };
-  // A mesma passagem da fonte A (0-2s) é usada na cena 1 e repetida na cena 2.
   const p = project(fps, [source("a", 10)],
     [scene("s1", [take("t1", "a", 0, 2)]), scene("s2", [take("t2", "a", 0, 2)])],
     [analysis("a", [word("a", 1, 0.2, 0.8, "repetida")])]);
@@ -72,8 +67,6 @@ it("fala reutilizada em cenas distintas recebe a posição de timeline da cena c
   expect(subs).not.toBeNull();
   expect(subs!.cues).toHaveLength(2);
   expect(subs!.cues[0]).toMatchObject({ text: "repetida", startMs: 200, endMs: 800 });
-  // A segunda ocorrência deve estar na timeline da cena 2 (2000ms + 200ms = 2200ms),
-  // e não herdar a posição do clipe da cena 1.
   expect(subs!.cues[1]).toMatchObject({ text: "repetida", startMs: 2200, endMs: 2800 });
 });
 
@@ -85,17 +78,12 @@ it("offsets exatos em 29.97 (30000/1001), sem drift entre cenas", () => {
       word("a", 3, 21.0, 21.4, "depois")])]);
   const subs = buildSubtitles(p);
   expect(subs).not.toBeNull();
-  // first=floor(10*30000/1001)=299 → sourceStart=299*1001/30000=9.9766333s.
   expect(subs!.cues[0]).toMatchObject({ startMs: 523, endMs: 1423 });
-  // Segunda cena começa no frame 61 (61*1001/30000=2.0353667s); a palavra em
-  // 21.0s (fonte requantizada em 19.9866333s) cai em 3049ms, não em 3000ms.
   expect(subs!.cues[1]).toMatchObject({ startMs: 3049, endMs: 3449 });
 });
 
 it("palavras em trechos removidos e cacoetes não legendam", () => {
   const fps = { num: 25, den: 1 };
-  // Retidos [0,2) e [8,10): na timeline viram [0,2s) e [2s,4s); o gap entre
-  // as falas (600→2200ms) quebra o cue.
   const p = project(fps, [source("a", 12)], [scene("s1", [take("t1", "a", 0, 10, [{ start: 2, end: 8 }])])],
     [analysis("a", [word("a", 1, 0.2, 0.6, "fica"), word("a", 2, 4.0, 4.5, "sai"), word("a", 3, 8.2, 8.6, "volta")])]);
   const subs = buildSubtitles(p);
@@ -163,6 +151,5 @@ it("GET /project/output serve legendas.vtt e legendas.srt, 404 quando ausentes",
   expect(srt.headers.get("content-type")).toContain("application/x-subrip");
   expect(await srt.text()).toContain("00:00:00,000");
   expect((await fetch(`${base}/project/output/0/mp4`)).status).toBe(404);
-  // Kind desconhecido: 404 explícito, nunca EISDIR/500 no diretório.
   expect((await fetch(`${base}/project/output/0/bogus`)).status).toBe(404);
 });

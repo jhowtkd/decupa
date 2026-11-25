@@ -1,15 +1,3 @@
-/**
- * Agrupa retakes e escolhe o take que fica.
- *
- * Um par entra no grupo se isRestatement, nearDuplicateOf do motor, ou o bloco
- * seguinte (frase partida) é retomada por SequenceMatcher. headOverlap sozinho
- * não dropa — u009/u010 o ouro mantém os dois.
- *
- * Penalidade pesada: ar morto em trim_candidates. Visual ruim (looksAway /
- * handOnFace / noFace) só conta se o mapa for passado. Empate (ou quase) → o
- * take de depois ganha. Se o take de depois tem ar morto, fica o anterior (u020).
- */
-
 import type { StructureClaim } from "./claims.ts";
 import {
   MOTOR_DUPLICATE_THRESHOLD,
@@ -19,13 +7,11 @@ import {
 import { looksLikeDeadAir, type IndexUnit, type SpeechIndex } from "./speech-index.ts";
 import type { VisualUnitFlags } from "./visual.ts";
 
-/** Contíguo ou a até 2 unidades de distância → diferença de index no máximo 3. */
 export const MAX_INDEX_GAP = 3;
 const DEAD_AIR_PENALTY = 100;
 const VISUAL_PENALTY = 20;
 const SHORT_DURATION_PENALTY = 10;
 const NO_PUNCT_PENALTY = 1;
-/** Abaixo disto a diferença de score é empate e o take de depois ganha. */
 const TIE_MARGIN = 5;
 const SHORT_DURATION = 0.6;
 const MAX_FOLLOWING_BLOCK = 4;
@@ -138,12 +124,6 @@ function pairMotor(a: IndexUnit, b: IndexUnit): number | null {
   return null;
 }
 
-/**
- * Prefixo contíguo seguinte que ainda é retomada de `origin`.
- *
- * Para no último prefixo que casa — senão u016 (sem ponto) arrasta u017
- * ("de comunicação com sua instituição") para o grupo de u015.
- */
 function followingRestatement(units: IndexUnit[], originPos: number): IndexUnit[] {
   const origin = units[originPos]!;
   const acc: IndexUnit[] = [];
@@ -154,7 +134,6 @@ function followingRestatement(units: IndexUnit[], originPos: number): IndexUnit[
     if (u.index !== prevIndex + 1) break;
     acc.push(u);
     const concat = acc.map((x) => x.text).join(" ");
-    // Score do motor só vale para o par unitário; no bloco concatenado medimos de novo.
     const motor = acc.length === 1 ? pairMotor(origin, acc[0]!) : null;
     if (
       isRestatement(origin.text, concat, motor)
@@ -215,7 +194,6 @@ function chooseTake(
   let best = takes[0]!;
   for (const take of takes.slice(1)) {
     const delta = takeScore(take, deadAir, visual) - takeScore(best, deadAir, visual);
-    // Take de depois ganha no empate e quando a diferença é só pontuação/duração leve.
     if (delta >= -TIE_MARGIN) best = take;
   }
   return best;
@@ -229,10 +207,6 @@ function deadAirIds(index: SpeechIndex): Set<string> {
   return ids;
 }
 
-/**
- * Três ou mais takes da mesma frase curta: o vencedor interno ainda é um
- * fragmento; a formulação completa vem depois (u032–u036 → u038).
- */
 function restartCompletion(index: SpeechIndex, takes: IndexUnit[][]): IndexUnit | null {
   if (takes.length < 3) return null;
   const last = takes[takes.length - 1]![takes[takes.length - 1]!.length - 1]!;

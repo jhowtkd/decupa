@@ -73,7 +73,6 @@ async function view(base: string): Promise<{ project: ProjectView; speechProposa
   return res.json() as Promise<{ project: ProjectView; speechProposal: SpeechProposal | null }>;
 }
 
-/** Semeia um projeto com uma cena/take de fala já montada. */
 async function seed(base: string): Promise<ProjectView> {
   const opened = (await view(base)).project;
   await post(base, "/project/input", {
@@ -103,7 +102,6 @@ it("ajuste localizado de fala: comparar, aceitar, desfazer (#64)", async () => {
   const dir = await mkdtemp(join(tmpdir(), "assembly-speech-"));
   const speech = join(dir, "fala.mp4");
   await copyFile(join(FIXTURES, "clip.mp4"), speech);
-  // Provedor simulado: corta a terceira palavra listada no escopo.
   const app = await startApp({
     projectDir: dir, inputs: [speech], port: 0,
     executor: executor(),
@@ -122,7 +120,6 @@ it("ajuste localizado de fala: comparar, aceitar, desfazer (#64)", async () => {
   const take = project.scenes[0]!.takes[0]!;
   expect(take.speechId).toBeTruthy();
 
-  // Pedido com escopo explícito → proposta com comparação antes/depois.
   const proposed = await post(base, "/project/speech-proposal", {
     baseRevision: project.revision,
     sourceId: take.sourceId, speechId: take.speechId,
@@ -135,10 +132,8 @@ it("ajuste localizado de fala: comparar, aceitar, desfazer (#64)", async () => {
   expect(proposal.cuts).toHaveLength(1);
   expect(proposal.after.text).not.toContain("tipo");
   expect(proposal.after.durationSeconds).toBeLessThan(proposal.before.durationSeconds);
-  // Propor não muda a montagem.
   expect(withProposal.project.revision).toBe(project.revision);
 
-  // Aceitar → revisão nova, aprovação/prévia invalidadas, corte no take.
   const accepted = await post(base, "/project/speech-accept", {
     baseRevision: project.revision, proposalId: proposal.id,
   });
@@ -149,7 +144,6 @@ it("ajuste localizado de fala: comparar, aceitar, desfazer (#64)", async () => {
   expect(afterAccept.project.finalApprovedRevision).toBeNull();
   expect(afterAccept.project.scenes[0]!.takes[0]!.removed.length).toBeGreaterThan(0);
 
-  // Desfazer recupera o estado anterior à aplicação.
   const undone = await post(base, "/project/undo", {
     baseRevision: afterAccept.project.revision,
     revision: project.revision,
@@ -182,7 +176,6 @@ it("corte fora do escopo é recusado e rejeitar preserva o projeto (#64)", async
   const project = await seed(base);
   const take = project.scenes[0]!.takes[0]!;
 
-  // O provedor insiste num corte fora do escopo: a rota recusa com 400.
   const refused = await post(base, "/project/speech-proposal", {
     baseRevision: project.revision,
     sourceId: take.sourceId, speechId: take.speechId,
@@ -192,7 +185,6 @@ it("corte fora do escopo é recusado e rejeitar preserva o projeto (#64)", async
   expect(((await refused.json()) as { error: string }).error).toMatch(/fora do escopo/);
   expect((await view(base)).speechProposal).toBeNull();
 
-  // Proposta válida seguida de rejeição: nada muda na montagem.
   const ok = await post(base, "/project/speech-proposal", {
     baseRevision: project.revision,
     sourceId: take.sourceId, speechId: take.speechId,
@@ -209,7 +201,6 @@ it("corte fora do escopo é recusado e rejeitar preserva o projeto (#64)", async
   expect(afterReject.project.revision).toBe(project.revision);
   expect(afterReject.project.scenes[0]!.takes[0]!.removed).toHaveLength(0);
 
-  // Aceitar id de proposta que não existe mais é recusado.
   const gone = await post(base, "/project/speech-accept", {
     baseRevision: project.revision, proposalId: proposal.id,
   });
@@ -243,12 +234,10 @@ it("proposta desatualizada é recusada ao aceitar (#64)", async () => {
   expect(proposed.status).toBe(200);
   const proposal = (await view(base)).speechProposal!;
 
-  // Outra edição chega primeiro: a proposta ficou desatualizada.
   const moved = await post(base, "/project/edit", {
     baseRevision: project.revision,
     action: { type: "protect", sceneId: "s1", takeId: take.id, wordIds: [project.analyses[0]!.words[4]!.id] },
   });
-  // Se a ação falhar por payload, usamos input para avançar a revisão.
   if (!moved.ok) {
     await post(base, "/project/input", {
       baseRevision: project.revision,

@@ -44,7 +44,6 @@ it("decision.json ausente, inválido e reparado mudam somente quando o arquivo m
 
 it("invalidação explícita do leitor atualiza chave e remoção mesmo sem mudança de metadados", async () => {
   const user = await folder(); let key: string | undefined = "old-key";
-  // O arquivo fica ausente: seu carimbo não muda entre os snapshots deste teste.
   const load = vi.fn(async () => ({ openaiApiKey: "text", ...(key ? { typesafeApiKey: key } : {}) }));
   const read = createCredentialsReader(load), first = await read(user);
   key = "new-key"; expect((await read(user))?.typesafeApiKey).toBe("old-key");

@@ -24,11 +24,6 @@ function mmss(seconds: number): string {
   return `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
 }
 
-/**
- * O que a triagem sugeriu cortar, somado. Descreve a sugestão — não o corte
- * final, que é a pessoa lendo a prosa quem faz. O resumo é uma linha porque a
- * tela é de leitura: número dá contexto, dashboard rouba o foco.
- */
 export function editorialStats(units: StatsUnit[], drop: StatsDrop[]): EditorialStats {
   const dur = new Map(units.map((u) => [u.id, Math.max(0, u.end - u.start)] as const));
   const removedIds = new Set(drop.flatMap((d) => d.unit_ids));

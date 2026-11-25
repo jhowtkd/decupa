@@ -78,7 +78,6 @@ describe("ajuste localizado de fala (#64)", () => {
     const p = projectWithSpeech();
     expect(() => buildSpeechProposal(p, { sourceId: "a", speechId: "u1" },
       "corta", [{ wordIds: ["b:w9"] }])).toThrow(/fora do escopo/);
-    // A exceção pode misturar ids válidos e inválidos: a recusa é total.
     expect(() => buildSpeechProposal(p, { sourceId: "a", speechId: "u1" },
       "corta", [{ wordIds: ["a:w0", "a:w9"] }])).toThrow(/fora do escopo/);
   });
@@ -88,14 +87,13 @@ describe("ajuste localizado de fala (#64)", () => {
     take(p, "t1").protected = [{ start: 0.7, end: 1.2 }];
     const proposal = buildSpeechProposal(p, { sourceId: "a", speechId: "u1" },
       "tira tudo", [
-        { wordIds: ["a:w2"] }, // intervalo 0.7–1.2, inteiro protegido
+        { wordIds: ["a:w2"] },
         { wordIds: ["a:w1"], reason: "ok" },
       ]);
     expect(proposal.skippedProtected).toBe(1);
     expect(proposal.cuts).toHaveLength(2);
     const next = applySpeechProposal(p, proposal);
     expect(take(next, "t1").removed).toHaveLength(1);
-    // O único corte aplicado não toca o intervalo protegido.
     expect(take(next, "t1").removed[0]!.end).toBeLessThanOrEqual(0.8);
   });
 
@@ -108,7 +106,6 @@ describe("ajuste localizado de fala (#64)", () => {
     expect(next.previewRevision).toBeNull();
     expect(next.finalApprovedRevision).toBeNull();
     expect(take(next, "t1").removed).toHaveLength(1);
-    // O resto do projeto permanece igual.
     expect(take(next, "t1").protected).toEqual([]);
     expect(next.analyses[0]!.words).toHaveLength(5);
   });

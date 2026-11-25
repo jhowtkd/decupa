@@ -20,7 +20,6 @@ function projectWithSupport(): Project {
         id: "t1", sourceId: "a", speechId: "u1",
         start: 0, end: 2, removed: [], protected: [],
       }],
-      // 1s de apoio "b:v0" a partir do frame 25 da cena.
       support: [{ visualId: "b:v0", offsetFrames: 25, durationFrames: 25 }],
       visualEvidenceIds: ["b:v0"], gaps: [],
     }],
@@ -73,11 +72,10 @@ describe("troca localizada de apoio (#65)", () => {
     expect(proposal.current.visualId).toBe("b:v0");
     expect(proposal.current.evidence).toBe("apoio atual");
     expect(proposal.current.sourceId).toBe("b");
-    // O candidato não reutiliza o trecho já aplicado nem evidência em uso.
     expect(proposal.candidates.every((c) => !c.visualIds.includes("b:v0"))).toBe(true);
     expect(proposal.candidates.length).toBeGreaterThan(0);
     for (const candidate of proposal.candidates) {
-      expect(candidate.sourceId).not.toBe("a"); // fala nunca vira apoio
+      expect(candidate.sourceId).not.toBe("a");
       expect(candidate.description.length).toBeGreaterThan(0);
       expect(candidate.end).toBeGreaterThan(candidate.start);
     }
@@ -86,14 +84,12 @@ describe("troca localizada de apoio (#65)", () => {
 
   it("sem candidato adequado preserva a montagem e explica a lacuna", () => {
     const p = projectWithSupport();
-    // Exclui todas as fontes de apoio: não sobra candidato.
     for (const source of p.assembly.sources) {
       if (source.role === "support") source.included = false;
     }
     const proposal = buildSupportSwapProposal(p, { sceneId: "s1", supportIndex: 0 }, "troca");
     expect(proposal.candidates).toHaveLength(0);
     expect(proposal.gap).toMatch(/sem candidato elegível/);
-    // E a montagem do projeto não foi tocada.
     expect(p.scenes[0]!.support).toHaveLength(1);
     expect(p.revision).toBe(4);
   });
@@ -107,7 +103,6 @@ describe("troca localizada de apoio (#65)", () => {
     expect(next.revision).toBe(5);
     expect(next.finalApprovedRevision).toBeNull();
     const scene = next.scenes[0]!;
-    // Take e corte intactos; apoio trocado pelos entries do candidato.
     expect(scene.takes).toEqual(p.scenes[0]!.takes);
     expect(scene.support[0]!.visualId).not.toBe("b:v0");
     expect(scene.support[0]!.offsetFrames).toBe(25);

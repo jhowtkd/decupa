@@ -11,10 +11,7 @@ import type { Project, SpeechTake } from "./types.ts";
 
 function projectWithPauses(): Project {
   const assembly = fixtureAssembly();
-  // O take cobre 4.3s — a fonte do fixture precisa acompanhar.
   assembly.sources[0]!.durationSeconds = 5;
-  // Palavras com pausas variadas: 0.3–2.0 (1.7s, cortável), 2.3–2.8
-  // (0.5s, intacta no natural), 3.4–4.0 (0.6s, cortável no direto).
   const words = [
     { start: 0, end: 0.3 },
     { start: 2.0, end: 2.3 },
@@ -73,7 +70,6 @@ describe("controle de ritmo (#66)", () => {
   it("pausas grandes viram cortes; pequenas ficam intactas", () => {
     const p = projectWithPauses();
     const { pauses, cuts } = rhythmPauses(p, take(p, "t1"), RHYTHM_PROFILES.natural)!;
-    // 0.3–2.0 (1.7s) corta com edge+keep; 2.3–2.8 e 3.4–4.0 intactas.
     expect(cuts).toHaveLength(1);
     const cut = cuts[0]!;
     expect(cut.start).toBeCloseTo(0.3 + 0.08 + 0.225);
@@ -85,7 +81,6 @@ describe("controle de ritmo (#66)", () => {
   it("o perfil direto corta pausas que o natural preserva", () => {
     const p = projectWithPauses();
     const direto = rhythmPauses(p, take(p, "t1"), RHYTHM_PROFILES.direto)!;
-    // Direto: as três pausas passam de 0.35s → três cortes.
     expect(direto.cuts).toHaveLength(3);
   });
 
@@ -119,7 +114,6 @@ describe("controle de ritmo (#66)", () => {
     expect(take(next, "t1").rhythm).toEqual({
       profile: "natural", removed: proposal.takes[0]!.cuts,
     });
-    // A montagem compilada encurtou pelo tamanho do corte.
     const before = next.assembly.tracks.flatMap((track) => track.clips);
     expect(before.length).toBeGreaterThan(0);
   });
@@ -129,25 +123,19 @@ describe("controle de ritmo (#66)", () => {
     const natural = applyRhythmProposal(p, buildRhythmProposal(p, "natural"));
     const direto = applyRhythmProposal(natural, buildRhythmProposal(natural, "direto"));
     const t = take(direto, "t1");
-    // A camada natural saiu; só os cortes do direto estão em rhythm.removed.
     expect(t.rhythm!.profile).toBe("direto");
     expect(t.rhythm!.removed).toHaveLength(3);
-    // O removed do take contém a pausa de 2.3–2.8 que só o direto corta.
     expect(t.removed.some((range) => range.start >= 2.3 && range.end <= 2.8)).toBe(true);
     expect(direto.assembly.rhythmProfile).toBe("direto");
-    // Reaplicar o mesmo perfil é no-op.
     const again = applyRhythmProposal(direto, buildRhythmProposal(direto, "direto"));
     expect(again).toBe(direto);
   });
 
   it("restauro manual convive com a camada de ritmo", () => {
     const p = projectWithPauses();
-    // O usuário restaurou metade da pausa antes do ritmo chegar.
     take(p, "t1").removed = [{ start: 0.8, end: 1.4 }];
     const proposal = buildRhythmProposal(p, "natural");
     const next = applyRhythmProposal(p, proposal);
-    // A restauração manual permanece fora da camada de ritmo: trocar de
-    // perfil devolve o trecho dela ao usuário, não ao ritmo.
     const rhythmRanges = take(next, "t1").rhythm!.removed;
     expect(rhythmRanges).toHaveLength(2);
     expect(rhythmRanges[0]!.start).toBeCloseTo(0.605);
@@ -155,7 +143,6 @@ describe("controle de ritmo (#66)", () => {
     expect(rhythmRanges[1]!.start).toBeCloseTo(1.4);
     expect(rhythmRanges[1]!.end).toBeCloseTo(1.695);
     const direto = applyRhythmProposal(next, buildRhythmProposal(next, "direto"));
-    // Ao trocar, o removed volta a conter só a restauração + camada direto.
     expect(take(direto, "t1").removed.some((range) => range.start <= 0.8 && range.end >= 1.4))
       .toBe(true);
   });
@@ -173,7 +160,6 @@ describe("controle de ritmo (#66)", () => {
     expect(proposal.sample).not.toBeNull();
     const antes = rhythmSampleAssembly(p, proposal, "antes")!;
     const depois = rhythmSampleAssembly(p, proposal, "depois")!;
-    // A pausa de 1.7s cortada depois encurta a amostra.
     const dur = (a: typeof antes) => a.tracks
       .flatMap((track) => track.clips)
       .reduce((t, c) => t + c.durationFrames, 0);

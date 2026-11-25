@@ -32,7 +32,6 @@ async function extensionFromFile(path: string): Promise<string> {
     const name = names[0];
     return name && /^[a-z][a-z0-9]{0,7}$/i.test(name) ? `.${name}` : "";
   } catch {
-    // Missing/unknown container metadata must not block the existing local delivery.
     return "";
   }
 }
@@ -46,7 +45,6 @@ function rememberFile(path: string, identity: FileIdentity, sha256: string) {
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 export const packageOwnerId = (dir: string, revision: number | string) => `package:${resolve(dir)}:${revision}`;
 
-/** Only metadata is materialized; originals are read directly while downloading. */
 export async function writePackage(project: Project, tmp: string, instructions: string, artifactDir = tmp): Promise<void> {
   const used = new Set(project.assembly.tracks.flatMap(t => t.clips.map(c => c.sourceId)));
   const sources = project.assembly.sources.filter(source => used.has(source.id));
@@ -146,7 +144,6 @@ function tarSegments(dest: string, entries: PackageEntry[]) {
   const append = (part: Omit<Segment, "start">) => { segments.push({ ...part, start: size }); size += part.size; };
   const bytes = (data: Buffer) => append({ data, size: data.length });
   for (const entry of entries) {
-    // PAX carries files >= 8 GiB without truncating the ustar octal field.
     const large = entry.size > 0o77777777777;
     if (large) {
       const value = ` size=${entry.size}\n`; let length = value.length + 1;
@@ -176,7 +173,6 @@ export async function servePackage(req: IncomingMessage, res: ServerResponse, di
   const dest = join(dir, "exports", revision);
   const { manifest, text } = await loadPackage(dest, { statOnly: true });
   await withResourceWork(dir, "package", Object.values(manifest.sources).map(sha256 => ({ sha256 })), async () => {
-    // Download completion never releases this durable reference: it proves no preserved copy.
     await resourceLedgerForProject(dir).register({ id: packageOwnerId(dir, revision), kind: "package", projectDir: resolve(dir) }, Object.values(manifest.sources).map(mediaKey));
     const { segments, size } = tarSegments(dest, manifest.entries);
     const etag = `"${digest(text)}"`;

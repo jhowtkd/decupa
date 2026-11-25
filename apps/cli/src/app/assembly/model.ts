@@ -28,7 +28,6 @@ Responda só sobre a mídia recebida, em JSON:
 start/end são segundos locais deste trecho (origem 0). confidence é observed, uncertain ou unavailable.
 Não invente o que não aparece. Se um segundo não for observável, confidence unavailable.`;
 
-/** Variante compacta: mesma evidência (1 fps), menos geração — intervalos por cena. */
 export const VISUAL_PROMPT_COMPACT = `Você recebe frames JPEG timestampados (amostrados a 1 fps), não um vídeo contínuo.
 Cada frame é rotulado como FRAME fonte=0s local=0s: fonte é o segundo absoluto da fonte e local é o segundo deste trecho.
 Agrupe intervalos consecutivos quando as imagens amostradas mostram o mesmo conteúdo. Use uma descrição curta por intervalo, sem repetir cenário. Preserve mudanças de ação, enquadramento e incerteza. Não preencha segundos sem evidência; não presuma continuidade de uma ação entre frames. Retorne spans com início/fim locais.
@@ -40,11 +39,6 @@ Responda só sobre a mídia recebida, em JSON:
 start/end são segundos locais deste trecho (origem 0). confidence é observed, uncertain ou unavailable.
 Não invente o que não aparece. Se um segundo não for observável, confidence unavailable.`;
 
-/**
- * Variante esparsa (só o ensaio isolado usa): declara amostragem a cada 3
- * segundos e proíbe observed/uncertain em segundos sem imagem. O ensaio
- * ainda restringe os spans aos segundos enviados, caso o modelo desobedeça.
- */
 export const VISUAL_PROMPT_SPARSE = `Você recebe frames JPEG timestampados (amostrados a cada 3 segundos — os segundos intermediários NÃO têm imagem), não um vídeo contínuo.
 Cada frame é rotulado como FRAME fonte=0s local=0s: fonte é o segundo absoluto da fonte e local é o segundo deste trecho.
 Agrupe intervalos consecutivos quando as imagens amostradas mostram o mesmo conteúdo. Use uma descrição curta por intervalo, sem repetir cenário. Preserve mudanças de ação, enquadramento e incerteza.
@@ -57,11 +51,9 @@ Responda só sobre a mídia recebida, em JSON:
 start/end são segundos locais deste trecho (origem 0). confidence é observed, uncertain ou unavailable.
 Não invente o que não aparece.`;
 
-/** Versão do prompt (invalida o cache) e do envelope de cache em disco. */
 export const VISUAL_PROMPT_VERSION = 3;
 export const VISUAL_CACHE_VERSION = "visual-v4";
 
-/** Shared by frame-window builds and the template's outer visual cache. */
 export function visualMetricConfigKey(identityKey: string | null, window: VisualWindow): string | null {
   return identityKey ? cacheConfigKey({ version: VISUAL_CACHE_VERSION, identityKey, window }) : null;
 }
@@ -76,11 +68,6 @@ export type VisualMetric = {
 
 export type VisualProfile = "baseline" | "compact";
 
-/**
- * Transporte visual com identidade opcional. Sem model+providerKey o cliente
- * segue funcional, mas não lê nem escreve cache persistente: sem saber quem
- * respondeu, reaproveitar seria servir análise de outra configuração.
- */
 export type VisualClient = {
   send(content: unknown[], signal?: AbortSignal, onAttempt?: () => void): Promise<string>;
   model?: string;
@@ -107,12 +94,6 @@ export type DescribeDeps = {
   onStarted?: () => void;
 };
 
-/**
- * Fatia spans compactos em células de até 1s, sem estender o fim fracionário
- * nem preencher lacunas: cada resposta vira cobertura por célula, como o
- * catálogo de b-roll espera. Chamar após validação e conversão local→fonte;
- * os IDs posicionais são atribuídos depois, por célula.
- */
 export function normalizeCompactSpans(spans: VisualSpan[]): VisualSpan[] {
   return spans.flatMap((span) => {
     const cells: VisualSpan[] = [];
@@ -125,7 +106,6 @@ export function normalizeCompactSpans(spans: VisualSpan[]): VisualSpan[] {
   });
 }
 
-/** Args do recorte de janela (M1): o describe usa frames, isto segue cobrindo os fixtures de seek. */
 export function visualWindowClipArgs(
   sourcePath: string,
   window: VisualWindow,
@@ -173,10 +153,7 @@ function parseWindowCache(
   if (cache.version !== VISUAL_CACHE_VERSION) return null;
   if (cache.sha256 !== source.sha256) return null;
   if (cache.promptVersion !== VISUAL_PROMPT_VERSION) return null;
-  // Identidade resolvida, nunca o default global: modelo/provedor/perfil
-  // efetivos decidem o reuso, não a constante de fallback.
   if (cache.identityKey !== identityKey) return null;
-  // Envelope antigo (vídeo mp4 ou outro fps) não vale como cache de frames.
   if (cache.inputMode !== "frames" || cache.sampleFps !== 1) return null;
   const bounds = cache.window;
   if (!bounds || bounds.start !== window.start || bounds.end !== window.end
@@ -184,7 +161,6 @@ function parseWindowCache(
     return null;
   }
   if (!Array.isArray(cache.spans)) return null;
-  // Mesmo hash sob outra fonte (relink): remapeia IDs como adaptAnalysis.
   const prefix = `${(cache.spans[0] as VisualSpan | undefined)?.sourceId ?? ""}:`;
   const remapped = (cache.spans as VisualSpan[]).map((span) => {
     if (span.sourceId === source.id) return span;
@@ -194,15 +170,6 @@ function parseWindowCache(
   return validateVisual(remapped, source);
 }
 
-/**
- * Monta a mensagem visual: prompt + rótulos por frame. Cada JPEG vem
- * etiquetado com o segundo da fonte e o local da janela, para que o
- * modelo responda em segundos locais sem somar a origem duas vezes.
- */
-/**
- * Exportada para o ensaio isolado (scripts/visual-analysis-proof.ts), que
- * orquestra sparse/two-pass sem tocar o caminho de produção.
- */
 export function frameMessage(
   frames: VisualFrame[],
   window: VisualWindow,
@@ -230,24 +197,12 @@ export function frameMessage(
   ];
 }
 
-/**
- * Janela concluída: cada segundo de [start, end) tem alguma evidência
- * (inclusive `unavailable` explícito). Cache parcial nunca vale como
- * janela concluída — a retomada solicita a janela de novo e conserva
- * o que já estava válido.
- */
 const INTERVAL_EPS = 1e-9;
 
-/**
- * O trecho novo substitui o anterior quando o redescreve por inteiro
- * (mesmo intervalo ou superconjunto). Posição na resposta nunca decide
- * substituição — só o intervalo efetivamente descrito.
- */
 function coversInterval(fresh: VisualSpan, prev: VisualSpan): boolean {
   return fresh.start <= prev.start + INTERVAL_EPS && prev.end <= fresh.end + INTERVAL_EPS;
 }
 
-/** Mesma ordem de mergeAdjacent, sem fundir: para o retorno compact. */
 function compareSpans(a: VisualSpan, b: VisualSpan): number {
   return a.start - b.start || a.end - b.end;
 }
@@ -263,7 +218,6 @@ function windowCovered(spans: VisualSpan[], window: VisualWindow): boolean {
   return windowMissing(spans, window).length === 0;
 }
 
-/** Segundos de [start, end) sem nenhuma evidência, na origem da fonte. */
 function windowMissing(spans: VisualSpan[], window: VisualWindow): number[] {
   const clipped = spans
     .map((span) => ({ start: Math.max(span.start, window.start), end: Math.min(span.end, window.end) }))
@@ -276,23 +230,13 @@ function windowMissing(spans: VisualSpan[], window: VisualWindow): number[] {
   return missing;
 }
 
-/**
- * Exportada para o ensaio isolado (scripts/visual-analysis-proof.ts), que
- * orquestra sparse/two-pass sem tocar o caminho de produção.
- */
 export function parseLocalSpans(text: string, source: Source, window: VisualWindow, profile: VisualProfile): VisualSpan[] {
   const payload = parseModelJson(text) as { spans?: unknown };
   const rawSpans = Array.isArray(payload.spans) ? payload.spans : [];
-  // Spans são inferidos de frames timestampados: valida os limites locais
-  // ANTES de somar fetchStart — uma única soma.
   const localEnd = window.end - window.fetchStart;
   const local = validateVisual(
     rawSpans.map((span) => {
       const rec = (span && typeof span === "object") ? span as Record<string, unknown> : {};
-      // Quadros saem de 1 em 1 s: na janela final fracionária (60,4 s → 1,4 s
-      // locais) o último quadro, local 1, é descrito como [1, 2]. O excesso
-      // de até um período de amostragem é cortado antes de validar, como o
-      // corte à janela logo abaixo; além disso a resposta segue inválida.
       const end = Number(rec.end);
       const clipped = end > localEnd && end <= localEnd + 1 ? { end: localEnd } : {};
       return { ...rec, ...clipped, sourceId: source.id };
@@ -328,13 +272,10 @@ export async function describeSource(
   const client = deps?.client ?? createVisualClient({ stored });
   const exec = deps?.exec ?? new SpawnExecutor();
   const profile = deps?.profile ?? "baseline";
-  // Transporte e identidade vêm do mesmo cliente; trocar a chave não altera o perfil.
   const configIdentity = client.model && client.providerKey
     ? { model: client.model, providerKey: sanitizeProviderKey(client.providerKey) } : null;
   const identityKey = visualIdentityKey(client, profile, VISUAL_PROMPT_VERSION);
   const baseCacheDir = analysisCacheDir(dir, source.sha256);
-  // Hash no diretório: separa configurações e invalida caches antigos sem
-  // migração; sem identidade, só rascunho efêmero (removido no finally).
   const cacheDir = identityKey ? join(baseCacheDir, `${VISUAL_CACHE_VERSION}-${identityKey}`) : baseCacheDir;
   await mkdir(cacheDir, { recursive: true });
 
@@ -357,8 +298,6 @@ export async function describeSource(
     }
   }, { signal });
   if (firstError) throw firstError instanceof Error ? firstError : new Error(String(firstError));
-  // Compact não funde: unir recém-fatiados destruiria os candidatos internos.
-  // Ordena sem fundir, pois as janelas concluem em paralelo.
   return profile === "compact"
     ? collected.flat().sort(compareSpans)
     : mergeAdjacent(collected.flat());
@@ -390,7 +329,6 @@ export async function describeSource(
           ...partial,
         });
       } catch {
-        // Observabilidade nunca derruba a análise.
       }
     };
     try {
@@ -404,11 +342,9 @@ export async function describeSource(
           if (cached && windowCovered(cached, window)) return cached;
           previous = cached ?? [];
         } catch {
-          // cache miss ou inválido: processa a janela
         }
         return null;
       };
-      // Um hit validado não depende de render, ASR ou extrações na fila.
       const cached = await readCached();
       if (cached) {
         outcome = "cache-hit";
@@ -425,7 +361,6 @@ export async function describeSource(
           onQueued: deps?.onQueued,
           onStarted: deps?.onStarted,
           build: async () => {
-            // Outro trabalho pode ter publicado enquanto este aguardava CPU.
             const ready = await readCached();
             if (ready) return { kind: "cached" as const, spans: ready };
             const frames = await pool.encode(async () => {
@@ -478,9 +413,6 @@ export async function describeSource(
         return text;
       }, (text) => {
         const spans = parseLocalSpans(text, source, window, profile);
-        // Só a primeira resposta é recusada por lacuna: a correção aponta os
-        // segundos que faltaram. Se ainda faltar, o parcial fica no cache e a
-        // retomada pede só esta janela de novo.
         const first = strictCoverage;
         strictCoverage = false;
         const missing = first ? windowMissing([...previous, ...spans], window) : [];
@@ -493,9 +425,6 @@ export async function describeSource(
         return spans;
       }, signal);
       const publish = async (): Promise<VisualSpan[]> => measureWork(async () => {
-        // A rede roda sem CPU reservada: outro cliente pode ter publicado
-        // cobertura desde a extração. Releitura, merge e rename precisam do
-        // mesmo slot para uma resposta atrasada não apagar cobertura nova.
         const ready = await readCached();
         signal.throwIfAborted();
         if (deps?.isCurrent && !deps.isCurrent()) throw new Error("descrição visual obsoleta");
@@ -552,7 +481,6 @@ export async function describeSource(
         configKey: visualMetricConfigKey(identityKey, window),
         outcome: outcome === "cache-hit" ? "hit" : outcome === "ok" && complete ? "built" : "error",
         durationMs: outcome === "cache-hit" ? Math.max(0, now() - windowStart) : workMs });
-      // Total da janela: wall desta janela, nunca soma de paralelas.
       emit({
         phase: "total", outcome,
         elapsedMs: now() - windowStart, queueMs: 0, attempt: attempts,

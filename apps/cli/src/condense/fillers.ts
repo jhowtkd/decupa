@@ -13,11 +13,9 @@ export type FillerSpan = { start: number; end: number; unit: string; phrase: str
 export const emptyDecisions = (): FillerDecisions => ({ cut: [], kept: [] });
 const divergentWarning = (count: number): string => `${count} unidade${count === 1 ? "" : "s"}: transcrição e índice divergem`;
 
-/** A contagem não basta: um cache de outra transcrição pode ter o mesmo tamanho. */
 export function cleanupFillers(rawIndex: unknown, transcript: CondenseTranscript | null, transcriptSha256: string): FillerCatalog {
   const catalog: FillerCatalog = { transcriptSha256, candidates: [], warnings: [] };
   const units = (rawIndex as { units?: unknown[] }).units;
-  // Índices legados sem palavras ainda podem ser revisados e planejados pelo motor antigo.
   if (!transcript || !units?.some(u => ((u as { words?: unknown[] }).words?.length ?? 0) > 0)) {
     catalog.legacyReason = "índice ou transcrição sem palavras; cacoetes por palavra indisponíveis";
     catalog.warnings.push(catalog.legacyReason);
@@ -56,7 +54,6 @@ export function cleanupFillers(rawIndex: unknown, transcript: CondenseTranscript
       const wordId = source.id || `${transcriptSha256}:${unit.id}:${i}`;
       texts.set(wordId, source.text);
       const pos = unit.text.indexOf(w.text, cursor);
-      // Separador desconhecido conserva pontuação; jamais inventa uma repetição lexical.
       const separatorBefore = pos < 0 ? "?" : unit.text.slice(cursor, pos);
       if (pos >= 0) cursor = pos + w.text.length;
       tokens.push({ wordId, text: w.text, start: w.start, end: w.end, aligned: isFillerAligned(source.confidence),
@@ -67,7 +64,6 @@ export function cleanupFillers(rawIndex: unknown, transcript: CondenseTranscript
     });
   }
   if (offset !== words.length) {
-    // Uma sobra desloca a associação inteira, portanto nenhuma unidade fica autorizada.
     return { ...catalog, candidates: index.units.filter(unit => unit.words?.length).map(unit => ({ id: `divergent:${transcriptSha256}:${unit.id}`,
       unitId: unit.id, category: "unit_only_filler", token: unit.text, texts: [], wordIds: [], start: unit.start,
       end: unit.end, rule: "junção da transcrição ao índice", verdict: "abstain", abstainReason: "transcrição e índice divergem" })),
@@ -85,7 +81,6 @@ export function cleanupFillers(rawIndex: unknown, transcript: CondenseTranscript
         === positions.get(prev.wordIds.at(-1)!)! + 1) group!.push(c);
     else groups.push([c]);
   }
-  // Candidatos colados são uma remoção só; testar a fronteira interna os faria abster por engano.
   for (const group of groups) for (let i = 1; i < group.length; i++) {
     byId.get(group[i - 1]!.wordIds.at(-1)!)!.nextStart = null;
     byId.get(group[i]!.wordIds[0]!)!.prevEnd = null;
@@ -101,7 +96,6 @@ export function cleanupFillers(rawIndex: unknown, transcript: CondenseTranscript
   }
   for (const c of catalog.candidates) {
     const unit = index.units.find(u => u.id === c.unitId)!;
-    // O motor usa sobreposição aberta; um corte precisa caber inteiro na unidade.
     if (c.start < unit.start || c.end > unit.end) { c.verdict = "abstain"; c.abstainReason = "fora da unidade"; }
   }
   catalog.candidates.sort((a, b) => a.start - b.start);
@@ -132,7 +126,6 @@ export function validateSavedFillers(raw: unknown, catalog: FillerCatalog): { de
     }
   }
   if (discarded) result.warnings.push(`${discarded} ${discarded === 1 ? "decisão de cacoete descartada" : "decisões de cacoetes descartadas"}: palavras ou texto divergentes`);
-  // Um arquivo conflitante não pode converter preservação em corte automático.
   result.decisions.cut = result.decisions.cut.filter(d => !result.decisions.kept.some(k => k.candidateId === d.candidateId));
   return result;
 }

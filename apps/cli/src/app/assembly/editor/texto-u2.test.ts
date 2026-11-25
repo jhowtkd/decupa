@@ -116,7 +116,6 @@ function mount(p: ReturnType<typeof project>) {
 function toggleDetails(root: El, details: El) {
   details.querySelector("summary")!.click();
   details.open = !details.open;
-  // O fake DOM não implementa o evento nativo de toggle/capture de <details>.
   root.dispatchEvent({ type: "toggle", target: details, bubbles: false });
 }
 
@@ -234,8 +233,6 @@ it("preserva foco da palavra ao mover e desfazer a ordem das cenas", () => {
 
   const originalInsertBefore = El.prototype.insertBefore;
   El.prototype.insertBefore = function (node: El, ref: El | null) {
-    // Reproduz Chromium ao reordenar uma casca: mover uma filha pode desfocar
-    // a palavra ativa que pertence à região .measure.
     if (this.classList.contains("measure") && node.parentElement === this && document.activeElement) {
       document.activeElement.blur();
     }

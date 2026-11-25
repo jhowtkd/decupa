@@ -166,9 +166,6 @@ describe("formatTruthFile", () => {
 
 describe("runMarkWeb: origem do POST /truth", () => {
   it("recusa POST de outra origem com 403", async () => {
-    // Mesma garantia do app limpar: bind em 127.0.0.1 protege da rede, não
-    // do navegador. A diferença é que aqui o POST sobrescreve o truth-file
-    // da medição — dado de bancada, não só estado de tela.
     const dir = await mkdtemp(join(tmpdir(), "mark-web-"));
     let saved!: Promise<MarkWebResult>;
     const up = new Promise<number>((resolvePort) => {
@@ -189,8 +186,6 @@ describe("runMarkWeb: origem do POST /truth", () => {
     });
     expect(stranger.status).toBe(403);
 
-    // O servidor só encerra depois que um POST legítimo salva: com a origem
-    // certa a sessão fecha como na prática, e o runMarkWeb resolve.
     const fromPage = await fetch(`http://127.0.0.1:${port}/truth`, {
       method: "POST",
       headers: { origin: `http://127.0.0.1:${port}`, "content-type": "application/json" },

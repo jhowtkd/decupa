@@ -1,5 +1,3 @@
-// A faixa do studio em trilhas: blocos proporcionais, zoom, estados escritos
-// quando falta dado (miniatura, onda, áudio, apoio, fala) e a legacy intacta.
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createState } from "./state.js";
@@ -27,7 +25,6 @@ const cena = (id: string, sourceId: string, end: number, support: unknown[] = []
   id, objective: "Cena " + id, takes: [take("t" + id, sourceId, end)], support, gaps: [],
 });
 
-/** 10 s no total: s1 (a, 4 s) com um apoio de 1 s a 3 s, s2 (b, 2 s) e s3 (c, 4 s); 25 fps. */
 function projeto(extra: Record<string, unknown> = {}) {
   return {
     revision: 3,
@@ -77,7 +74,6 @@ function monta(opcoes: Opcoes = {}) {
   return { document, faixa, state, fetchMock, pedidos, api };
 }
 
-/** left/width em % do atributo style do bloco. */
 function pct(el: El) {
   const style = el.getAttribute("style") ?? "";
   const num = (prop: string) => Number(new RegExp("(?:^|;)" + prop + ":([\\d.]+)%").exec(style)?.[1]);
@@ -126,7 +122,6 @@ it("studio: quatro trilhas sob a mesma faixa, com blocos proporcionais de cena, 
     expect(faixa.querySelectorAll(".seq-lane.lane-" + trilha), trilha).toHaveLength(1);
   }
   const duracao = 10;
-  // Vídeo: cenas em % da duração.
   const cenas = faixa.querySelectorAll('.lane-video .seq-bloco[data-kind="scene"]');
   expect(cenas.map((el) => el.dataset.scene)).toEqual(["s1", "s2", "s3"]);
   const esperadoCena: Array<[number, number]> = [[0, 4], [4, 2], [6, 4]];
@@ -137,19 +132,16 @@ it("studio: quatro trilhas sob a mesma faixa, com blocos proporcionais de cena, 
     expect(Number(el.dataset.start)).toBeCloseTo(esperadoCena[i]![0], 6);
     expect(Number(el.dataset.end)).toBeCloseTo(esperadoCena[i]![0] + esperadoCena[i]![1], 6);
   });
-  // Apoio: 1 s a 3 s.
   const apoio = faixa.querySelectorAll(".lane-apoio .seq-bloco.seq-apoio");
   expect(apoio).toHaveLength(1);
   proximo(pct(apoio[0]!).left, 10);
   proximo(pct(apoio[0]!).width, 20);
-  // Áudio: um bloco por cena, na mesma posição da cena.
   const audios = faixa.querySelectorAll(".lane-audio .seq-audio");
   expect(audios.map((el) => el.dataset.scene)).toEqual(["s1", "s2", "s3"]);
   audios.forEach((el, i) => {
     proximo(pct(el).left, pct(cenas[i]!).left);
     proximo(pct(el).width, pct(cenas[i]!).width);
   });
-  // Legenda: 1–3 s e 5–8 s.
   const cues = faixa.querySelectorAll(".lane-legenda .seq-cue");
   expect(cues.map((el) => el.getAttribute("title"))).toEqual(["primeiro", "segundo"]);
   proximo(pct(cues[0]!).left, 10);
@@ -198,22 +190,18 @@ it("sem miniatura, sem apoio, sem áudio e sem onda são estados escritos", asyn
   const { faixa, document } = monta({ ui: "studio", peaks: { a: "real", b: "204" } });
   await esperar();
   const [v1, v2, v3] = faixa.querySelectorAll(".lane-video .seq-bloco");
-  // Fonte com vídeo: imagem real e nenhum aviso.
   expect(v1!.querySelector("img.timeline-thumb")).not.toBeNull();
   expect(v1!.querySelector(".sem-dado")).toBeNull();
-  // Fonte só de áudio: sem miniatura.
   expect(v2!.querySelector("img")).toBeNull();
   expect(v2!.querySelector(".sem-dado")!.textContent).toBe("sem miniatura");
   expect(v3!.querySelector("img.timeline-thumb")).not.toBeNull();
 
-  // O erro da imagem troca por "sem miniatura".
   const img = v1!.querySelector("img.timeline-thumb")!;
   img.dispatchEvent({ type: "error" });
   expect(v1!.querySelector("img")).toBeNull();
   expect(v1!.querySelector(".sem-dado")!.textContent).toBe("sem miniatura");
   expect(img.isConnected).toBe(false);
 
-  // Áudio: s1 com onda real (escondido), s2 com 204 (visível), s3 sem áudio na fonte.
   const [a1, a2, a3] = faixa.querySelectorAll(".lane-audio .seq-audio");
   expect(a1!.querySelector(".sem-dado")!.hidden).toBe(true);
   expect(a1!.querySelector("canvas.seq-wave")!.hidden).toBe(false);
@@ -223,7 +211,6 @@ it("sem miniatura, sem apoio, sem áudio e sem onda são estados escritos", asyn
   expect(a3!.querySelector(".sem-dado")!.textContent).toBe("sem áudio");
   expect(a3!.querySelector(".sem-dado")!.hidden).toBe(false);
 
-  // Sem apoio.
   const sem = monta({ ui: "studio", project: projeto({ scenes: [cena("s2", "b", 2)] }) });
   await esperar();
   expect(sem.faixa.querySelector(".lane-apoio .lane-vazia")!.textContent).toBe("sem apoio");
@@ -279,11 +266,9 @@ it("legacy (sem ui ou 'legacy'): DOM de antes, sem trilhas, zoom, sem-dado nem f
     expect(faixa.querySelector(".sem-dado")).toBeNull();
     expect(faixa.querySelector(".faixa-trilhas")).toBeNull();
     expect(faixa.querySelector(".faixa-formato")).toBeNull();
-    // Os blocos ficam direto no strip, como antes.
     const blocos = faixa.querySelectorAll(".seq-bloco");
     expect(blocos).toHaveLength(4);
     expect(blocos.every((el) => el.parentElement?.className === "seq-strip")).toBe(true);
-    // As legendas vêm de project.captions, não do estado do studio.
     expect(faixa.querySelectorAll(".seq-captions .seq-cue").map((el) => el.textContent)).toEqual(["da legacy"]);
     expect(pedidos.filter((url) => url.includes("subtitles"))).toEqual([]);
     state.set("zoomSequencia", 4);
@@ -326,7 +311,6 @@ it("legendasFaixa que chega troca só .lane-legenda: strip, blocos e imagem são
   expect(faixa.querySelectorAll(".seq-bloco")).toEqual(blocos);
   faixa.querySelectorAll(".seq-bloco").forEach((el, i) => expect(el).toBe(blocos[i]));
   expect(faixa.querySelector("img.timeline-thumb")).toBe(img);
-  // Chegadas seguintes também.
   state.set("legendasFaixa", { revision: 3, estado: "sem-fala", cues: [] });
   expect(faixa.querySelector(".seq-strip")).toBe(strip);
   expect(faixa.querySelector(".lane-legenda .lane-vazia")!.textContent).toBe("sem fala retida");
@@ -361,7 +345,6 @@ it("peaks 204 durante a preparação mostram 'preparando onda…'; ao terminar, 
   expect(falta().hidden).toBe(false);
   expect(pedidos.filter((url) => url.includes("waveform/a"))).toHaveLength(1);
 
-  // Sem a preparação mudar, outro projeto da mesma revisão não busca de novo.
   state.set("project", projeto({ preparation: { status: "running" } }));
   await esperar();
   expect(pedidos.filter((url) => url.includes("waveform/a"))).toHaveLength(1);
@@ -408,7 +391,6 @@ it("legacy segue guardando a falta de onda: um fetch só por fonte, mesmo com pr
 });
 
 describe("rolagem da faixa com zoom", () => {
-  // O DOM falso não mede layout: a rolagem tem 4000 de conteúdo e a vista é dada à mão.
   beforeEach(() => {
     Object.defineProperty(El.prototype, "scrollWidth", {
       configurable: true,
@@ -425,13 +407,11 @@ describe("rolagem da faixa com zoom", () => {
     t.state.set("playhead", 9);
     const antes = rolagem(t.faixa);
     antes.scrollLeft = 500;
-    // Zoom +: a faixa se redesenha, mantém o centro da vista (500) e não vai a 9 s (≈3350).
     t.faixa.querySelector('[data-zoom="1"]')!.dispatchEvent({ type: "click" });
     expect(t.state.get("zoomSequencia")).toBe(8);
     expect(rolagem(t.faixa).scrollLeft).toBe(500);
     t.faixa.querySelector('[data-zoom="-1"]')!.dispatchEvent({ type: "click" });
     expect(rolagem(t.faixa).scrollLeft).toBe(500);
-    // Revisão nova (redesenho por projeto) também não puxa a vista.
     t.state.set("project", projeto({ revision: 4 }));
     await esperar();
     expect(rolagem(t.faixa).scrollLeft).toBe(500);
@@ -456,10 +436,8 @@ describe("rolagem da faixa com zoom", () => {
     const vista = rolagem(t.faixa);
     vista.clientWidth = 1000;
     vista.scrollLeft = 0;
-    // Dentro da vista (0,5 s ≈ x 200): fica.
     t.state.set("playhead", 0.5);
     expect(vista.scrollLeft).toBe(0);
-    // Fora da vista (9 s ≈ x 3600), tocando: a rolagem vai atrás (x − 25% da vista).
     t.state.set("playhead", 9);
     expect(vista.scrollLeft).toBe(3350);
 

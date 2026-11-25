@@ -336,14 +336,12 @@ it("a Reserva vale para a Limpeza servida sob /projects/:id no modo Raiz", async
   const project = `${base}/projects/${id}`;
   const tab = (tabId: string) => ({ origin: base, "x-decupa-tab": tabId, "content-type": "application/json" });
   try {
-    // No modo Raiz, `app.jobId` é o id do Projeto; o job da Limpeza vem na página.
     const jobId = /get\("job"\)\s*\|\|\s*"([^"]+)"/.exec(await (await fetch(`${project}/`)).text())?.[1];
     expect(jobId).toBeTruthy();
     expect((await fetch(`${project}/reservation`, { method: "POST", headers: tab("A") })).status).toBe(200);
     const cancel = await fetch(`${project}/jobs/${jobId}/cancel`, { method: "POST", headers: tab("B") });
     expect(cancel.status).toBe(409);
     expect((await cancel.json() as { dono: { nome: string } }).dono.nome).toBeTruthy();
-    // Modo Leitura: a outra aba continua lendo o job e a página.
     expect((await fetch(`${project}/jobs/${jobId}`, { headers: { "x-decupa-tab": "B" } })).status).toBe(200);
     expect((await fetch(`${project}/edit-reservation-ui.js`)).status).toBe(200);
   } finally {

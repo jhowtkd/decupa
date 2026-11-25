@@ -1,4 +1,3 @@
-// apps/cli/src/app/assembly/editor/contexto.test.ts
 import { expect, it } from "vitest";
 import { inspectorSections, pendingItems } from "./contexto.js";
 

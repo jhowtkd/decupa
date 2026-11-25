@@ -176,7 +176,6 @@ function memoryStorage(): Storage {
   } as unknown as Storage;
 }
 
-/** O cliente real da gaveta, apontado para o servidor de teste: o que o navegador faz. */
 function enviarPeloHub(base: string, nome: string, bytes: Uint8Array): Promise<{ mediaId: string; deduplicado: boolean }> {
   const upload = new ResumableMediaUpload({
     fetchImpl: (url: string, init?: RequestInit) => fetch(`${base}${url}`, init),
@@ -202,7 +201,6 @@ it("envia Mídias com o cliente do hub e cria o Projeto com elas", async () => {
     const criar = (body: unknown) => fetch(`${base}/project/new`, {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
     });
-    // A regra que a gaveta espelha: Limpeza aceita exatamente uma Mídia.
     expect((await criar({ nome: "Limpeza dupla", fluxo: "limpeza", midias: [aula.mediaId, fala.mediaId] })).status).toBe(400);
 
     const created = await criar({ nome: "Aula da equipe", fluxo: "montagem", midias: [aula.mediaId, fala.mediaId] });

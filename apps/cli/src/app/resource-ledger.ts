@@ -82,8 +82,6 @@ export class ResourceLedger {
     if (info && cached?.stamp === stamp) return cached.value;
     const indexed = info ? await json<Snapshot>(this.path) : null;
     if (indexed) { snapshots.set(this.root, { stamp, value: indexed }); return indexed; }
-    // A ausência do índice nunca significa ausência de detentores: também
-    // protege os consumidores locais de análise antes do próximo boot do Hub.
     const entries: Entry[] = []; const problems: string[] = [];
     const files = await readdir(this.ownersDir).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return []; throw error; });
     for (const file of files.filter(f => f.endsWith(".json"))) {
@@ -121,7 +119,6 @@ export class ResourceLedger {
     this.pendingReconciliation = incomplete.get(this.root)!.get(scope)!;
     this.pendingReconciliation.previous = previous;
   }
-  /** Desfaz somente a marca desta inicialização, nunca um erro ou outro boot. */
   cancelPendingReconciliation(): void {
     const scope = this.projectDir ?? this.projectsRoot ?? this.root;
     const dirty = incomplete.get(this.root);
@@ -139,7 +136,6 @@ export class ResourceLedger {
     if (this.pendingReconciliation && dirty?.get(scope) === this.pendingReconciliation) dirty.delete(scope);
     if (!dirty?.size) incomplete.delete(this.root);
   }
-  /** Publicação editorial e limpeza compartilham esta fronteira, sempre antes do references.lock. */
   async withPublicationLock<T>(fn: () => Promise<T>): Promise<T> {
     const run = () => withStorageLock(join(this.root, ".decupa", "publications.lock"), fn);
     const turn = (publicationTurns.get(this.root) ?? Promise.resolve()).then(run, run);
@@ -197,7 +193,6 @@ export class ResourceLedger {
     const pending = await this.pendingCleanups();
     if (pending.some(tx => opts.all || tx.projectDir === opts.projectDir || opts.resources?.some(key => tx.resources.includes(key)))) throw new CleanedResourceError("limpeza interrompida ou em andamento; reinicie o Projeto de origem para reconciliar");
   }
-  /** A confirmação usa a mesma exclusão de register/sync/reconcile. */
   async withCleanupLock<T>(fn: (release: (dir: string, resources: string[]) => Promise<void>) => Promise<T>): Promise<T> {
     return serial(this.root, () => fn(async (dir, resources) => {
       const snapshot = await this.read();
@@ -254,7 +249,6 @@ export class ResourceLedger {
       if (current) await this.put(snapshot, { owner: current.owner, resources: current.resources.filter(r => !resources.includes(r)) });
     });
   }
-  /** Libera somente o detentor. Nunca remove mídia ou derivados. */
   async release(id: string): Promise<void> {
     await serial(this.root, async () => {
       const snapshot = await this.read();
@@ -262,7 +256,6 @@ export class ResourceLedger {
       await this.write({ ...snapshot, entries: snapshot.entries.filter(e => e.owner.id !== id) });
     });
   }
-  /** Limpeza futura deve abortar se algum manifesto não pôde ser reconciliado. */
   async references(key: string, projectDir?: string): Promise<ResourceOwner[]> {
     await this.assertNoCleanup({ projectDir, resources: [key], all: key === "cleanup:completeness" && !projectDir });
     const snapshot = await this.read();
@@ -296,8 +289,6 @@ export class ResourceLedger {
   async reconcile(opts: { signal?: AbortSignal } = {}): Promise<void> {
     const check = () => opts.signal?.throwIfAborted();
     check();
-    // Hub vazio não precisa criar metadados. Este atalho só conclui seu
-    // próprio marcador pendente; não limpa erros nem publica um snapshot.
     if (!this.projectDir && !await stat(this.path).catch(() => null) && !await stat(this.ownersDir).catch(() => null)
       && (!this.projectsRoot || !(await directories(this.projectsRoot)).length)) {
       check();
@@ -313,7 +304,6 @@ export class ResourceLedger {
         this.projectDir ? resolve(owner.projectDir) === this.projectDir
           : this.projectsRoot ? dirname(resolve(owner.projectDir)) === this.projectsRoot : false
       );
-      // Um boot parcial só substitui o próprio escopo, nunca os outros Hubs.
       const entries = new Map(previous.entries.filter(e => !owns(e.owner)).map(e => [e.owner.id, e]));
       const withinScope = (path: string) => this.projectDir ? resolve(path) === this.projectDir : this.projectsRoot ? resolve(path) === this.projectsRoot || dirname(resolve(path)) === this.projectsRoot : false;
       const problems: string[] = (previous.problems ?? []).filter(path => path.includes("/") && !withinScope(path));
@@ -338,8 +328,6 @@ export class ResourceLedger {
           entries.set(entry.owner.id, entry);
         } catch { check(); problems.push(file); }
       });
-      // A Raiz pode conter muitas pastas que não são Projetos. A descoberta
-      // limita I/O concorrente e não serializa duas leituras por pasta alheia.
       const derived = await mapDisk(dirs, async dir => {
         check();
         const found: Entry[] = [];
@@ -383,8 +371,6 @@ export class ResourceLedger {
       });
       for (const found of derived) for (const entry of found) entries.set(entry.owner.id, entry);
       for (const entry of entries.values()) entry.resources = entry.resources.filter(key => !releases[entry.owner.projectDir ?? ""]?.includes(key));
-      // Também persiste detentores derivados: outro escopo consegue refazer
-      // o índice inteiro quando o arquivo de índice é perdido.
       await mapDisk([...entries.values()], async entry => {
         check();
         const payload = JSON.stringify(entry);
@@ -402,15 +388,11 @@ export async function initializeResourceLedger(opts: { root: string; projectsRoo
   const root = resolve(opts.root); const projectsRoot = opts.projectsRoot ? resolve(opts.projectsRoot) : undefined;
   if (projectsRoot) {
     projectRoots.set(projectsRoot, root);
-    // Projetos criados antes do boot podem ter um binding local provisório.
-    // A raiz explícita do Hub passa a governá-los antes da reconciliação.
     for (const project of bindings.keys()) if (dirname(project) === projectsRoot) bindings.set(project, root);
   }
   contexts.set(root, { now: opts.now, env: opts.env });
   if (opts.projectDir) bindings.set(resolve(opts.projectDir), root);
   const ledger = new ResourceLedger(root, projectsRoot, opts.projectDir ? resolve(opts.projectDir) : undefined); ledgers.set(root, ledger);
-  // O boot pode estabelecer os bindings antes de escutar, sem iniciar I/O
-  // de descoberta. Até a reconciliação terminar, a limpeza falha fechada.
   if (opts.deferReconciliation) ledger.markPendingReconciliation();
   else try { await ledger.reconcile(); } catch (error) { ledger.markIncomplete(error); }
   return ledger;
@@ -437,7 +419,6 @@ export function resourceLedgerForProject(dir: string): ResourceLedger {
   if (!ledger) { ledger = new ResourceLedger(root); ledgers.set(root, ledger); }
   return ledger;
 }
-/** O índice derivado não invalida um commit editorial já publicado. */
 export async function safeSyncProject(dir: string, project: DiskProject): Promise<void> {
   const ledger = resourceLedgerForProject(dir);
   try { await ledger.syncProject(dir, project); } catch (error) { ledger.markIncomplete(error, dir); }
@@ -450,11 +431,9 @@ export async function withResourceWork<T>(dir: string, kind: "preparation" | "re
   try { return await fn(); } finally { try { await ledger.release(id); } catch (error) { ledger.markIncomplete(error, projectDir); } }
 }
 
-/** Protege a publicação e a sincronização posterior, sem converter falha pós-commit em falha editorial. */
 export async function withProjectResourcePublication<T>(dir: string, project: DiskProject, publish: () => Promise<T>, opts: { creating?: boolean } = {}): Promise<T> {
   const ledger = resourceLedgerForProject(dir);
   const sources = await ledger.newProjectSources(dir, project);
-  // Metadados não dependem da disponibilidade do ledger antes do commit.
   if (!sources.length && !opts.creating) return publish();
   if (!sources.length && opts.creating) {
     const receipt = join(ledger.root, ".decupa", "resource-releases", `${createHash("sha256").update(resolve(dir)).digest("hex")}.json`);

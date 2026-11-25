@@ -1,11 +1,5 @@
-/** Shell da Montagem que o servidor entrega: `legacy` (bancada atual) ou `studio` (redesign). */
 export type EditorUi = "legacy" | "studio";
 
-/**
- * `DECUPA_EDITOR_UI` escolhe o shell no boot. Ausente ou vazia é `legacy`; um
- * valor desconhecido também cai na `legacy`, o estado seguro, mas avisa quem
- * subiu o servidor em vez de ignorar o erro de digitação em silêncio.
- */
 export function editorUiFromEnv(
   env: Record<string, string | undefined>,
   warn: (message: string) => void = (message) => console.error(message),
@@ -19,14 +13,6 @@ export function editorUiFromEnv(
 
 const STUDIO_META = '<meta name="decupa-editor-ui" content="studio">';
 
-/**
- * Shell do studio das telas com script inline (Configurações, Limpeza de fala,
- * marcação manual): o mesmo HTML da legacy com a meta da variante e o
- * studio.css no fim do `<head>`. Ids e script ficam idênticos, então o studio
- * dessas telas só muda por CSS. A legacy nunca passa por aqui; aplicar de novo
- * devolve o mesmo HTML. Um `</head>` a mais (num comentário ou num script)
- * deixaria a injeção no lugar errado sem erro, então ele é recusado.
- */
 export function withStudioShell(html: string, cssHref: string): string {
   if (html.includes(STUDIO_META)) return html;
   const end = html.indexOf("</head>");

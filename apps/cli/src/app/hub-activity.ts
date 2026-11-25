@@ -44,7 +44,6 @@ export type HubActivityOptions = {
   env?: Record<string, string | undefined>;
 };
 
-/** Falha de observação não deve apagar a lista de Projetos nem fingir fila vazia. */
 export async function readCoordinatorActivity(coordinator?: Pick<FileCoordinator, "queue" | "holders">) {
   const [queue, holders] = await Promise.allSettled([
     coordinator?.queue?.() ?? Promise.resolve([]), coordinator?.holders?.() ?? Promise.resolve([]),
@@ -58,7 +57,6 @@ export async function readCoordinatorActivity(coordinator?: Pick<FileCoordinator
 
 export async function projectActivity(dir: string, id: string, kind: "assembly" | "cleanup", now: () => number, opts: HubActivityOptions): Promise<HubActivity> {
   const runtime = await opts.runtime?.(id);
-  // Consultar ocupantes e esperas não reivindica slots nem inicia runtimes.
   const local = await readCoordinatorActivity(createFileCoordinator(join(dir, ".decupa", "coordinator"), { now }));
   const belongs = (entry: { projectId?: string }) => entry.projectId === resolve(dir) || entry.projectId === id;
   const waiters = [...(opts.queue ?? []).filter(belongs), ...local.queue];

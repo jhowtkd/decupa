@@ -8,11 +8,6 @@ export interface RangeSpec {
   end: number;
 }
 
-/**
- * Interpreta `Range: bytes=start-end`. Devolve null quando o cabeçalho está
- * ausente ou malformado — nesse caso o corpo inteiro é servido.
- * O `<video>` do navegador depende disso para buscar sem baixar tudo.
- */
 export function parseRange(header: string | undefined, size: number): RangeSpec | null {
   if (!header) return null;
   const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
@@ -21,7 +16,6 @@ export function parseRange(header: string | undefined, size: number): RangeSpec 
   const [, rawStart, rawEnd] = match;
   if (rawStart === "" && rawEnd === "") return null;
 
-  // "bytes=-500" = os últimos 500 bytes.
   if (rawStart === "") {
     const length = Number(rawEnd);
     if (length <= 0) return null;
@@ -35,7 +29,6 @@ export function parseRange(header: string | undefined, size: number): RangeSpec 
   return { start, end };
 }
 
-/** Serve o arquivo com `Accept-Ranges`, para o player buscar só o trecho. */
 export async function serveMedia(
   req: IncomingMessage,
   res: ServerResponse,

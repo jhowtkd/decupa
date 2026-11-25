@@ -1,6 +1,3 @@
-// Imprime o `subtitleRecord` do Projeto como ele está no disco: a fonte única
-// das legendas da prévia e da exportação. Roda fora do runner (strip-types):
-//   node --experimental-strip-types e2e/apoio/legendas.ts <pasta-do-projeto>
 import { loadProject } from "../../apps/cli/src/app/assembly/store.ts";
 import { subtitleRecord } from "../../apps/cli/src/app/assembly/subtitles.ts";
 

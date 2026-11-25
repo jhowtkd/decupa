@@ -27,8 +27,6 @@ it("página servida contém o guia vazio em 3 passos com CTA", async () => {
   expect(empty.project.assembly.sources).toHaveLength(0);
 
   const page = await (await fetch(`${base}/`)).text();
-  // Guia sai do HTML estático: o shell entrega os mounts e o mountTexto
-  // renderiza o guia (emptyGuideHtml, testado em texto.test.ts).
   expect(page).toContain('id="texto"');
   expect(page).toContain('id="dropzone"');
   expect(page).toContain('accept="video/*,audio/*"');
@@ -56,8 +54,6 @@ it("com mídia presente, o cliente servido troca o guia pelo conteúdo normal", 
   };
   expect(opened.project.assembly.sources).toHaveLength(1);
 
-  // O render condicional servido só mostra o guia sem fontes; com mídia,
-  // o ramo normal (transcrição/prosa) substitui o #texto.
   const testo = await (await fetch(`${base}/editor/texto.js`)).text();
   expect(testo).toContain("needsEmptyGuide(p)");
   expect(testo).toContain("emptyGuideHtml(accept)");

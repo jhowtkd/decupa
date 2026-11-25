@@ -52,7 +52,6 @@ export function createReservationLifecycle({ acquire, release, heartbeat, setInt
   return { start, stop, resume, pagehide, pageshow };
 }
 
-/** Confirma a tomada da Reserva mostrando a idade e o risco de um sinal recente. */
 async function confirmEditTakeover(owner) {
   return new Promise((resolve) => {
     const dialog = document.createElement("dialog");
@@ -97,7 +96,6 @@ function ownerFrom(body) {
   return body?.dono ? { ...body.dono, mesmaPessoa: body.mesmaPessoa === true } : null;
 }
 
-/** Monta a faixa, a tomada, o sinal e a liberação da Reserva da página. */
 /**
  * @param {{ onReadOnly?: (owner: unknown) => void, onTakeover?: () => unknown, tabIdentity?: { ready: () => Promise<unknown>, onChange: (listener: () => void) => unknown } }} options
  */
@@ -179,7 +177,6 @@ export function mountEditReservationUI({
       if (response.status === 409) handleConflict(body);
       else if (response.ok) setReadOnly(null, { confirmed: true });
     } catch {
-      // O próximo sinal tenta renovar ou revela que outra aba assumiu.
     }
   }
 
@@ -220,8 +217,6 @@ export function mountEditReservationUI({
     identityChanging = true;
     notifyReadOnly();
     paintReadOnly();
-    // Uma troca tardia identifica esta página como cópia; a nova Reserva só é
-    // aceita se o servidor confirmar que ela ainda pode editar.
     void acquireQueued().then((acquired) => {
       if (generation !== identityChangeGeneration) return;
       if (!acquired && !currentOwner) return;

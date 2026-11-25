@@ -1,9 +1,5 @@
 import { projectHeaders, projectPath } from "../project-path.js";
 
-// Cliente HTTP mínimo do editor texto-centrado (Task 4). Sem DOM:
-// o estado de carregamento sai via `onStatus({busy, label?, error?})`
-// injetado pela página. Mantém o espírito de trackStart/trackEnd do
-// page.js (contagem de em-voo + rótulo + erro por resposta).
 export function createApi({ onStatus } = {}) {
   let inflight = 0;
   let label = null;
@@ -44,7 +40,6 @@ export function createApi({ onStatus } = {}) {
 
   return { call };
 }
-/** Um timer e uma consulta em voo, inclusive se refresh notificar o estado. */
 export function createProjectPoller({ refresh, isBusy, interval = 1000 }) {
   let timer = null;
   let inflight = false;
@@ -56,7 +51,6 @@ export function createProjectPoller({ refresh, isBusy, interval = 1000 }) {
       try {
         await refresh();
       } catch {
-        // O cliente já apresenta o erro; a consulta seguinte tenta reconectar.
       } finally {
         inflight = false;
         schedule();
@@ -65,4 +59,3 @@ export function createProjectPoller({ refresh, isBusy, interval = 1000 }) {
   }
   return { schedule };
 }
-//

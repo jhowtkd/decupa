@@ -166,7 +166,6 @@ it("cancelada prevalece sobre falha anterior: sem vermelho, o erro fica só no d
     tone: "cancelled", title: "Preparação cancelada",
     detail: "As etapas concluídas ficam guardadas. Retome para concluir o que falta.",
   });
-  // Sem cancelar, a mesma falha continua sendo falha.
   const interrompida = { ...p, preparation: { ...p.preparation, status: "interrupted" } };
   expect(sourceProgress(interrompida, falhou)).toMatchObject({ tone: "error", label: "Analisar imagens: falhou" });
 });
@@ -182,7 +181,6 @@ it("cancelada prevalece também sem entrada em sources (prévia): erro antigo da
     tone: "cancelled", title: "Preparação cancelada",
     detail: "As etapas concluídas ficam guardadas. Retome para concluir o que falta.",
   });
-  // Sem preparação cancelada, o erro da análise continua sendo falha.
   expect(sourceProgress({ ...base, preparation: null }, source)).toMatchObject({ tone: "error", label: "Falha na análise" });
 });
 

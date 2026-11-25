@@ -5,12 +5,6 @@ import { describe, expect, it } from "vitest";
 import { renderDoctor, runDoctor } from "./doctor.ts";
 import { writeCredentials } from "@decupa/triage";
 
-/**
- * Executor falso: binário conhecido existe (código 0), o resto não.
- * Qualquer python responde: o doctor prova o Python do motor via
- * enginePython() e os sidecars pelo Python do venv de cada um, em caminho
- * absoluto — em teste real quem responde é o fakeRun.
- */
 const fakeRun = async (command: string, _args: string[]): Promise<{ code: number }> =>
   ({ code: ["ffmpeg", "ffprobe", "uv"].includes(command) || /python(3)?(\.exe)?$/.test(command) ? 0 : 1 });
 
@@ -29,8 +23,6 @@ it("doctor informa origem do usuário para a OpenAI e o Jev sem exibir chaves", 
   expect(JSON.stringify(explicit)).not.toContain("env-luna");
 });
 
-/** HOME sem credencial: o doctor lê ~/.decupa/credentials, e o da máquina
- *  de quem roda a suíte não pode decidir o resultado. */
 const emptyHome = () => mkdtemp(join(tmpdir(), "doctor-home-"));
 
 it("doctor mostra o texto da Montagem: Luna sem a opção, Sol ativo com origem, e falha de valor inválido", async () => {
@@ -47,7 +39,6 @@ it("doctor mostra o texto da Montagem: Luna sem a opção, Sol ativo com origem,
   expect(active.find(l => l.name === "texto da Montagem")?.detail).toContain("origem: usuário (tela)");
   expect(JSON.stringify(active)).not.toContain("user-sol");
 
-  // Sol escolhido e chave ausente: não cai em silêncio, a linha fica vermelha.
   const noKey = await emptyHome();
   await writeCredentials(noKey, { assemblyTextProvider: "openai" });
   const missing = await runDoctor({ run: fakeRun, home: noKey, env: {} });
@@ -69,7 +60,6 @@ it("doctor mostra a OpenAI efetiva, sem enviar requisições e sem usar credenci
   const lines = await runDoctor({ run: fakeRun, home: await emptyHome(), env: { OPENAI_API_KEY: "openai-fake" } });
   expect(lines.find(l => l.name === "OpenAI")).toMatchObject({ ok: true, detail: expect.stringContaining("gpt-6-luna") });
   expect(renderDoctor(lines)).not.toContain("openai-fake");
-  // Chaves e endpoints de outros provedores no ambiente não contam.
   const other = await runDoctor({ run: fakeRun, home: await emptyHome(), env: { ZAI_API_KEY: "z", GEMINI_API_KEY: "g", DECUPA_API_KEY: "d", DECUPA_BASE_URL: "https://outro.example/v1" } });
   expect(other.find(l => l.name === "OpenAI")).toMatchObject({ ok: false, detail: expect.stringContaining("OpenAI") });
   const empty = await runDoctor({ run: fakeRun, home: await emptyHome(), projectDir: await emptyHome(), env: {} });
@@ -91,12 +81,6 @@ it("arquivo de credenciais antigo no home: a OpenAI fica vermelha pedindo a chav
   expect(JSON.stringify(lines)).not.toContain("chave-antiga-zai");
 });
 
-/**
- * Motor mínimo num tmpdir: só o que o doctor abre — `condense.py` para a
- * checagem de existência e `condense_lang.py` com (ou sem) o patch PT-BR.
- * O clone do motor vive em `work/`, que não é versionado, então o teste não
- * pode depender de ele estar no checkout — injeta o caminho falso.
- */
 async function writeFakeEngine(patched: boolean): Promise<string> {
   const engine = await mkdtemp(join(tmpdir(), "doctor-motor-"));
   const tools = join(engine, "mcp", "ve_tools");
@@ -119,8 +103,6 @@ describe("runDoctor", () => {
       run: fakeRun,
       env: { OPENAI_API_KEY: "k" },
       home: await emptyHome(),
-      // engine injetado: o motor real fica em work/, fora do git — nem todo
-      // checkout o tem, e o teste verde não pode depender disso
       engine,
     });
     expect(lines.every((l) => l.ok)).toBe(true);
@@ -128,15 +110,11 @@ describe("runDoctor", () => {
 
   it("binário ausente vira linha vermelha com conserto", async () => {
     const lines = await runDoctor({
-      // O fakeRun de cima conhece o ffmpeg; aqui o cenário é outro — máquina
-      // recém-clonada, nenhum binário no PATH.
       run: async () => ({ code: 1 }),
       env: {},
     });
     const ffmpeg = lines.find((l) => l.name === "ffmpeg")!;
     expect(ffmpeg.ok).toBe(false);
-    // Pré-requisito aponta ao guia, não a um gerenciador de pacote de uma
-    // plataforma só (brew não existe no Windows).
     expect(ffmpeg.fix).toMatch(/docs\/setup\/GUIA\.md/);
     expect(ffmpeg.fix).not.toMatch(/brew/);
   });
@@ -172,8 +150,6 @@ describe("runDoctor", () => {
   });
 
   it("motor sem o patch PT-BR vira linha vermelha apontando o setup", async () => {
-    // Mesmo fake do teste verde, mas sem ponto ASCII nem léxico: é exatamente
-    // o estado de um clone novo do motor, que o teste de existência não pega.
     const engine = await writeFakeEngine(false);
     const lines = await runDoctor({ run: fakeRun, env: {}, engine });
     const patch = lines.find((l) => l.name === "patch PT-BR do motor")!;
@@ -194,9 +170,6 @@ describe("runDoctor", () => {
     expect(lines.some((line) => ["OpenAI", "Jev", "texto da Montagem"].includes(line.name))).toBe(false);
     expect(calls.some((args) => args.includes("import whisperx"))).toBe(true);
     expect(calls.some((args) => args.includes("import mediapipe"))).toBe(true);
-    // O doctor não vira instalador: nenhum `uv run`, que criava .venv vazio;
-    // o import roda no Python do venv, em caminho absoluto (sem depender do
-    // cwd), e o Python do motor também é provado.
     expect(calls.some(([command, ...args]) => command === "uv" && args[0] === "run")).toBe(false);
     const whisperx = calls.find((args) => args.includes("import whisperx"))!;
     expect(isAbsolute(whisperx[0]!)).toBe(true);
@@ -207,8 +180,6 @@ describe("runDoctor", () => {
 
   it("import que retorna code 1 vira linha vermelha apontando o setup", async () => {
     const lines = await runDoctor({
-      // Cenário: venvs incompletos — todo `python -c 'import ...'` falha,
-      // o resto da máquina responde normal.
       run: async (command, args) =>
         args.some((a) => a.startsWith("import ")) ? { code: 1 } : fakeRun(command, args),
       env: {},

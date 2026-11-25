@@ -1,7 +1,3 @@
-// PR 6, integração sobre o body real do studio.html (como studio-bancada.test.ts):
-// o rastreio da cobertura (cobertura.js) sobrevive à troca de etapa sem listener
-// a mais, a aprovação sem assistir pede confirmação, e a Entrega do studio
-// mostra os itens por revisão enquanto a legacy fica com a lista plana.
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { mountCobertura } from "./cobertura.js";
@@ -49,7 +45,6 @@ function projeto(over: Record<string, unknown> = {}) {
   };
 }
 
-/** Monta os controladores reais; `ui` escolhe a variante do mountContexto. */
 function monta(ui?: "studio", delivery: unknown = null) {
   const document = installDom(BODY);
   if (delivery) {
@@ -76,7 +71,6 @@ function monta(ui?: "studio", delivery: unknown = null) {
   return { document, state, api, video, player, adicionados };
 }
 
-/** Simula o player: duração, ranges de played e a posição lida, com o timeupdate. */
 function toca(video: El, ate: number, duracao = 10) {
   Object.defineProperty(video, "duration", { value: duracao, configurable: true });
   Object.defineProperty(video, "played", {
@@ -91,8 +85,6 @@ function assisteTudo(video: El, desde = 1, duracao = 10) {
 }
 const chamadasAprovar = (api: { call: ReturnType<typeof vi.fn> }) => api.call.mock.calls.filter(([path]) => path === "project/approve-final");
 
-// ---- 4. Cobertura: estável na troca de etapa, sem listener a mais ----
-
 it("o rastreio instala cada listener do player uma vez e montar de novo não repete", () => {
   const t = monta("studio");
   const cobertura = t.adicionados.mock.calls.filter(([tipo]) => EVENTOS.includes(tipo));
@@ -104,7 +96,6 @@ it("o rastreio instala cada listener do player uma vez e montar de novo não rep
   const dois = mountCobertura({ state, video: t.video as never });
   expect(dois).toBe(um);
   expect(t.adicionados.mock.calls.length).toBe(antes);
-  // Montar o stage de novo no mesmo vídeo também não instala nada.
   mountStage({ state: t.state, api: t.api, player: t.player });
   expect(t.adicionados.mock.calls.filter(([tipo]) => EVENTOS.includes(tipo))).toHaveLength(EVENTOS.length);
 });
@@ -114,7 +105,6 @@ it("trocar de etapa N vezes não muda watched/watchCoverage nem os listeners do 
   t.state.set("project", projeto());
   expect(t.video.getAttribute("data-rev")).toBe("3");
 
-  // Bancada real: a troca de etapa passa por show().
   const largura = { matches: true, addEventListener() {} };
   const setStage = (stage: string) => {
     if (t.state.get("stage") === stage) bancada.show(stage);
@@ -145,7 +135,6 @@ it("trocar de etapa N vezes não muda watched/watchCoverage nem os listeners do 
   expect(t.video.src).toBe(src);
   expect(t.video.currentTime).toBe(5);
 
-  // Continuar tocando depois das trocas segue de onde parou.
   for (let t2 = 6; t2 <= 10; t2 += 1) toca(t.video, t2);
   expect(t.state.get("watchCoverage").covered).toBeGreaterThan(cobertura.covered);
 });
@@ -161,26 +150,21 @@ it("cobertura completa marca watched; voltar zera; trocar o src (revisão nova) 
   expect(t.state.get("watched")).toEqual({ revision: 3, ended: true });
   expect(t.state.get("watchCoverage")).toMatchObject({ revision: 3, complete: true });
 
-  // Voltar (seek para trás) recomeça a contagem.
   t.video.currentTime = 2;
   Object.defineProperty(t.video, "played", { value: { length: 1, start: () => 0, end: () => 2 }, configurable: true });
   t.video.dispatchEvent({ type: "timeupdate" });
   expect(t.state.get("watched")?.ended).toBe(false);
   expect(t.state.get("watchCoverage")).toMatchObject({ complete: false, covered: 0 });
 
-  // Recomeçar do início: voltar a 0 zera de novo e a prévia inteira refaz a cobertura.
   toca(t.video, 0);
   assisteTudo(t.video);
   expect(t.state.get("watched")?.ended).toBe(true);
 
-  // Revisão nova: o src troca, a cobertura recomeça para a v4 e o assistido cai.
   t.state.set("project", projeto({ revision: 4, previewRevision: 4 }));
   expect(t.video.getAttribute("data-rev")).toBe("4");
   expect(t.state.get("watched")?.ended).toBe(false);
   expect(t.state.get("watchCoverage")).toMatchObject({ revision: 4, covered: 0, complete: false });
 });
-
-// ---- 5. Confirmação explícita sem assistir tudo ----
 
 it("studio: o painel fica no palco depois do vídeo, do cartão e da linha da legenda, fora do #stage", () => {
   const t = monta("studio");
@@ -230,16 +214,11 @@ it("com prévia que não é a atual, aprovar não confirma nem envia nada", () =
   expect(chamadasAprovar(t.api)).toHaveLength(0);
 });
 
-// ---- 3 (DOM) e 6. Entrega do studio vs. legacy ----
-
 const verificacao = (revision: number) => ({ revision, status: "pendente", package: true, legendas: { status: "pronto" } });
 const entrega = { status: "ready", revision: 3, drpPath: "/x/projeto.drp" };
 
-/** Deixa o fetch de resolve-status (capacidades e registro do Resolve) resolver. */
 type Link = El & { href: string; download: string };
-/** Os <a> de um trecho do DOM; href e download são propriedades soltas no DOM falso. */
 const links = (raiz: El) => raiz.querySelectorAll("a") as Link[];
-/** O <li> "Revisão pronta" do checklist (o rótulo é um filho do li no DOM falso). */
 const itemPronto = (document: ReturnType<typeof installDom>) => document.getElementById("deliveryChecklist")!.children
   .find((li) => li.children.some((filho) => filho.textContent === "Revisão pronta"))!;
 const esperaFetch = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -312,13 +291,10 @@ it("page.html (legacy) não tem nada do painel nem dos itens da Entrega do studi
   for (const marca of ["revisaoPainel", "entregaItens", "revisao-painel"]) expect(PAGE, marca).not.toContain(marca);
 });
 
-// ---- Atividade › Cobertura (legacy) com o rastreio real ----
-
 const textoCobertura = (state: ReturnType<typeof createState>) => activityView({
   project: state.get("project"), watched: state.get("watched"), coverage: state.get("watchCoverage"),
 } as never) as unknown as Record<string, unknown>;
 
-/** Acha o texto da cobertura na projeção da Atividade, onde quer que ela o ponha. */
 function acha(view: unknown, trecho: RegExp): boolean {
   return JSON.stringify(view).match(trecho) !== null;
 }
@@ -330,7 +306,6 @@ it("legacy: a Atividade mostra os segundos vistos da prévia e, no Original, cob
   for (let segundo = 1; segundo <= 5; segundo += 1) toca(t.video, segundo);
   expect(acha(textoCobertura(t.state), /Prévia v3 · 0:05 de 0:10 vistos/)).toBe(true);
 
-  // playOriginal troca o src sem data-rev: a cobertura da prévia deixa de valer.
   t.video.removeAttribute("data-rev");
   t.video.dataset.source = "a";
   t.video.src = "/project/original/a";
@@ -340,8 +315,6 @@ it("legacy: a Atividade mostra os segundos vistos da prévia e, no Original, cob
   expect(acha(visao, /Prévia v3 · cobertura não confirmada nesta sessão/)).toBe(true);
   expect(acha(visao, /0:42|vistos/)).toBe(false);
 });
-
-// ---- Formato na Entrega: diálogo do PR 5 no studio, o antigo só na legacy ----
 
 const comFormato = () => projeto({
   finalApprovedRevision: 3,

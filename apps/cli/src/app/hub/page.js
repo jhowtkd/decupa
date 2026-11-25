@@ -30,8 +30,6 @@ const mediaEmpty = document.getElementById("mediaEmpty");
 const pauseButton = document.getElementById("pauseUploads");
 const uploadStatus = document.getElementById("uploadStatus");
 const createButton = document.getElementById("createProject");
-// Sem o acervo configurado, o servidor responde 404 aos envios: a gaveta avisa
-// antes de o usuário escolher um arquivo que não teria para onde ir.
 const mediaEnabled = document.querySelector('meta[name="decupa-media-enabled"]')?.getAttribute("content") === "true";
 const driveEnabled = document.querySelector('meta[name="decupa-drive-enabled"]')?.getAttribute("content") === "true";
 
@@ -112,14 +110,12 @@ function render() {
   renderSelection();
   const isEmpty = projects.length === 0;
   emptyElement.hidden = !isEmpty;
-  // O erro da última carga fica visível até uma carga dar certo.
   if (statusElement.classList.contains("error")) return;
   if (state.projects.length > 0 && isEmpty) statusElement.textContent = "Nenhum Projeto corresponde aos filtros.";
   else statusElement.textContent = state.projects.length === 1 ? "1 Projeto" : `${state.projects.length} Projetos`;
 }
 
 async function load() {
-  // Uma sondagem lenta não pode sobrescrever a lista de uma mais nova.
   const token = ++state.loadToken;
   try {
     const response = await fetch(rootPath("api", "projects"), { cache: "no-store" });
@@ -173,7 +169,6 @@ async function applyAction(action, projects) {
   feedback.focus();
   render();
   let ok = 0;
-  // Série evita rajada de exportações; cada falha fica vinculada ao Projeto.
   for (const project of projects) {
     try {
       const response = await runProjectAction(project, action);
@@ -226,10 +221,6 @@ function stopPolling() {
   if (state.timer !== null) { window.clearInterval(state.timer); state.timer = null; }
 }
 
-/* ---- Gaveta Novo Projeto ---- */
-
-// A lista da gaveta é refeita a cada progresso: o foco volta para o mesmo botão
-// pelo `data-foco`, ou cai na entrada de arquivos se o botão deixou de existir.
 function focoDentro(container) {
   if (!container.contains(document.activeElement)) return null;
   return document.activeElement.dataset.foco ?? "";
@@ -242,7 +233,6 @@ function restaurarFoco(container, foco) {
 }
 
 function definirTexto(element, texto) {
-  // Regravar o mesmo texto reanuncia o alerta no leitor de tela a cada progresso.
   if (element.textContent !== texto) element.textContent = texto;
 }
 
@@ -283,7 +273,6 @@ function renderLibrary(visao) {
 }
 
 function renderGaveta(visao) {
-  // O aviso de saída só vale enquanto há bytes indo para o servidor.
   atualizarAvisoDeSaida(visao.emAndamento);
   const erroDoNome = visao.erro?.campo === "nome" ? visao.erro.mensagem : "";
   definirTexto(nameError, erroDoNome);
@@ -365,7 +354,6 @@ function openDialog() {
   void carregarAcervo();
 }
 
-// Fechar com envio em andamento pede confirmação; a fila pausa ao fechar (ver `fechar` em gaveta.js).
 function pedirFechamento() {
   const emAndamento = gaveta.instantanea().emAndamento;
   if (emAndamento && !window.confirm("Há um envio em andamento. Ao fechar, ele é pausado e pode ser retomado depois.")) return;
@@ -376,7 +364,6 @@ document.getElementById("newProject").addEventListener("click", openDialog);
 document.getElementById("emptyNewProject").addEventListener("click", openDialog);
 document.getElementById("closeDialog").addEventListener("click", pedirFechamento);
 document.getElementById("cancelDialog").addEventListener("click", pedirFechamento);
-// Esc chega como `cancel`: com envio em andamento, passa pelo aviso antes de fechar.
 dialog.addEventListener("cancel", (event) => {
   if (!gaveta.instantanea().emAndamento) return;
   event.preventDefault();
@@ -391,7 +378,6 @@ for (const input of flowInputs) {
 nameInput.addEventListener("input", () => gaveta.definirNome(nameInput.value));
 fileInput.addEventListener("change", () => {
   const arquivos = [...fileInput.files];
-  // Zerar a entrada deixa escolher o mesmo arquivo de novo depois de removê-lo.
   fileInput.value = "";
   gaveta.adicionarArquivos(arquivos);
 });

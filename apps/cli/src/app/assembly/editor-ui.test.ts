@@ -79,7 +79,6 @@ const REAIS: Array<[string, string, string]> = [
 
 it.each(REAIS)("withStudioShell sobre %s: o <body> e o <script> inline saem idênticos e a repetição não muda nada", async (_nome, caminho, css) => {
   const legacy = await readFile(new URL(caminho, import.meta.url), "utf8");
-  // Um </head> só: a injeção não pode cair num comentário ou num script.
   expect(legacy.split("</head>")).toHaveLength(2);
   const studio = withStudioShell(legacy, css);
   const corpo = (h: string) => h.slice(h.indexOf("<body"));

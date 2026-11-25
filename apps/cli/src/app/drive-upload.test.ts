@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 
-// Disco cheio só na publicação: o download termina e a escrita no acervo falha.
 const poolFull = vi.hoisted(() => ({ enabled: false }));
 vi.mock("node:fs/promises", async importOriginal => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
@@ -26,7 +25,6 @@ import { createMediaRuntime, type MediaRuntime } from "./media-runtime.ts";
 
 const URL = "https://drive.google.com/file/d/IdTeste123/view";
 
-// Só o Drive é substituído: HTTP, disco, hash e ffprobe são reais.
 function driveFixture(input: Buffer) {
   const starts: number[] = [];
   let failRead = false;
@@ -97,7 +95,6 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-// Sem esperas de retentativa por padrão: a falha aparece na hora.
 async function fixture(input: Buffer, env: Record<string, string | undefined> = {}, driveRetryDelaysMs: number[] = []) {
   const root = await mkdtemp(join(tmpdir(), "drive-upload-"));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
@@ -219,7 +216,6 @@ it("tenta de novo sozinho após quedas passageiras, retomando do offset gravado"
   const step = Math.floor(input.length / 4);
   f.drive.cuts = { times: 2, bytes: step };
   const upload = await f.importDrive();
-  // Nenhum POST /retry: o servidor retoma sozinho.
   const result = await settled(f.app.base, upload.id);
   expect(result.mediaId).toBe(createHash("sha256").update(input).digest("hex"));
   expect(f.drive.starts).toEqual([0, step, 2 * step]);
@@ -228,7 +224,6 @@ it("tenta de novo sozinho após quedas passageiras, retomando do offset gravado"
 
 it("esgota as tentativas automáticas e falha conservando parcial e offset", async () => {
   const input = await readFile(join(FIXTURES, "clip.mp4"));
-  // Esperas maiores que o intervalo de consulta: o status lido no meio não antecipa a tentativa.
   const f = await fixture(input, {}, [60, 60, 60]);
   const step = Math.floor(input.length / 5);
   f.drive.cuts = { times: 4, bytes: step };
@@ -250,10 +245,8 @@ it("falha na publicação depois do download completo não pede o Drive de novo 
   expect(await settled(f.app.base, upload.id)).toMatchObject({ estado: "failed" });
   const failed = await (await fetch(`${f.app.base}/api/uploads/${upload.id}`)).json() as { status: number; error: string; offset: number };
   expect(failed).toMatchObject({ status: 507, error: "não há espaço suficiente no volume de Mídias", offset: input.length });
-  // Nenhuma tentativa automática: um Range a partir do total receberia 416.
   await new Promise(resolve => setTimeout(resolve, 100));
   expect(f.drive.starts).toEqual([0]);
-  // "Tentar de novo" com o parcial completo publica sem pedir o Drive de novo.
   poolFull.enabled = false;
   expect((await fetch(`${f.app.base}/api/uploads/${upload.id}/retry`, { method: "POST" })).status).toBe(202);
   expect((await settled(f.app.base, upload.id)).mediaId).toBe(createHash("sha256").update(input).digest("hex"));
@@ -269,7 +262,6 @@ it("recusa 4xx do Drive sem tentar de novo; 416 descarta o parcial", async () =>
     { status: 404, message: "arquivo não encontrado no Drive ou sem link público", offset: step },
   ]) {
     const f = await fixture(input, {}, [10, 10, 10]);
-    // Uma queda passageira e, na retomada, o Drive recusa.
     f.drive.cuts = { times: 1, bytes: step };
     f.drive.onRead = start => { if (start > 0) throw new DriveHttpError(status, message); };
     const upload = await f.importDrive();
@@ -332,7 +324,6 @@ it("retoma sozinho o download em andamento após reiniciar", async () => {
   f.drive.failAfter = at;
   const upload = await f.importDrive();
   await settled(f.app.base, upload.id);
-  // Queda no meio do download: fase downloading com o parcial no disco.
   const path = join(f.root, ".tmp", upload.id, "state.json");
   const state = JSON.parse(await readFile(path, "utf8"));
   state.drive.phase = "downloading";
@@ -353,7 +344,6 @@ it("expira download parado e conserva falha dentro do prazo próprio", async () 
   f.drive.gate = async () => { reached = true; await blocked; };
   const upload = await f.importDrive();
   try {
-    // A limpeza pode vencer a corrida com o job: either way, o parado expira.
     for (let i = 0; i < 250 && !reached; i++) {
       if (!(await readdir(join(f.root, ".tmp"))).includes(upload.id)) break;
       await new Promise(resolve => setTimeout(resolve, 20));
@@ -365,7 +355,6 @@ it("expira download parado e conserva falha dentro do prazo próprio", async () 
   await settled(failed.app.base, second.id);
   const path = join(failed.root, ".tmp", second.id, "state.json");
   const state = JSON.parse(await readFile(path, "utf8"));
-  // Mais velha que o TTL de uploads (24 h), mas dentro do prazo de falhas (168 h).
   state.atualizadoEm = Date.now() - 25 * 60 * 60 * 1000;
   await writeFile(path, JSON.stringify(state));
   await new Promise(resolve => setTimeout(resolve, 150));
@@ -407,7 +396,6 @@ it("rotas de outros transportes recusam o envio do Drive e vice-versa", async ()
     expect(patch.status).toBe(409);
     expect((await fetch(`${f.app.base}/api/uploads/${upload.id}/parts`, { method: "POST", body: "{}" })).status).toBe(409);
     expect((await fetch(`${f.app.base}/api/uploads/${upload.id}/complete`, { method: "POST" })).status).toBe(409);
-    // Retry durante o download só confirma; em envio local, recusa.
     expect((await fetch(`${f.app.base}/api/uploads/${upload.id}/retry`, { method: "POST" })).status).toBe(202);
     const created = await fetch(`${f.app.base}/api/uploads`, { method: "POST", body: JSON.stringify({ nome: "a.mp4", tamanho: 10 }) });
     expect(created.status).toBe(201);

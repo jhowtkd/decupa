@@ -19,7 +19,6 @@ describe("keepListFrom", () => {
   });
 
   it("produz várias faixas quando há buraco no meio", () => {
-    // o formato exato que o procedimento produziu na mão em 2026-09-04
     expect(keepListFrom(index, new Set(["u001", "u005", "u006"]))).toBe("u002-u004 u007-u008");
   });
 

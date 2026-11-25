@@ -1,4 +1,3 @@
-// reorder-scenes (puro): validação da ordem, parse da ação, rótulo e aplicação.
 import { expect, it } from "vitest";
 import { editLabel } from "./undo.ts";
 import type { Project } from "./types.ts";

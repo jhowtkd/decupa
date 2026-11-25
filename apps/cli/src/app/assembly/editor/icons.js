@@ -1,5 +1,3 @@
-// Ícones de traço (SVG inline, decorativos): o texto do controle ou o
-// aria-label carrega o significado. A UI não usa emoji nem glifo unicode.
 const stroke = (size, body, extra = "") => '<svg class="i' + extra + '" width="' + size + '" height="' + size
   + '" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"'
   + ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + body + "</svg>";

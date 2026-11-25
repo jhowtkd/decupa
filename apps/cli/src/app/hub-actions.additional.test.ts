@@ -186,8 +186,6 @@ async function makeApprovedExportProject(root: string, id: string): Promise<void
   base.previewRevision = base.revision;
   base.finalApprovedRevision = base.revision;
 
-  // Hash do gate calculado sobre o assembly canônico que o armazenamento
-  // persistirá, não sobre uma fixture presumidamente já normalizada.
   const canonical: Project = validateProject(base);
   const reference = join(dir, `rev-${canonical.revision}`, "reference.mp4");
   await mkdir(dirname(reference), { recursive: true });
@@ -227,14 +225,10 @@ it("filtra e envia ações em lote a rotas reais; revisionamento e reserva retor
     expect(exportable.map((project) => project.id).sort()).toEqual(["export-a", "export-b", "export-stale"]);
     expect(eligibleProjects(projects, selected, "cancel")).toEqual([]);
 
-    // Sem credencial de provedor, ambas as rotas reais informam que Retomar
-    // exige configuração. O teste não inventa uma chamada paga para avançar.
     for (const project of resumable) {
       await expect(runProjectAction(project, "resume", fetchImpl)).rejects.toThrow(/Configure a chave da OpenAI primeiro/);
     }
 
-    // Cancelar é idempotente no servidor; um snapshot de processo ocupado pode
-    // ficar obsoleto antes do clique, e a rota ainda responde com sucesso.
     const cancelSnapshot = resumable.map((project) => ({
       ...project,
       atividade: { ...project.atividade, actions: { ...project.atividade.actions, cancel: true } },
@@ -251,8 +245,6 @@ it("filtra e envia ações em lote a rotas reais; revisionamento e reserva retor
     await writeFile(stalePath, JSON.stringify({ ...staleDisk, revision: staleDisk.revision + 1 }));
     await expect(runProjectAction(staleExport, "export", fetchImpl)).rejects.toThrow(/revisão desatualizada/);
 
-    // A reserva pode chegar depois da lista. O POST real protege cada revisão,
-    // mesmo que o cartão ainda mostrasse Exportar como elegível.
     for (const project of exportable.filter((item) => item.id !== "export-stale")) {
       await writeFile(join(root, project.id, EDIT_RESERVATION_FILE), JSON.stringify({
         tabId: `tab-${project.id}`, nome: "Ana", ultimoSinal: Date.now(),

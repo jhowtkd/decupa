@@ -19,7 +19,6 @@ export type FillerObserveDeps = {
   fillerEnv?: Record<string, string | undefined>;
   fillerFetchImpl?: typeof fetch;
   fillerConfigKey?: string;
-  /** Effective text/decision identity, captured once for proposal checkpoints. */
   proposalConfigKey?: string;
   resolveOperationDeps?: () => Promise<{ decision: AssemblyDecisionContext; fillerEnv: Record<string, string | undefined>;
     fillerConfigKey?: string; proposalConfigKey?: string; describeClient?: VisualClient; proposeSend?: VisualClient["send"] }>;
@@ -32,7 +31,6 @@ const publications = new Map<string, Promise<void>>();
 const starts = new Map<string, Promise<void>>();
 const revocations = new Map<string, number>();
 
-/** Revoga só notas; propostas já iniciadas conservam seu snapshot. */
 export function cancelAssemblyFillerNotes(dir: string): void {
   revocations.set(dir, (revocations.get(dir) ?? 0) + 1);
   jobs.get(dir)?.controller.abort(); jobs.delete(dir);
@@ -42,7 +40,6 @@ function observeConfig(deps: FillerObserveDeps) {
   const env = deps.fillerEnv ?? process.env;
   const context = deps.decision;
   const enabled = context && context.mode !== "off";
-  // A existência de context.client não autoriza reutilizar seus retries.
   const client = enabled ? deps.fillerObserveClient ?? (env.DECUPA_TYPESAFE === "1" && env.TYPESAFE_API_KEY
     ? createFillerObserveClient({ apiKey: env.TYPESAFE_API_KEY, model: context.model, fetchImpl: deps.fillerFetchImpl }) : undefined) : undefined;
   return { client, model: context?.model };
@@ -59,7 +56,6 @@ export async function readAssemblyFillerNotes(dir: string): Promise<Envelope | n
 
 function generationItems(report: AssemblyFillerReport, model: string) {
   const occurrences = report.occurrences.filter(o => o.candidate.category === "ambiguous" && o.state !== "absorbed" && !o.previousGeneration);
-  // A mesma palavra em duas cenas tem duas ações, mas uma só pergunta de contexto.
   const unique = new Map(occurrences.map(o => [o.candidate.id, o]));
   const items = [...unique.values()].map(({ candidate, unitText, prevText, nextText }) => ({ candidate, unitText, prevText, nextText }));
   const generation = createHash("sha256").update(JSON.stringify(occurrences.map(o => [
@@ -68,12 +64,10 @@ function generationItems(report: AssemblyFillerReport, model: string) {
   return { generation, items };
 }
 
-/** Dispara sem bloquear prévia/escritor. Falha e excedente ficam fechados na geração. */
 export async function observeAssemblyFillers(dir: string, project: Project, deps: FillerObserveDeps): Promise<void> {
   const revocation = revocations.get(dir) ?? 0;
   if (deps.resolveOperationDeps) deps = { ...deps, ...await deps.resolveOperationDeps(), resolveOperationDeps: undefined };
   const start = (starts.get(dir) ?? Promise.resolve()).catch(() => undefined).then(async () => {
-    // Um GET antigo não volta a geração para trás enquanto outro publica análise.
     const latest = await loadProject(dir).catch(() => project);
     if ((revocations.get(dir) ?? 0) !== revocation) return;
     await startObserve(dir, latest, deps, revocation);
@@ -90,13 +84,11 @@ async function startObserve(dir: string, project: Project, deps: FillerObserveDe
   }
   const { generation, items } = generationItems(cachedFillerReport(dir, project).report, model);
   const current = jobs.get(dir);
-  // Uma chave trocada não interrompe a nota já despachada desta geração.
   if (current?.pending && current.generation === generation) return;
   if (current?.generation === generation && current.configKey === deps.fillerConfigKey) return;
   current?.controller.abort();
   const cached = await readAssemblyFillerNotes(dir);
   if ((revocations.get(dir) ?? 0) !== revocation) return;
-  // Outro snapshot pode ter ganhado enquanto a leitura estava em voo.
   const concurrent = jobs.get(dir);
   if (concurrent !== current && concurrent?.generation === generation) return;
   concurrent?.controller.abort();
@@ -108,7 +100,6 @@ async function startObserve(dir: string, project: Project, deps: FillerObserveDe
     try {
       const result = await scoreAmbiguous(client, items, { model, signal: job.controller.signal });
       if (jobs.get(dir) !== job || job.controller.signal.aborted) return;
-      // Serializar só a publicação evita uma escrita antiga terminar depois da nova.
       const publication = (publications.get(dir) ?? Promise.resolve()).catch(() => undefined).then(async () => {
         if (jobs.get(dir) !== job || job.controller.signal.aborted) return;
         const envelope: Envelope = { generation, ...result };
@@ -117,12 +108,10 @@ async function startObserve(dir: string, project: Project, deps: FillerObserveDe
       publications.set(dir, publication);
       await publication;
     } catch {
-      // scoreAmbiguous persiste falhas do provedor; cancelamento não publica.
     } finally { job.pending = false; }
   })();
 }
 
-/** A classificação fica no cache; publicação de notas só muda a decoração. */
 export async function assemblyFillerSnapshot(dir: string, project: Project, deps: FillerObserveDeps, snaps: FillerSnaps = {}, includeStale = false) {
   if (deps.resolveOperationDeps) deps = { ...deps, ...await deps.resolveOperationDeps(), resolveOperationDeps: undefined };
   const base = cachedFillerReport(dir, project);

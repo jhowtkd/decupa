@@ -1,4 +1,3 @@
-// A UI da Reserva / Modo Leitura sobre o markup real das duas páginas.
 import { readFile } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import { mountEditReservationUI } from "./edit-reservation-ui.js";
@@ -52,8 +51,6 @@ it.each(PAGINAS)("%s: outra aba dona → Modo Leitura, controles desabilitados, 
   const faixa = document.getElementById("editReservation")!;
   expect(faixa.hidden).toBe(false);
   expect(document.getElementById("editReservationText")!.textContent).toContain("Maria");
-  // Controles de edição ficam desabilitados; o "Assumir Edição", as etapas e
-  // o que só mostra região (Monitor na legacy, painéis no studio), não.
   const travados = document.querySelectorAll("button, input, textarea, select")
     .filter((el) => el.disabled).map((el) => el.id);
   expect(travados).toContain("newProject");
@@ -62,7 +59,6 @@ it.each(PAGINAS)("%s: outra aba dona → Modo Leitura, controles desabilitados, 
   for (const id of navegacao) expect(document.getElementById(id)!.disabled, id).toBe(false);
   for (const etapa of document.querySelectorAll("[data-stage]")) expect(etapa.disabled).toBe(false);
 
-  // Sem dono, volta ao normal.
   reserva.setReadOnly(null, { confirmed: true });
   expect(document.body.classList.contains("modo-leitura")).toBe(false);
   expect(document.getElementById("editReservation")!.hidden).toBe(true);

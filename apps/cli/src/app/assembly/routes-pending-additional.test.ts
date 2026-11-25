@@ -116,8 +116,6 @@ it("mantém correção pending sem worker e tenta novamente no GET seguinte", as
   });
   expect((await loadProject(dir)).corrections[0]?.error).toBeUndefined();
 
-  // Simula novo processo após o worker ficar disponível: o pending persistido
-  // deve ser agendado pelo GET e concluído sem recriar a correção.
   await stop?.();
   let attempts = 0;
   const worker = vi.fn(async () => { attempts += 1; return aligned; });

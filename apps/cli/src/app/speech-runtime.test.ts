@@ -87,7 +87,6 @@ it("killChildren encerra o runtime: transcrição depois disso é recusada", asy
 
   runtime.killChildren();
   expect(closeClient).toHaveBeenCalledTimes(1);
-  // O `exit` não espera; o que vier depois não pode reabrir nem usar o cliente morto.
   await expect(speech.worker(request)).rejects.toThrow(/encerrou/);
   expect(createClient).toHaveBeenCalledTimes(1);
   await runtime.close();

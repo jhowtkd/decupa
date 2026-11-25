@@ -53,7 +53,6 @@ it("casca: etapa não remonta a bancada; entrega mora no cartão central", async
 
 it("topo: etapas pintadas pelo estado do projeto, versão em pílula", async () => {
   const js = await read(PAGEJS);
-  // Os módulos do editor carregam pelo prefixo do Projeto (`/projects/:id/`).
   expect(js).toContain('import(projectPath("editor/topbar.js"))');
   expect(js).toContain("function paintStages(");
   expect(js).toContain('getElementById("versionPill")');
@@ -112,7 +111,6 @@ it("sequência: rótulo em português, desfazer no cabeçalho do texto, sem altu
   expect(seq).not.toContain("⎌");
   expect(seq).not.toContain("min-height:154px");
   expect(seq).toContain("clock(t)");
-  // Desfazer em voo: clique e atalho passam pela mesma guarda.
   expect(seq).toContain("const undoEdit = singleFlight(");
   expect(seq).toContain('"aria-busy"');
 });
@@ -137,9 +135,7 @@ it("entrega: sem emoji, arquivos por deliveryFormats, status sem ' · ' solto", 
   expect(contexto).toContain('id="verifyCard"');
   expect(contexto).not.toContain('+" · O .drp depende');
   for (const glyph of ["🔒", "🔓", '"✓ "', '"○ "']) expect(contexto).not.toContain(glyph);
-  // Confirmar a conferência não muda o projeto: o cartão redesenha pela verificação.
   expect(contexto).toContain('state.subscribe("verificacao"');
-  // Textos do artboard: seção de arquivos e origem do formato fora da linha mono.
   expect(contexto).toContain(">Montagem preparada para o DaVinci</h2>");
   expect(contexto).toContain('id="formatOrigin"');
   expect(contexto).toContain("formatOrigin(project.assembly)");
@@ -154,7 +150,6 @@ it("limpar: casca de três cartões, maiúscula inicial e faixa da fonte pura", 
     expect(html).toContain(label);
   }
   for (const old of [">cancelar<", ">sugerir cortes<", ">aplicar<", ">descartar<", "⚠"]) expect(html).not.toContain(old);
-  // Tirar/restaurar por botão de verdade (teclado), e o item trazido de volta muda de estado.
   expect(html).toContain('bar.className = "u-actions"');
   expect(html).toContain('keptNow ? "Tirar" : "Restaurar"');
   expect(html).toContain('"Trazido de volta"');
@@ -180,10 +175,8 @@ it("marcar: cartões, rótulo honesto do apagar, cores do tema e marca mais pró
   expect(html).not.toContain(">Desfazer<");
   for (const old of ["#f2c230", "#63be97", "#e4e9e5", "#5d7480", "#232c31"]) expect(html.toLowerCase()).not.toContain(old);
   expect(html).toContain('class="card');
-  // Cada marca da lista é um botão (foco e teclado), não um <li> clicável.
   expect(html).toContain('go.className = "mark-go"');
   expect(html).not.toContain('li.addEventListener("click"');
-  // Enter/espaço num controle ficam com a ativação nativa; atalhos só fora dos controles.
   expect(html).toContain('const CONTROL = "button, a[href], input, textarea, select, [contenteditable]";');
   expect(html).not.toContain('closest("#marks .mark-go")) return;');
   const src = html.slice(html.indexOf("// <nearest>"), html.indexOf("// </nearest>"));

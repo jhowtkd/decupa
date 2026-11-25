@@ -1,0 +1,9 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "jsPlugins": [
+    "./scripts/lint/decupa-plugin.mjs"
+  ],
+  "rules": {
+    "decupa/no-comments": "error"
+  }
+}

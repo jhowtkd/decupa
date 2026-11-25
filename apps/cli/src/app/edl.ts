@@ -1,5 +1,4 @@
 export interface EdlClip {
-  /** segundos na fonte */
   start: number;
   end: number;
 }
@@ -24,12 +23,10 @@ function framesToDropFrameTimecode(frameNumber: number): string {
   return `${pad(h)}:${pad(min)}:${pad(s)};${pad(f)}`;
 }
 
-/** Segundos → `HH:MM:SS:FF` ou `HH:MM:SS;FF` (drop-frame). */
 export function timecode(seconds: number, fps: number, dropFrame = false): string {
   return framesTimecode(Math.round(seconds * fps), fps, dropFrame);
 }
 
-/** Quadros decorridos → `HH:MM:SS:FF` ou `HH:MM:SS;FF` (drop-frame). */
 function framesTimecode(totalFrames: number, fps: number, dropFrame: boolean): string {
   if (dropFrame) return framesToDropFrameTimecode(totalFrames);
   const frame = totalFrames % fps;
@@ -38,24 +35,11 @@ function framesTimecode(totalFrames: number, fps: number, dropFrame: boolean): s
   return parts.map((n) => String(n).padStart(2, "0")).join(":");
 }
 
-/**
- * Lista de cortes no formato CMX3600, que Premiere e DaVinci importam sem
- * plugin. Entrega os cortes na timeline da ferramenta onde o editor já
- * trabalha, com o material original intacto — ao contrário do MP4, que ninguém
- * consegue mais ajustar.
- *
- * Suporta frame rates inteiros (non-drop-frame) e NTSC 29,97 (drop-frame).
- */
 export function buildEdl(opts: {
   clips: EdlClip[];
   fps: number;
   title: string;
-  /** Nome do arquivo de origem, para o relink na NLE. Default: o título. */
   sourceName?: string;
-  /**
-   * Início da mídia em quadros, pelo timecode embutido (01:00:00:00 de
-   * câmera). Os in-points da fonte somam isto; sem, o relink cai fora da mídia.
-   */
   sourceStartFrames?: number;
 }): string {
   const { clips, fps, title } = opts;
@@ -90,11 +74,6 @@ export function buildEdl(opts: {
       `${framesTimecode(sourceStart + sourceOut, fps, isDropFrame)} ` +
       `${timecode(recordIn, fps, isDropFrame)} ${timecode(recordOut, fps, isDropFrame)}`,
     );
-    // `AX` no campo de reel significa "sem reel atribuído", e o campo tem só 8
-    // caracteres — não cabe nome de arquivo. `* FROM CLIP NAME:` é como o
-    // CMX3600 carrega a origem, e é o que a NLE lê para relinkar. Sem esta
-    // linha o EDL abre, mas apontar cada corte para o arquivo é trabalho
-    // manual.
     lines.push(`* FROM CLIP NAME: ${sourceName}`);
     recordFrames += durationFrames;
   });

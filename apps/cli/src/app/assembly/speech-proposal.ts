@@ -1,11 +1,3 @@
-/**
- * Ajuste localizado de fala (#64): o usuário seleciona uma fala concreta
- * (sourceId + speechId) e pede uma alteração; o modelo propõe cortes
- * SOMENTE por IDs de palavra dentro do escopo. A comparação antes/depois
- * mostra os cortes e o impacto de duração; aceitar aplica via o mecanismo
- * de revisão existente (bump + histórico + invalidação de aprovação) e
- * proposta com baseRevision antiga é recusada na chegada.
- */
 import { randomUUID } from "node:crypto";
 import { parseModelJson, requestValidated } from "./model-response.ts";
 import { compileScenes } from "./scenes.ts";
@@ -28,14 +20,12 @@ export type SpeechCut = {
   reason?: string;
 };
 
-/** Proposta limitada a uma fala: nunca toca outras fontes nem outros takes. */
 export type SpeechProposal = {
   id: string;
   baseRevision: number;
   scope: { sourceId: string; speechId: string; sceneIds: string[] };
   request: string;
   cuts: SpeechCut[];
-  /** Cortes pedidos que cobriam trecho protegido — contados, não aplicados. */
   skippedProtected: number;
   changedTakeIds: string[];
   before: { durationSeconds: number; text: string };
@@ -48,7 +38,6 @@ export type SpeechScope = {
   takes: { scene: Scene; take: SpeechTake }[];
 };
 
-/** Resolve a fala escolhida; sem escopo válido nada muda na montagem. */
 export function speechScope(project: Project, sourceId: string, speechId: string): SpeechScope {
   const analysis: Analysis | undefined = project.analyses.find((item) => item.sourceId === sourceId);
   if (!analysis) throw new Error(`fonte ${sourceId} sem análise`);
@@ -71,11 +60,6 @@ type RawCut = { wordIds: string[]; reason?: string };
 const rangesDuration = (ranges: SourceRange[]): number =>
   ranges.reduce((total, range) => total + (range.end - range.start), 0);
 
-/**
- * Materializa os cortes do modelo contra o escopo: cada wordId tem que ser
- * da fala escolhida (fora do escopo → recusa), o intervalo é clampado aos
- * takes que a usam, e trecho protegido é descontado antes de aplicar.
- */
 export function buildSpeechProposal(
   project: Project,
   scopeInput: { sourceId: string; speechId: string },
@@ -97,10 +81,6 @@ export function buildSpeechProposal(
       }
       indices.push(index);
     }
-    // Palavras contíguas viram um corte só, do início da primeira ao fim da
-    // última: cortar uma a uma deixava o silêncio entre elas como fatia de
-    // 1–3 quadros na timeline. Só o vão curto se funde (mergeableGap): uma
-    // pausa longa entre duas palavras vizinhas continua na timeline.
     const parts: SourceRange[] = [];
     const sorted = [...new Set(indices)].sort((a, b) => a - b);
     let current: SourceRange | null = null;
@@ -122,10 +102,6 @@ export function buildSpeechProposal(
     }
   }
 
-  // Aplicação projetada por take: dentro do take, fora dos protegidos e
-  // fora do que já está removido. Uma palavra só sai do texto do "depois"
-  // quando algum take de fato remove trecho dela — palavra coberta por
-  // proteção em todos os takes segue visível na comparação.
   let skippedProtected = 0;
   const changedTakeIds: string[] = [];
   const removedWordIds = new Set<string>();
@@ -161,7 +137,6 @@ export function buildSpeechProposal(
       }
     }
     beforeSeconds += rangesDuration(retainedRanges(take));
-    // Mesma fusão que applySpeechCuts aplica: a duração do "depois" é a real.
     const removed = allowed.length ? mergeRemoved(take, allowed, sourceWords, project.assembly.fps) : take.removed;
     afterSeconds += rangesDuration(retainedRanges({ ...take, removed }));
   }
@@ -184,11 +159,6 @@ export function buildSpeechProposal(
   };
 }
 
-/**
- * Aplica a proposta aceita: recalcula os intervalos contra o estado atual
- * (a guarda de revisão impede divergência), protegidos voltam a ser
- * descontados, e o bump único invalida prévia e aprovação.
- */
 export function applySpeechProposal(project: Project, proposal: SpeechProposal): Project {
   if (proposal.baseRevision !== project.revision) {
     throw new Error(`proposta com revisão desatualizada: base ${proposal.baseRevision}, atual ${project.revision}`);
@@ -226,11 +196,6 @@ function parseCuts(raw: unknown): RawCut[] {
   });
 }
 
-/**
- * Pede a proposta ao modelo (provedor injetado — mock nos testes): o prompt
- * só contém as palavras da fala escolhida, e a validação recusa qualquer
- * corte fora do escopo.
- */
 export async function proposeSpeechAdjustment(
   project: Project,
   scopeInput: { sourceId: string; speechId: string },

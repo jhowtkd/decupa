@@ -257,7 +257,7 @@ it("cache antigo sem palavras deriva do transcript válido sem retranscrever", a
 });
 
 it("clamba palavra que ultrapassa a duração arredondada por até 1 ms", () => {
-  const source = fixtureAssembly().sources[0]!; // durationSeconds: 3
+  const source = fixtureAssembly().sources[0]!;
   const words = wordsFromTranscript(source, {
     segments: [{ words: [
       { text: "olá", start: 0.10, end: 0.40 },

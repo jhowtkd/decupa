@@ -14,7 +14,6 @@ describe("applyDensityBudget", () => {
   it("aplica por rank até fechar o orçamento e para", () => {
     const out = applyDensityBudget([cand(["u001"], 1), cand(["u002"], 2), cand(["u003"], 3)],
       index, { budgetSeconds: 7, alreadyDropped: new Set() });
-    // u001 (5s) entra; u002 levaria a 10s, acima de 7 — para antes
     expect([...out.droppedIds]).toEqual(["u001"]);
     expect(out.applied).toHaveLength(1);
   });

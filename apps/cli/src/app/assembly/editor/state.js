@@ -1,9 +1,3 @@
-// Store mínimo do editor texto-centrado (Task 4).
-// Chaves canônicas (a UI toda usa estas): "project", "operation",
-// "selection" (Set de `sceneId\0takeId\0wordId`), "playhead" (segundos
-// na montagem ou null), "watched" (`{revision, ended}`),
-// "stage" (`materiais` | `edicao` | `revisao` | `entrega`),
-// "transcriptNotice" (aviso visível quando a transcrição parcial chega).
 import { partialTranscriptView } from "./texto.js";
 
 export function createState(initial = {}) {
@@ -32,7 +26,6 @@ export function createState(initial = {}) {
       return values[key];
     },
     set(key, value) {
-      // Polls idênticos não recriam mídia, timeline nem campos em edição.
       if (["project", "operation", "undoRevision", "redoRevision", "brollCandidates"].includes(key)) {
         const snapshot = JSON.stringify(value);
         if (snapshots.get(key) === snapshot) return;
@@ -45,8 +38,6 @@ export function createState(initial = {}) {
         const nextRev = value ? value.revision : undefined;
         values[key] = value;
         notify(key, value);
-        // Edição (revisão nova) invalida o "assistido": é preciso assistir
-        // à prévia atual até o fim de novo (Task 9).
         if (prevRev !== nextRev) {
           values.watched = { revision: null, ended: false };
           notify("watched", values.watched);

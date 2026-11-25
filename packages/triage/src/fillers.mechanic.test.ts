@@ -8,26 +8,21 @@ const PATCH = new URL("../../../scripts/engine/local-engine.patch", import.meta.
 const SETUP = new URL("../../../scripts/setup.mjs", import.meta.url);
 const PREVIOUS_LIMPEZA_VERSION = "limpeza:lexical-hard+stutter@b17559e";
 
-/** CRLF e CRCRLF (arquivo convertido duas vezes) viram LF antes de qualquer hash. */
 const lf = (text: string): string => text.replace(/\r+\n/g, "\n");
 
-/** Commit do motor que o setup clona (const PIN em scripts/setup.mjs). */
 function enginePin(setupSource: string): string {
   const match = /^const PIN = '([0-9a-f]{40})';$/m.exec(lf(setupSource));
   if (!match) throw new Error("const PIN não encontrada em scripts/setup.mjs");
   return match[1];
 }
 
-/** O que determina os clipes finais: o pin do motor e o local-engine.patch inteiro. */
 function mechanismDigest(pin: string, patch: string): string {
   return createHash("sha256").update(`pin ${pin}\n${lf(patch)}`).digest("hex").slice(0, 12);
 }
 
-/** Forma `limpeza:spans.r<revisão manual>@<pin 7>+<digest 12>`; a revisão sobe à mão. */
 const versionBody = (pin: string, patch: string): string =>
   `@${pin.slice(0, 7)}+${mechanismDigest(pin, patch)}`;
 
-// Entrada sintética e estável: não depende de nenhuma assinatura real do patch.
 const SYNTH_PIN = "0123456789abcdef0123456789abcdef01234567";
 const SYNTH_PATCH = [
   "diff --git a/mcp/ve_tools/condense.py b/mcp/ve_tools/condense.py",
@@ -60,8 +55,6 @@ describe("versão do mecanismo da Limpeza presa ao pin e ao local-engine.patch i
   const pin = enginePin(readFileSync(SETUP, "utf8"));
 
   it("identifica o mecanismo novo pelo pin e pelo patch inteiro, não pelo léxico antigo", () => {
-    // Falhou aqui? O patch ou o pin mudou: troque o sufixo em fillers.ts e
-    // refaça a escuta humana da Limpeza antes de reaproveitar qualquer ensaio.
     const match = /^limpeza:spans\.r(\d+)(@[0-9a-f]{7}\+[0-9a-f]{12})$/.exec(FILLER_MECHANIC_VERSION.limpeza);
     expect(match, FILLER_MECHANIC_VERSION.limpeza).not.toBeNull();
     expect(Number(match?.[1])).toBeGreaterThanOrEqual(1);
@@ -80,7 +73,6 @@ describe("versão do mecanismo da Limpeza presa ao pin e ao local-engine.patch i
 
   it("muda a versão com qualquer mudança no patch ou no pin, citando filler_span ou não", () => {
     const baseline = versionBody(SYNTH_PIN, SYNTH_PATCH);
-    // Caso do Revisor: hunk válido fora de filler_span (DEFAULT_MIN_CLIP 0,60 → 1,50 s).
     expect(versionBody(SYNTH_PIN, SYNTH_PATCH + MIN_CLIP_HUNK)).not.toBe(baseline);
     expect(versionBody(SYNTH_PIN, SYNTH_PATCH.replace("+pad = 0.1", "+pad = 0.2"))).not.toBe(baseline);
     expect(versionBody(SYNTH_PIN, SYNTH_PATCH.replace("ctx", "contexto"))).not.toBe(baseline);
@@ -102,7 +94,6 @@ describe("versão do mecanismo da Limpeza presa ao pin e ao local-engine.patch i
   });
 });
 
-// Casos sintéticos só exercem o portão; não são evidência humana nem itens do corpus.
 function heardLimpezaTagFinal(version: string): FillerGoldItem[] {
   const words = ["funciona", "né?"];
   const tokens: FillerToken[] = words.map((text, i) => ({

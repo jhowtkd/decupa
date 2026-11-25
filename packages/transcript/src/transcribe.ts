@@ -13,18 +13,11 @@ import { runSpeechJob } from "./resident.ts";
 
 const run = promisify(execFile);
 
-/** packages/transcript/src -> ../../../services/speech */
 const SPEECH_DIR = resolve(
   dirname(fileURLToPath(import.meta.url)),
   "../../../services/speech",
 );
 
-/**
- * Pastas de áudio temporário ainda em uso. O `finally` de quem cria cobre
- * sucesso e erro, mas o shutdown do CLI chama process.exit com a extração ou
- * o sidecar rodando e nunca chega lá: o `exit` apaga o que sobrou. Um WAV de
- * uma hora passa de 100 MB.
- */
 const liveAudioDirs = new Set<string>();
 let exitCleanup = false;
 
@@ -35,9 +28,7 @@ async function tempAudioDir(prefix: string): Promise<string> {
     exitCleanup = true;
     process.on("exit", () => {
       for (const live of liveAudioDirs) {
-        // Saindo: exceção aqui trocaria o código de saída (EBUSY no Windows,
-        // com um ffmpeg ainda segurando o WAV).
-        try { rmSync(live, { recursive: true, force: true }); } catch { /* melhor esforço */ }
+        try { rmSync(live, { recursive: true, force: true }); } catch {}
       }
     });
   }
@@ -55,10 +46,6 @@ interface SidecarOutput {
   unaligned?: unknown;
 }
 
-/**
- * A ponte com o sidecar é o único ponto onde stdout vira dado. Guardar aqui
- * é guardar uma vez para todos os chamadores.
- */
 export function parseSidecarOutput(stdout: string): SidecarResult {
   let parsed: unknown;
   try {
@@ -91,7 +78,6 @@ type SpeechWorkerInput = {
   wav: string;
   language: string;
   signal?: AbortSignal;
-  /** Progresso do WhisperX em texto curto ("transcrevendo 42%"). */
   onProgress?: (line: string) => void;
 };
 
@@ -100,7 +86,6 @@ export type SpeechWorkerRequest = SpeechWorkerInput & (
   | { operation: "align"; text: string; model?: never; computeType?: never }
 );
 
-/** Padrões de `transcribe`, exportados para quem monta a chave da tarefa. */
 export const DEFAULT_LANGUAGE = "pt";
 export const DEFAULT_MODEL = "small";
 
@@ -111,11 +96,6 @@ export type TranscribeDeps = {
   worker?: (req: SpeechWorkerRequest) => Promise<SidecarResult>;
 };
 
-/**
- * Extrai o áudio para um WAV temporário e roda o sidecar Python.
- * Com `worker`, reutiliza o serviço residente sob o coordenador.
- * O WAV temporário é sempre removido, inclusive em erro.
- */
 export async function transcribe(
   opts: {
     input: string;
@@ -123,11 +103,7 @@ export async function transcribe(
     model?: string;
     computeType?: string;
     signal?: AbortSignal;
-    /** Progresso do worker residente, repassado a quem mostra andamento. */
     onProgress?: (line: string) => void;
-    /** Chave da tarefa no coordenador. Padrão: o caminho. Um task "completed"
-     *  com a mesma chave devolve a transcrição antiga, então quem troca o
-     *  conteúdo no mesmo caminho precisa de uma chave que mude junto. */
     taskId?: string;
   },
   deps: TranscribeDeps = {},
@@ -180,11 +156,6 @@ function normalizeForCoverage(text: string): string {
   return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
-/**
- * Confere que o alinhamento cobriu o texto pedido, em ordem e com tempos
- * válidos. Alinhamento forçado sozinho não prova que a fala existe: qualquer
- * divergência estoura nomeando o trecho sem vínculo, em vez de inventar tempo.
- */
 export function validateAlignmentCoverage(
   text: string,
   words: RawWord[],
@@ -218,18 +189,10 @@ export interface AlignTextDeps {
   runSidecar: (args: string[]) => Promise<string>;
 }
 
-/**
- * O venv da fala bate com o uv.lock? `uv run --no-sync` não instala nada e,
- * sem o venv, cria um `.venv` vazio no repositório antes de falhar num
- * ModuleNotFoundError. `sync --check` compara sem criar nem alterar nada.
- * Sem cache de propósito: custa ~100 ms, e transcrever ou alinhar leva
- * segundos.
- */
 async function assertSpeechEnvSynced(): Promise<void> {
   try {
     await run("uv", ["sync", "--locked", "--check", "--offline"], { cwd: SPEECH_DIR });
   } catch (error) {
-    // `uv` fora do PATH é outro problema, e o erro original já o diz.
     if ((error as NodeJS.ErrnoException).code === "ENOENT") throw error;
     throw new Error(
       `o ambiente Python de fala está ausente ou incompleto em ${join(SPEECH_DIR, ".venv")}. ` +
@@ -247,11 +210,6 @@ async function defaultRunSidecar(args: string[]): Promise<string> {
   return stdout as string;
 }
 
-/**
- * Alinha um texto corrigido no trecho de áudio [startSeconds, endSeconds).
- * Pula a ASR e usa whisperx.align no recorte; a origem temporal é somada
- * exatamente uma vez. Falha quando o texto não tem correspondência no áudio.
- */
 export async function alignText(
   opts: {
     input: string;

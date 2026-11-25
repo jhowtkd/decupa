@@ -96,13 +96,11 @@ function bodyAt(calls: unknown[][], index: number) {
 
 function abrirZona(document: FakeDocument, details: El) {
   details.open = true;
-  // O fake DOM não implementa o evento nativo de toggle/capture de <details>.
   document.getElementById("texto")!.dispatchEvent({ type: "toggle", target: details, bubbles: false });
 }
 
 function activateByKeyboard(target: El, key = "Enter") {
   keyEvent(target, key);
-  // fake-dom deliberately does not implement the browser's native button activation default.
   target.click();
 }
 
@@ -115,8 +113,7 @@ it("mantém um ponto de Tab por bloco e as setas deslocam o foco na ordem do doc
   const rendered = words(document);
   const blocks = document.querySelectorAll(".prose");
 
-  expect(blocks).toHaveLength(4); // Dois takes e duas zonas omitidas recolhidas.
-  // Zonas recolhidas só montam palavras ao abrir; abertas depois, ganham seu ponto de Tab.
+  expect(blocks).toHaveLength(4);
   expect(blocks.map((block) => block.querySelectorAll('button.word[tabindex="0"]').length)).toEqual([1, 0, 1, 0]);
   abrirZona(document, document.querySelectorAll("details")[1]!);
   expect(document.querySelectorAll(".prose").map((block) => block.querySelectorAll('button.word[tabindex="0"]').length))

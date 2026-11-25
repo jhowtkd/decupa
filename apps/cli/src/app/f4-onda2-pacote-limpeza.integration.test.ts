@@ -71,8 +71,6 @@ it("integra pacote, ledger e limpeza: aviso, reconstrução, mídia compartilhad
   shared.path = sharedPath; shared.name = "original-compartilhado.mov"; shared.sha256 = await hashFile(sharedPath);
   const poolSource = { ...shared, id: "c", path: poolPath, name: "original-acervo.mov", sha256: await hashFile(poolPath) };
   assembly.sources.push(poolSource);
-  // A linha de apoio do OTIO usa a fonte no acervo; a fonte compartilhada
-  // continua referenciada pelo Projeto A, mas não é necessária no pacote.
   assembly.tracks.find(track => track.name === "V2")!.clips[0]!.sourceId = poolSource.id;
   assembly.tracks.find(track => track.kind === "Audio")!.clips[0]!.sourceId = own.id;
 
@@ -105,8 +103,6 @@ it("integra pacote, ledger e limpeza: aviso, reconstrução, mídia compartilhad
   await expect(readFile(ownPath, "utf8")).resolves.toBeTruthy();
   await expect(readFile(poolPath, "utf8")).resolves.toBeTruthy();
 
-  // Simula perda do índice derivado; reconcile reconstrói os owners do
-  // package-manifest.json e deve preservar a identidade do plano.
   await rm(join(root, ".decupa", "references.json"), { force: true });
   await ledger.reconcile();
   const rebuiltOwners = await ledger.references(mediaKey(own.sha256));
@@ -134,7 +130,6 @@ it("integra pacote, ledger e limpeza: aviso, reconstrução, mídia compartilhad
   try {
     app = await startApp({ projectDir: projectA, port: 0, env: { DECUPA_RESOLVE: "0" } });
     apps.push(app);
-    // Escutar HTTP não significa que a reconciliação adiada do ledger terminou.
     await reconciliationEntered;
     expect(await new ResourceLedger(projectA).hasWork(projectA)).toBe(true);
     expect((await planProjectCleanup(projectA, options)).eligible).toBe(false);
@@ -155,8 +150,6 @@ it("integra pacote, ledger e limpeza: aviso, reconstrução, mídia compartilhad
 
   const packageResponse = await fetch(`http://127.0.0.1:${app.port}/project/output/1/package`);
   const body = await packageResponse.text();
-  // Comportamento observado: o endpoint detecta a fonte ausente e retorna
-  // erro controlado pedindo nova exportação; não inicia stream truncado.
   expect(packageResponse.status).toBe(409);
   expect(body).toMatch(/exporte novamente/i);
   const projectAfter = await loadProject(projectA);

@@ -119,7 +119,6 @@ it("R1: texto em 301 s conclui e deixa os cinco minutos inteiros para os lotes J
       fetches += 1;
       remaining.push(context.budget!.remainingMs);
       const body = JSON.parse(String(init?.body)) as { questions: Record<string, unknown> };
-      // Dois lotes de corte atravessam o relógio cumulativo.
       await new Promise(resolve => setTimeout(resolve, 1_000));
       return new Response(JSON.stringify({ model: "test", answers: Object.fromEntries(
         Object.keys(body.questions).map(id => [id, { type: "noul", noul: 0 }]),

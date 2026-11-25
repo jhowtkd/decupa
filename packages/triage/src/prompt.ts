@@ -1,9 +1,5 @@
 import type { SpeechIndex } from "./speech-index.ts";
 
-/**
- * Muda sempre que o texto das instruções mudar — entra na chave de cache,
- * senão uma decisão velha sobreviveria a uma mudança de prompt.
- */
 export const PROMPT_VERSION = "v2";
 
 export const STRUCTURE_INSTRUCTIONS = `Você está vendo um vídeo de uma pessoa falando para a câmera, e a transcrição dele dividida em unidades numeradas.
@@ -45,7 +41,6 @@ Regras:
 - Não invente o que não aparece nos fotogramas.
 - Responda JSON: {"unitId":"u0NN","decision":"drop|keep|unsure","note":"..."}.`;
 
-/** Uma unidade por linha: id, começo, duração e texto. */
 export function buildUnitsBlock(index: SpeechIndex): string {
   return index.units
     .map((u) => {
