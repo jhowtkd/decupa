@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Decupa</title>
+<style>
+  /* Mesmas cores do Decupa (hub/page.css). */
+  :root {
+    --ground: #0B0C0E; --card: #151619; --card-2: #1C1E22; --hairline: rgb(255 255 255 / .08);
+    --ink: #F0F0ED; --muted: #AAADB5; --faint: #7d8590; --accent: #F0CA6E; --on-accent: #1B1508;
+    --green: #9FC9B2; --red: #EFAAA0;
+    color-scheme: dark; font: 14px/1.45 system-ui, -apple-system, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--ground); color: var(--ink); display: flex; flex-direction: column; }
+  header { padding: 14px 16px 10px; display: flex; align-items: baseline; gap: 8px; border-bottom: 1px solid var(--hairline); }
+  header strong { font-size: 15px; font-weight: 600; letter-spacing: .01em; }
+  header span { color: var(--faint); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  header button { min-height: 28px; padding: 0 8px; }
+  main { flex: 1; overflow: hidden auto; padding: 16px; }
+  footer { padding: 12px 16px 16px; border-top: 1px solid var(--hairline); display: grid; gap: 8px; }
+  footer:empty { display: none; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px; line-height: 1.25; }
+  p { margin: 0 0 12px; color: var(--muted); }
+  .note { font-size: 12px; color: var(--faint); margin: 0; text-align: center; }
+  button, a.button {
+    font: inherit; font-weight: 600; min-height: 42px; border-radius: 12px; border: 1px solid var(--hairline);
+    background: var(--card-2); color: var(--ink); cursor: pointer; text-align: center; text-decoration: none;
+    display: flex; align-items: center; justify-content: center; padding: 0 14px;
+  }
+  button.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+  button.quiet { background: none; border-color: transparent; color: var(--muted); font-weight: 400; min-height: 32px; }
+  button:disabled { opacity: .55; cursor: default; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .media { display: grid; grid-template-columns: auto 64px minmax(0, 1fr); gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--hairline); cursor: pointer; }
+  .media:first-of-type { border-top: 0; }
+  .media input { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; }
+  .thumb { width: 64px; height: 40px; border-radius: 6px; background: var(--card-2) center / cover; display: grid; place-items: center; color: var(--faint); overflow: hidden; }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 35%; }
+  /* Nomes de câmera são longos e só mudam no meio: duas linhas mostram a parte que distingue. */
+  .media b { font-weight: 500; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.3; }
+  .media small, .steps small { color: var(--faint); font-size: 12px; }
+  progress { width: 100%; height: 6px; appearance: none; border: 0; border-radius: 3px; background: var(--card-2); overflow: hidden; margin: 14px 0 20px; }
+  progress::-webkit-progress-bar { background: var(--card-2); }
+  progress::-webkit-progress-value { background: var(--accent); transition: width .4s; }
+  .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .steps li { display: flex; gap: 10px; align-items: baseline; color: var(--faint); }
+  .steps li::before { content: "○"; width: 14px; text-align: center; }
+  .steps li.done { color: var(--green); } .steps li.done::before { content: "✓"; }
+  .steps li.now { color: var(--ink); } .steps li.now::before { content: "●"; color: var(--accent); }
+  .strip { display: flex; height: 28px; border-radius: 6px; overflow: hidden; background: var(--card-2); margin: 12px 0 6px; }
+  .strip i { background: var(--green); min-width: 1px; }
+  .strip i.out { background: transparent; }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--faint); margin-bottom: 16px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: var(--green); margin-right: 5px; }
+  .legend i.out { background: var(--card-2); border: 1px solid var(--hairline); }
+  .lines { list-style: none; margin: 0; padding: 0; }
+  .lines li { padding: 7px 0; border-top: 1px solid var(--hairline); }
+  .lines li.out { color: var(--faint); text-decoration: line-through; }
+  .banner { border-radius: 12px; padding: 10px 12px; margin-bottom: 14px; background: var(--card); border: 1px solid var(--hairline); }
+  .banner.bad { color: var(--red); } .banner.good { color: var(--green); }
+  .field { display: grid; gap: 4px; margin-bottom: 12px; color: var(--muted); font-size: 13px; }
+  .field input { font: inherit; min-height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--hairline); background: var(--card); color: var(--ink); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  @media (prefers-reduced-motion: reduce) { progress::-webkit-progress-value { transition: none; } }
+</style>
+</head>
+<body>
+<header><strong>Decupa</strong><span id="project"></span><button id="account" class="quiet" hidden>Conta</button></header>
+<main id="main"></main>
+<footer id="footer"></footer>
+<div id="live" class="sr" aria-live="polite"></div>
+<script>
+const STEPS = ['Preparando os vídeos', 'Ouvindo as falas', 'Olhando as imagens', 'Sugerindo os cortes', 'Montando a prévia'];
+const main = document.getElementById('main'), footer = document.getElementById('footer');
+let state = null, shown = '', chosen = null, listed = '', failure = '', editing = false, account = null;
+
+// Cria elementos sem innerHTML: nomes de arquivo e falas são texto, nunca marcação.
+function h(tag, props, ...children) {
+  const node = Object.assign(document.createElement(tag), props || {});
+  node.append(...children.filter(child => child != null));
+  return node;
+}
+
+function clock(seconds) {
+  const total = Math.round(seconds || 0), hours = Math.floor(total / 3600), minutes = Math.floor(total % 3600 / 60), rest = total % 60;
+  if (hours) return `${hours} h ${String(minutes).padStart(2, '0')} min`;
+  return minutes ? `${minutes} min ${String(rest).padStart(2, '0')} s` : `${rest} s`;
+}
+
+async function send(path, body) {
+  failure = '';
+  try {
+    const response = await fetch(path, {method: 'POST', body: JSON.stringify(body || {})});
+    if (!response.ok) failure = (await response.json()).error || 'Não deu certo. Tente de novo.';
+  } catch { failure = 'O Decupa parou de responder neste Mac.'; }
+  shown = '';
+  await refresh();
+}
+
+function mediaScreen() {
+  const key = JSON.stringify(state.midias);
+  if (key !== listed) { listed = key; chosen = new Set(state.midias.map((_, index) => index)); }
+  const button = h('button', {className: 'primary', onclick: () => send('decupar', {indices: [...chosen]})});
+  const note = h('p', {className: 'note'});
+  const label = () => {
+    button.disabled = chosen.size === 0;
+    button.textContent = chosen.size === 1 ? 'Decupar 1 mídia' : `Decupar ${chosen.size} mídias`;
+    // O servidor não informa preço: o que dá para dizer antes do clique é quanto material vai para a análise paga.
+    const seconds = [...chosen].reduce((sum, index) => sum + (state.midias[index].segundos || 0), 0);
+    note.textContent = `A IA paga do seu Decupa vai analisar ${clock(seconds)} de material. O projeto do Resolve não é alterado.`;
+  };
+  label();
+  main.append(h('h1', null, 'O que vamos decupar?'), h('p', null, 'Estas são as mídias do Media Pool. Desmarque as que ficam de fora.'));
+  state.midias.forEach((media, index) => {
+    const box = h('input', {type: 'checkbox', checked: chosen.has(index), onchange: () => { box.checked ? chosen.add(index) : chosen.delete(index); label(); }});
+    const image = h('img', {src: `miniatura/${index}`, alt: '', onerror: () => image.replaceWith('♪')});
+    main.append(h('label', {className: 'media'}, box, h('span', {className: 'thumb'}, image),
+      h('span', null, h('b', {title: media.nome}, media.nome), h('small', null, media.segundos ? clock(media.segundos) : ''))));
+  });
+  footer.append(button, note);
+}
+
+function accountScreen() {
+  // O que a pessoa digita fica em "account": um erro ao conectar redesenha a tela sem apagar os campos.
+  account = account || {url: (state.conta || {}).url || '', nome: (state.conta || {}).nome || '', senha: ''};
+  const field = (text, key, props) => h('label', {className: 'field'}, text,
+    h('input', {value: account[key], oninput: event => { account[key] = event.target.value; }, ...props}));
+  const form = h('form', {onsubmit: async event => {
+    event.preventDefault();
+    await send('conectar', account);
+    if (!failure) { editing = false; account = null; shown = ''; refresh(); }
+  }},
+    h('h1', null, 'Conectar ao Decupa'), h('p', null, 'Informe o endereço do seu Decupa e como você entra nele.'),
+    field('Endereço do Decupa', 'url', {type: 'url', required: true, placeholder: 'https://decupa.suaempresa.com', autocomplete: 'url'}),
+    field('Seu nome', 'nome', {autocomplete: 'name'}),
+    field('Senha', 'senha', {type: 'password', autocomplete: 'current-password'}),
+    h('button', {className: 'primary', type: 'submit', style: 'width: 100%'}, 'Conectar'),
+    state.conta ? h('button', {className: 'quiet', type: 'button', style: 'width: 100%', onclick: () => { editing = false; account = null; render(); }}, 'Cancelar') : null);
+  main.append(form);
+  footer.append(h('p', {className: 'note'}, 'A senha fica guardada nas Chaves do macOS, não em arquivo.'));
+}
+
+function workingScreen() {
+  const step = state.etapa || 0;
+  main.append(h('h1', null, STEPS[step] + '…'), h('p', null, state.detalhe ? `Mídia ${state.detalhe}` : 'Isso leva alguns minutos.'),
+    h('progress', {max: STEPS.length, value: step + .5}),
+    h('ol', {className: 'steps'}, ...STEPS.map((text, index) => h('li', {className: index < step ? 'done' : index === step ? 'now' : ''}, text))));
+  footer.append(h('p', {className: 'note'}, 'Pode continuar editando no Resolve.'));
+}
+
+function cutsScreen() {
+  const cuts = state.cortes, job = state.aplicar || {};
+  // Arredonda antes de subtrair: os três números da tela precisam fechar a conta.
+  const out = Math.round(cuts.antes) - Math.round(cuts.depois);
+  main.append(h('h1', null, `${clock(cuts.antes)} viram ${clock(cuts.depois)}`),
+    h('p', null, `O Decupa sugere tirar ${clock(out)}. Ficam ${cuts.cortes} trechos.`));
+  if (state.retomado) main.append(h('div', {className: 'banner'}, 'Estes cortes já estavam prontos no Decupa.'));
+  if (state.aviso) main.append(h('div', {className: 'banner'}, state.aviso));
+  if (job.estado === 'aplicado') main.append(h('div', {className: 'banner good', role: 'status'}, `Timeline "${job.timeline}" criada no Resolve.`));
+  if (job.estado === 'falhou') main.append(h('div', {className: 'banner bad', role: 'alert'}, job.erro));
+  main.append(
+    h('div', {className: 'strip', role: 'img', ariaLabel: `Faixa do material: ${clock(cuts.depois)} ficam, ${clock(out)} saem`},
+      ...cuts.faixa.map(part => h('i', {className: part.fica ? '' : 'out', style: `flex: ${part.peso} 0 0`}))),
+    h('div', {className: 'legend'}, h('span', null, h('i'), 'fica'), h('span', null, h('i', {className: 'out'}), 'sai')),
+    h('ul', {className: 'lines'}, ...cuts.falas.map(line => h('li', {className: line.fica ? '' : 'out'},
+      line.fica ? null : h('span', {className: 'sr'}, 'Sai: '), line.texto))));
+  const applying = job.estado === 'aplicando';
+  footer.append(
+    h('button', {className: 'primary', disabled: applying, onclick: () => send('aplicar')},
+      applying ? 'Aplicando no Resolve…' : job.estado === 'aplicado' ? 'Aplicar de novo' : 'Aplicar na timeline'),
+    state.endereco ? h('a', {className: 'button', href: state.endereco, target: '_blank', rel: 'noopener'}, 'Revisar em detalhe') : null,
+    h('button', {className: 'quiet', disabled: applying, onclick: () => send('recomecar')}, 'Decupar de novo'));
+}
+
+function render() {
+  main.replaceChildren(); footer.replaceChildren();
+  document.getElementById('project').textContent = state.projeto || '';
+  const problem = failure || (state.fase === 'erro' && state.erro);
+  if (problem) main.append(h('div', {className: 'banner bad', role: 'alert'}, problem));
+  const button = document.getElementById('account');
+  button.hidden = !state.conta || editing;
+  button.onclick = () => { editing = true; render(); };
+  if (state.fase === 'configurar' || editing) accountScreen();
+  else if (state.fase === 'decupando') workingScreen();
+  else if (state.fase === 'cortes') cutsScreen();
+  else if (state.fase === 'abrindo') main.append(h('h1', null, 'Abrindo…'), h('p', null, 'Procurando cortes já prontos deste projeto.'));
+  else if (state.midias && state.midias.length) mediaScreen();
+  else main.append(h('h1', null, 'Abra o Decupa pelo Resolve'),
+    h('p', null, 'No Resolve, selecione as mídias no Media Pool e clique em Workspace > Scripts > Decupa.'));
+  const heading = main.querySelector('h1');
+  document.getElementById('live').textContent = heading ? heading.textContent : '';
+}
+
+async function refresh() {
+  try {
+    const text = await (await fetch('estado')).text();
+    if (text === shown) return;
+    shown = text; state = JSON.parse(text);
+    if (editing) return;  // não redesenha o formulário enquanto a pessoa digita
+  } catch {
+    if (shown === 'fora') return;
+    shown = 'fora'; state = {fase: 'erro', erro: 'O Decupa foi fechado neste Mac. Abra-o de novo.'};
+  }
+  render();
+}
+
+try { window.resizeTo(420, 760); } catch {}
+refresh();
+setInterval(refresh, 1000);
+</script>
+</body>
+</html>
