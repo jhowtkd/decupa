@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -11,6 +12,10 @@ export function isDirective(comment) {
   return comment.type === "Shebang" || DIRECTIVE.test(comment.value.replace(/^\*+/, "")) || /^\/\s*<reference\b/.test(comment.value);
 }
 
+export function commentId(raw) {
+  return createHash("sha256").update(raw).digest("hex").slice(0, 16);
+}
+
 const noComments = {
   meta: {
     type: "suggestion",
@@ -20,29 +25,24 @@ const noComments = {
   create(context) {
     return {
       Program(program) {
-        const comments = context.sourceCode.getAllComments().filter((comment) => !isDirective(comment));
         const file = path.relative(repoRoot, context.filename).split(path.sep).join("/");
-        const allowed = ignoreBaseline ? 0 : (baseline[file] ?? 0);
-        if (allowed === 0) {
-          for (const comment of comments) {
-            context.report({
-              loc: comment.loc,
-              message: "Comentário proibido. Apague; se registra uma decisão, mova para docs/adr; se justifica uma gambiarra, abra uma issue.",
-            });
+        const remaining = [...(ignoreBaseline ? [] : (baseline[file] ?? []))];
+        for (const comment of context.sourceCode.getAllComments()) {
+          if (isDirective(comment)) continue;
+          const index = remaining.indexOf(commentId(context.sourceCode.text.slice(comment.range[0], comment.range[1])));
+          if (index !== -1) {
+            remaining.splice(index, 1);
+            continue;
           }
-          return;
-        }
-        if (comments.length > allowed) {
           context.report({
-            loc: comments[0].loc,
-            message: `${file} tem ${comments.length} comentários e o baseline permite ${allowed}. Apague o comentário novo.`,
+            loc: comment.loc,
+            message: "Comentário proibido. Apague; se registra uma decisão, mova para docs/adr; se justifica uma gambiarra, abra uma issue.",
           });
-          return;
         }
-        if (comments.length < allowed) {
+        if (remaining.length > 0) {
           context.report({
             node: program,
-            message: `${file} caiu para ${comments.length} comentários (baseline: ${allowed}). Rode pnpm lint:comments-ratchet para travar o progresso.`,
+            message: file + " tem " + remaining.length + " comentário(s) do baseline que não existem mais. Rode pnpm lint:comments-ratchet para travar o progresso.",
           });
         }
       },

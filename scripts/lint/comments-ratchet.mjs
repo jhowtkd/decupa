@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { commentId } from "./decupa-plugin.mjs";
 
 const baselinePath = path.join(import.meta.dirname, "comments-baseline.json");
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const previous = fs.existsSync(baselinePath) ? JSON.parse(fs.readFileSync(baselinePath, "utf8")) : {};
 const init = process.argv.includes("--init");
+const previous = !init && fs.existsSync(baselinePath) ? JSON.parse(fs.readFileSync(baselinePath, "utf8")) : {};
 
 let output;
 try {
@@ -20,20 +21,36 @@ try {
 }
 
 const current = {};
+const sources = new Map();
 for (const diagnostic of JSON.parse(output).diagnostics) {
-  if (!diagnostic.code?.includes("no-comments")) continue;
+  if (!diagnostic.code?.includes("no-comments") || !diagnostic.labels?.length) continue;
   const file = diagnostic.filename.split(path.sep).join("/");
-  current[file] = (current[file] ?? 0) + 1;
+  if (!sources.has(file)) sources.set(file, fs.readFileSync(path.join(repoRoot, file)));
+  const { offset, length } = diagnostic.labels[0].span;
+  const raw = sources.get(file).subarray(offset, offset + length).toString();
+  (current[file] ??= []).push({ id: commentId(raw), line: diagnostic.labels[0].span.line });
 }
 
-const grew = Object.entries(current).filter(([file, count]) => !init && count > (previous[file] ?? 0));
-if (grew.length > 0) {
-  for (const [file, count] of grew) console.error(`${file}: ${count} comentários, baseline ${previous[file] ?? 0}`);
-  console.error("O baseline só desce. Apague os comentários novos em vez de subir o baseline.");
+const added = [];
+for (const [file, comments] of Object.entries(current)) {
+  const allowed = [...(previous[file] ?? [])];
+  for (const comment of comments) {
+    const index = allowed.indexOf(comment.id);
+    if (index === -1) added.push(file + ":" + comment.line);
+    else allowed.splice(index, 1);
+  }
+}
+if (added.length > 0 && !init) {
+  for (const location of added) console.error("comentário fora do baseline: " + location);
+  console.error("O baseline só desce. Apague os comentários novos em vez de registrá-los.");
   process.exit(1);
 }
 
-const next = Object.fromEntries(Object.entries(current).sort(([a], [b]) => a.localeCompare(b)));
-fs.writeFileSync(baselinePath, `${JSON.stringify(next, null, 2)}\n`);
-const total = Object.values(next).reduce((sum, count) => sum + count, 0);
-console.log(`Baseline: ${total} comentários em ${Object.keys(next).length} arquivos.`);
+const next = Object.fromEntries(
+  Object.entries(current)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([file, comments]) => [file, comments.map((comment) => comment.id).sort()]),
+);
+fs.writeFileSync(baselinePath, JSON.stringify(next, null, 2) + "\n");
+const total = Object.values(next).reduce((sum, ids) => sum + ids.length, 0);
+console.log("Baseline: " + total + " comentários em " + Object.keys(next).length + " arquivos.");

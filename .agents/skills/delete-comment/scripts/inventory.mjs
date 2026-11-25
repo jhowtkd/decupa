@@ -31,9 +31,10 @@ for (const comment of comments) {
   if (previous && previous.file === comment.file && ownLine && previous.ownLine && text.startsWith("//") && previous.text.startsWith("//") && comment.line === previous.endLine + 1) {
     previous.endLine = endLine;
     previous.text += `\n${text}`;
+    previous.pieces.push(text);
     continue;
   }
-  units.push({ id: `c${units.length}`, file: comment.file, line: comment.line, endLine, ownLine, text });
+  units.push({ id: `c${units.length}`, file: comment.file, line: comment.line, endLine, ownLine, text, pieces: [text] });
 }
 
 process.stdout.write(`${JSON.stringify(units, null, 1)}\n`);

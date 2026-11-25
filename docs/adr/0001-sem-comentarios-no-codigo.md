@@ -12,7 +12,7 @@ O código acumulou 4.294 comentários em JS/TS (cerca de 6.340 linhas). A maiori
 - O código não leva comentários. A regra `decupa/no-comments` (`scripts/lint/decupa-plugin.mjs`, ligada em `.oxlintrc.json`) faz o `pnpm lint` falhar em qualquer comentário novo.
 - Diretivas de ferramenta continuam permitidas: `@ts-expect-error`, `@ts-ignore`, `oxlint-disable*`, `eslint-disable*`, `@vite-ignore`, `c8/v8/istanbul ignore`, `/// <reference>`, `sourceMappingURL` e shebang.
 - Decisão importante e não óbvia vai para um ADR nesta pasta. Implementação provisória vira issue, não comentário.
-- Comentários que sobrarem ficam contados por arquivo em `scripts/lint/comments-baseline.json`. O número só desce: `pnpm lint:comments-ratchet` trava o progresso e recusa subir o baseline.
+- Comentários que sobrarem ficam registrados um a um (hash do texto, por arquivo) em `scripts/lint/comments-baseline.json`. A lista só encolhe: `pnpm lint:comments-ratchet` trava o progresso e recusa registrar comentário novo, inclusive um que substitua outro.
 - A skill `/delete-comment` (`.agents/skills/delete-comment`) repete a auditoria quando for preciso.
 
 ## Consequências
