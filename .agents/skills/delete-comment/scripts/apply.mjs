@@ -48,6 +48,7 @@ for (const unit of selection) {
   }
 }
 for (const location of new Set(missing)) console.error("não encontrado (o arquivo mudou desde o inventário?): " + location);
+if (missing.length > 0) process.exitCode = 1;
 
 const isBlank = (buffer) => buffer.toString().trim() === "";
 let removedComments = 0;
