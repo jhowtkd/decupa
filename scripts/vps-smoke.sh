@@ -167,7 +167,7 @@ write_env() { # linhas do .env na própria entrada padrão
 }
 base_env() { # COMPOSE_FILE (já com aspas se quiser) e extras
   cat <<EOF
-DECUPA_AUTH_PASSWORD=smoke-$$
+DECUPA_AUTH_PASSWORD=smoke-sem-uso-$$
 DECUPA_DOMAIN=decupa.test
 DECUPA_TLS_MODE=internal
 DECUPA_HTTP_PORT=$HTTP_PORT
