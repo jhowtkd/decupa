@@ -1,5 +1,5 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
 import { afterEach, expect, it, vi } from "vitest";
@@ -7,6 +7,8 @@ import { FIXTURES } from "../../../../tests/fixtures/global-setup.ts";
 import { createMediaRuntime, type MediaRuntime } from "./media-runtime.ts";
 import type { R2Staging } from "./r2-staging.ts";
 import type { DriveImport } from "./drive-import.ts";
+import { DriveMediaImport } from "./assembly/editor/media-upload.js";
+import { mensagemDeErroDeEnvio } from "./hub/gaveta.js";
 
 const probeControl = vi.hoisted(() => ({
   active: 0,
@@ -39,7 +41,9 @@ vi.mock("node:fs/promises", async importOriginal => {
       const path = String(args[0]);
       const override = path.endsWith("/pool") ? statfsControl.override?.pool ?? statfsControl.override
         : statfsControl.override?.tmp ?? statfsControl.override;
-      if (override?.error) throw new Error(`statfs failed: ${path}`);
+      if (override?.error) throw Object.assign(new Error(`statfs failed: ${path}; token=synthetic-private-value`), {
+        errno: -constants.errno.EIO,
+      });
       if (statfsControl.override?.materializedRoot) {
         const temporary = join(statfsControl.override.materializedRoot, ".tmp");
         let materialized = 0;
@@ -117,11 +121,12 @@ async function boot(
   staging?: R2Staging,
   drive?: DriveImport,
   concurrency: { download?: number; validation?: number } = {},
+  log: (message: string, error: unknown) => void = () => {},
 ) {
   statfsControl.override ??= { bavail: 1024 ** 4, bsize: 1 };
   let runtime!: MediaRuntime;
   runtime = await createMediaRuntime({
-    root, staging, drive, cleanupIntervalMs: 60 * 60 * 1000, log: () => {},
+    root, staging, drive, cleanupIntervalMs: 60 * 60 * 1000, log,
     env: {
       DECUPA_UPLOAD_DOWNLOAD_CONCURRENCY: String(concurrency.download ?? 2),
       DECUPA_UPLOAD_VALIDATION_CONCURRENCY: String(concurrency.validation ?? 3),
@@ -473,19 +478,83 @@ it("exige margem fixa de 15 GiB para admitir um upload local", async () => {
   expect(await response.json()).toEqual({ error: "não há espaço suficiente no volume de Mídias" });
 });
 
-it("fecha a admissão com mensagem segura quando statfs falha", async () => {
+it("fecha a admissão com 503 seguro e registra diagnóstico sanitizado sem repetir o log", async () => {
   const root = await mkdtemp(join(tmpdir(), "media-admission-statfs-error-"));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
   statfsControl.override = { bavail: 0, bsize: 0, error: true };
-  const app = await boot(root);
-  const response = await fetch(`${app.base}/api/uploads`, {
-    method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ nome: "small.mp4", tamanho: 100 }),
-  });
-  expect(response.status).toBe(503);
-  expect(await response.json()).toEqual({ error: "não foi possível verificar o espaço disponível no volume de Mídias" });
+  const log = vi.fn();
+  const app = await boot(root, undefined, undefined, {}, log);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { response } = await createLocal(app.base, 100);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      error: "não foi possível verificar o espaço disponível no volume de Mídias",
+      code: "UPLOAD_CAPACITY_UNAVAILABLE",
+    });
+  }
+  expect(log.mock.calls).toEqual([["não foi possível verificar o espaço disponível no volume de Mídias", "EIO"]]);
   statfsControl.override = { bavail: 16 * 1024 ** 3, bsize: 1 };
   expect((await createLocal(app.base, 100)).response.status).toBe(201);
+});
+
+it("distingue 503 de configuração e de medição no Drive e retoma o mesmo envio", async () => {
+  const root = await mkdtemp(join(tmpdir(), "media-admission-drive-statfs-"));
+  cleanups.push(() => rm(root, { recursive: true, force: true }));
+  const url = "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms";
+  const bytes = Buffer.alloc(100, 1);
+  const space = { bavail: 16 * 1024 ** 3, bsize: 1 };
+  statfsControl.override = space;
+  const unconfigured = await boot(root);
+  const configResponse = await fetch(`${unconfigured.base}/api/uploads/from-drive`, {
+    method: "POST", body: JSON.stringify({ url }),
+  });
+  expect(configResponse.status).toBe(503);
+  expect(await configResponse.json()).toEqual({ error: "importação do Drive não configurada" });
+  await unconfigured.close();
+
+  let injectFailure = true;
+  const drive: DriveImport = {
+    async metadata(id) { return { id, nome: "remote.mp4", tamanho: bytes.length, mimeType: "video/mp4" }; },
+    async read() {
+      const restarted = injectFailure;
+      if (restarted) statfsControl.override = { ...space, error: true };
+      return { restarted, total: bytes.length, body: (async function* () { yield bytes; })() };
+    },
+    async listMedia() { return { items: [], ignorados: 0 }; },
+  };
+  const app = await boot(root, undefined, drive);
+  const requests: string[] = [];
+  const values = new Map<string, string>();
+  const client = new DriveMediaImport({
+    storage: {
+      get length() { return values.size; },
+      clear: () => values.clear(),
+      getItem: key => values.get(key) ?? null,
+      key: index => [...values.keys()][index] ?? null,
+      removeItem: key => { values.delete(key); },
+      setItem: (key, value) => { values.set(key, value); },
+    },
+    fetchImpl: (path: string, init?: RequestInit) => {
+      requests.push(`${init?.method ?? "GET"} ${path}`);
+      return fetch(`${app.base}${path}`, init);
+    },
+  });
+  const error = await client.start(url).catch((error: unknown) => error);
+  expect(error).toMatchObject({
+    status: 503,
+    code: "UPLOAD_CAPACITY_UNAVAILABLE",
+    message: "não foi possível verificar o espaço disponível no volume de Mídias",
+  });
+  expect(mensagemDeErroDeEnvio(error, "drive")).toBe(
+    "Não foi possível verificar o espaço disponível no volume de Mídias. Tente de novo em instantes.",
+  );
+  const uploadId = client.uploadId;
+  expect(uploadId).toBeTruthy();
+  injectFailure = false;
+  statfsControl.override = space;
+  await expect(client.start(url)).resolves.toHaveProperty("mediaId");
+  expect(requests).toContain(`POST /api/uploads/${uploadId}/retry`);
+  expect(requests.filter(request => request === "POST /api/uploads/from-drive")).toHaveLength(1);
 });
 
 it("conta 2V no mesmo device, V por device distinto e desconta parcial materializado", async () => {

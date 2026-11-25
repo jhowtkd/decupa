@@ -17,8 +17,10 @@ export function uploadFingerprint(file) {
   return [file.name, file.size, file.lastModified || 0].join("\u0000");
 }
 
-function httpError(status, message) {
-  return Object.assign(new Error(message), { status });
+function httpError(status, message, code) {
+  const error = Object.assign(new Error(message), { status });
+  if (typeof code === "string") error.code = code;
+  return error;
 }
 
 export class UploadPausedError extends Error {
@@ -99,7 +101,7 @@ export class ResumableMediaUpload {
           saved = null;
         } else {
           const body = await stateResponse.json().catch(() => ({}));
-          throw httpError(stateResponse.status, body.error || `erro ${stateResponse.status}`);
+          throw httpError(stateResponse.status, body.error || `erro ${stateResponse.status}`, body.code);
         }
       }
       if (!saved) {
@@ -110,7 +112,7 @@ export class ResumableMediaUpload {
         });
         result = await created.json().catch(() => ({}));
         transportState = result;
-        if (!created.ok) throw httpError(created.status, result.error || `erro ${created.status}`);
+        if (!created.ok) throw httpError(created.status, result.error || `erro ${created.status}`, result.code);
         if (result.mediaId) {
           this.onProgress({ bytes: file.size, total: file.size, percent: 100, state: result.deduplicado ? "deduped" : "ready" });
           this.state = "concluido";
@@ -160,7 +162,7 @@ export class ResumableMediaUpload {
           this.writeSaved(file, { id: this.uploadId, offset: this.offset, tamanhoParte: this.partSize });
           continue;
         }
-        if (!response.ok) throw httpError(response.status, body.error || `erro ${response.status}`);
+        if (!response.ok) throw httpError(response.status, body.error || `erro ${response.status}`, body.code);
         this.offset = end + 1;
         this.writeSaved(file, { id: this.uploadId, offset: this.offset, tamanhoParte: this.partSize });
         this.onProgress({ bytes: this.offset, total: file.size, percent: file.size ? this.offset / file.size * 100 : 100, state: this.offset === file.size ? "verifying" : "uploading" });
@@ -194,7 +196,7 @@ export class ResumableMediaUpload {
     const request = async (path, init = {}) => {
       const response = await this.fetchImpl(path, { ...init, signal });
       const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw httpError(response.status, body.error || `erro ${response.status}`);
+      if (!response.ok) throw httpError(response.status, body.error || `erro ${response.status}`, body.code);
       return body;
     };
     let result = initial;
@@ -224,7 +226,7 @@ export class ResumableMediaUpload {
     while (!result.mediaId) {
       if (signal.aborted) throw new UploadPausedError();
       result = await request(endpoint);
-      if (result.estado === "failed") throw httpError(result.status || 502, result.error || "a importação do R2 falhou");
+      if (result.estado === "failed") throw httpError(result.status || 502, result.error || "a importação do R2 falhou", result.code);
       if (!result.mediaId) await new Promise((resolve, reject) => {
         const abort = () => { clearTimeout(timer); reject(new UploadPausedError()); };
         const timer = setTimeout(() => { signal.removeEventListener("abort", abort); resolve(); }, 1000);
@@ -306,7 +308,7 @@ export class DriveMediaImport {
       body: JSON.stringify({ url: alvo }),
     });
     const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw httpError(response.status, body.error || `erro ${response.status}`);
+    if (!response.ok) throw httpError(response.status, body.error || `erro ${response.status}`, body.code);
     return body;
   }
 
@@ -320,7 +322,7 @@ export class DriveMediaImport {
     const request = async (path, init = {}) => {
       const response = await this.fetchImpl(path, { ...init, signal });
       const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw httpError(response.status, body.error || `erro ${response.status}`);
+      if (!response.ok) throw httpError(response.status, body.error || `erro ${response.status}`, body.code);
       return body;
     };
     const sleep = () => new Promise((resolve, reject) => {
@@ -365,7 +367,7 @@ export class DriveMediaImport {
       while (!result.mediaId) {
         if (signal.aborted) throw new UploadPausedError();
         result = await request(endpoint);
-        if (result.estado === "failed") throw httpError(result.status || 502, result.error || "a importação do Drive falhou");
+        if (result.estado === "failed") throw httpError(result.status || 502, result.error || "a importação do Drive falhou", result.code);
         if (!result.mediaId) {
           this.report(result);
           await sleep();

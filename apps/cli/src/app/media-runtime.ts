@@ -7,6 +7,7 @@ import {
 } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join, resolve } from "node:path";
+import { getSystemErrorMap } from "node:util";
 import { probe } from "@decupa/media";
 import { createR2Staging, type R2Staging, type StagingPart } from "./r2-staging.ts";
 import { createDriveImport, DriveHttpError, parseDriveFileId, parseDriveUrl, type DriveImport } from "./drive-import.ts";
@@ -21,6 +22,8 @@ const DEFAULT_PART_BYTES = 20 * 1024 * 1024;
 const DEFAULT_TTL_HOURS = 24;
 const DEFAULT_FAILED_TTL_HOURS = 168;
 const DRIVE_RETRY_DELAYS_MS = [2_000, 10_000, 30_000];
+const CAPACITY_LOG_INTERVAL_MS = 60_000;
+const UPLOAD_CAPACITY_UNAVAILABLE = "UPLOAD_CAPACITY_UNAVAILABLE";
 
 type ImportStage = "download" | "validation";
 interface ImportQueueState {
@@ -37,6 +40,7 @@ interface ImportJob {
 
 interface RootAdmission {
   users: number;
+  lastCapacityLogAt?: number;
   queues: Record<ImportStage, ReturnType<typeof stageQueue>>;
   locks: Map<string, Promise<unknown>>;
   jobs: Map<string, ImportJob>;
@@ -86,6 +90,7 @@ interface R2Session {
   phase: "uploading" | "importing" | "failed" | "canceling";
   error?: string;
   status?: number;
+  code?: typeof UPLOAD_CAPACITY_UNAVAILABLE;
 }
 
 interface DriveSession {
@@ -94,6 +99,7 @@ interface DriveSession {
   phase: "downloading" | "failed" | "canceling";
   error?: string;
   status?: number;
+  code?: typeof UPLOAD_CAPACITY_UNAVAILABLE;
 }
 
 interface UploadState {
@@ -134,13 +140,20 @@ function validMetadata(value: unknown, id: string): value is MediaMetadata {
 
 class UploadHttpError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
-    super(message);
+  constructor(status: number, message: string, options?: ErrorOptions) {
+    super(message, options);
     this.status = status;
   }
 }
 
 class UploadCapacityError extends UploadHttpError {}
+
+class UploadCapacityMeasurementError extends UploadCapacityError {
+  readonly code = UPLOAD_CAPACITY_UNAVAILABLE;
+  constructor(cause: unknown) {
+    super(503, "não foi possível verificar o espaço disponível no volume de Mídias", { cause });
+  }
+}
 
 function sendJson(res: ServerResponse, body: unknown, status = 200): void {
   const payload = JSON.stringify(body);
@@ -370,7 +383,16 @@ export async function createMediaRuntime(opts: MediaRuntimeOptions): Promise<Med
       if (error instanceof SpaceCapacityError) {
         throw new UploadCapacityError(507, "não há espaço suficiente no volume de Mídias");
       }
-      throw new UploadCapacityError(503, "não foi possível verificar o espaço disponível no volume de Mídias");
+      const failure = new UploadCapacityMeasurementError(error);
+      const at = performance.now();
+      if (at - (shared.lastCapacityLogAt ?? -Infinity) >= CAPACITY_LOG_INTERVAL_MS) {
+        shared.lastCapacityLogAt = at;
+        const cause = failure.cause;
+        const errno = cause instanceof Error ? (cause as NodeJS.ErrnoException).errno : undefined;
+        const code = typeof errno === "number" ? getSystemErrorMap().get(errno)?.[0] : undefined;
+        log(failure.message, code ?? (cause instanceof SyntaxError ? "JSON inválido nas reservas" : "falha interna na verificação de capacidade"));
+      }
+      throw failure;
     }
   }
 
@@ -830,6 +852,7 @@ export async function createMediaRuntime(opts: MediaRuntimeOptions): Promise<Med
           current.r2.phase = "failed";
           current.r2.status = error instanceof UploadHttpError ? error.status : 502;
           current.r2.error = error instanceof UploadHttpError ? error.message : "não foi possível importar do R2; tente novamente";
+          current.r2.code = error instanceof UploadCapacityMeasurementError ? error.code : undefined;
           current.recebido = 0;
           current.reserva = false;
           delete current.fila;
@@ -967,6 +990,7 @@ export async function createMediaRuntime(opts: MediaRuntimeOptions): Promise<Med
           current.drive.phase = "failed";
           current.drive.status = status;
           current.drive.error = message;
+          current.drive.code = error instanceof UploadCapacityMeasurementError ? error.code : undefined;
           current.reserva = false;
           delete current.fila;
           current.atualizadoEm = now();
@@ -1004,7 +1028,7 @@ export async function createMediaRuntime(opts: MediaRuntimeOptions): Promise<Med
     if (session.phase === "canceling") throw new UploadHttpError(410, "envio cancelado");
     if (session.phase === "importing") startImport(id);
     const result = { transporte: "r2", tamanhoTotal: state.tamanhoTotal, tamanhoParte: session.partBytes, fila: queueStatus(id, state) };
-    if (session.phase === "failed") return { ...result, estado: "failed", error: session.error, status: session.status };
+    if (session.phase === "failed") return { ...result, estado: "failed", error: session.error, status: session.status, code: session.code };
     if (session.phase === "importing") return { ...result, estado: "importing", offset: state.tamanhoTotal };
     const remote = requireStaging();
     if (await remote.head(session.key)) {
@@ -1031,7 +1055,7 @@ export async function createMediaRuntime(opts: MediaRuntimeOptions): Promise<Med
     if (session.phase === "canceling") throw new UploadHttpError(410, "envio cancelado");
     const result = { transporte: "drive", tamanhoTotal: state.tamanhoTotal, nome: state.nome, fila: queueStatus(id, state) };
     if (session.phase === "failed") {
-      return { ...result, estado: "failed", error: session.error, status: session.status, offset: state.recebido };
+      return { ...result, estado: "failed", error: session.error, status: session.status, code: session.code, offset: state.recebido };
     }
     if (!driveRetries.has(id)) startDriveImport(id);
     return { ...result, estado: "importing", offset: state.recebido };
@@ -1322,6 +1346,7 @@ export async function createMediaRuntime(opts: MediaRuntimeOptions): Promise<Med
                 state.drive!.phase = "downloading";
                 delete state.drive!.error;
                 delete state.drive!.status;
+                delete state.drive!.code;
                 state.atualizadoEm = now();
                 await writeState(id, state);
               });
@@ -1365,6 +1390,7 @@ export async function createMediaRuntime(opts: MediaRuntimeOptions): Promise<Med
                   session.phase = "importing";
                   delete session.error;
                   delete session.status;
+                  delete session.code;
                   state.atualizadoEm = now();
                   await writeState(id, state);
                 });
@@ -1448,6 +1474,7 @@ export async function createMediaRuntime(opts: MediaRuntimeOptions): Promise<Med
         }
         return false;
       } catch (error) {
+        if (error instanceof UploadCapacityMeasurementError) { sendJson(res, { error: error.message, code: error.code }, error.status); return true; }
         if (error instanceof UploadHttpError) { sendJson(res, { error: error.message }, error.status); return true; }
         if ((error as NodeJS.ErrnoException).code === "ENOSPC") { sendJson(res, { error: "não há espaço suficiente no volume de Mídias" }, 507); return true; }
         throw error;

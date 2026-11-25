@@ -77,6 +77,9 @@ export function mensagemDeErro(erro, modo) {
   if (erro?.dono) return RESERVA_PERDIDA;
   if (status === 413) return "Este arquivo passa do tamanho máximo permitido.";
   if (status === 507) return "Não há espaço suficiente para guardar este arquivo. Libere espaço e tente de novo.";
+  if (status === 503 && erro?.code === "UPLOAD_CAPACITY_UNAVAILABLE") {
+    return "Não foi possível verificar o espaço disponível no volume de Mídias. Tente de novo em instantes.";
+  }
   if (status === 404 && modo === "equipe") return "O envio expirou no servidor. Tente de novo para enviar do começo.";
   if (status === 409) return "O projeto mudou durante o envio. Tente de novo.";
   return erro?.message || "Não foi possível enviar este arquivo.";
