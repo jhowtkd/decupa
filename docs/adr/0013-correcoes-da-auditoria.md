@@ -21,3 +21,12 @@
 - **Contexto:** Abrir o arquivo com `"w"` esvazia as chaves antes de escrever; se o processo morre no meio, `readCredentials` lança "ilegíveis" e o servidor não sobe.
 - **Decisão:** Fora do Windows, `publishAtomic` grava um temporário já criado com modo 0600 e faz rename; `PublishOptions.mode` existe para isso. No Windows continua a escrita no lugar, porque a ACL restrita é aplicada ao arquivo de destino antes da chave entrar, e um rename trocaria o arquivo por um com a ACL herdada da pasta.
 - **Consequências:** No servidor (Linux, Docker) a regravação nunca deixa o arquivo vazio. No Windows o risco de truncar continua; o servidor não roda lá.
+
+## Preparação
+
+### 0013.3 Durante a preparação, quem chamaria begin responde 409
+
+- **Onde:** `apps/cli/src/app/assembly/routes.ts` (`assertNoPreparation`, chamada por `begin`, `beginPreview`, `prepare`/`adjust` e `source-role`)
+- **Contexto:** `begin()` aborta o controller compartilhado e `beginPreview()` incrementa `opGen`. Um segundo "Preparar" com pedido, "Ajustar", `speech-proposal`, `propose`, `analyze`, `source-role` ou `preview` matava a preparação paga, que rodava de novo e cobrava de novo.
+- **Decisão:** A guarda fica dentro de `begin` e `beginPreview`, então toda rota que os chama responde 409 enquanto `preparationSignal` estiver ativo, com ou sem pedido. `prepare`/`adjust` chama a guarda antes de agendar o trabalho. `source-role` chama no início, porque grava o papel antes de analisar e responderia 409 com o projeto já alterado. Em `speech-proposal`, `begin` vem antes de marcar `speechProposalInFlight`, para um 409 não deixar a marca presa. Cancelar continua sendo o caminho para trocar de ação.
+- **Consequências:** A prévia automática da página também recebe 409 enquanto a preparação roda.

@@ -194,6 +194,23 @@ it("Retomar durante preparação em curso responde 409 e não chama o modelo de 
   });
   expect(again.status).toBe(409);
   expect(((await again.json()) as { error: string }).error).toMatch(/preparação em andamento/);
+  const sourceId = speechId.split(":")[0]!;
+  const competing: [string, Record<string, unknown>][] = [
+    ["prepare", { request: "outro pedido", modelOptIn: true, visualOptIn: true }],
+    ["speech-proposal", { sourceId, speechId, request: "encurtar", modelOptIn: true }],
+    ["analyze", { sourceIds: [sourceId] }],
+    ["source-role", { sourceIds: [sourceId], role: "speech" }],
+    ["preview", {}],
+  ];
+  for (const [route, extra] of competing) {
+    const res = await fetch(`${base}/project/${route}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ baseRevision: current.project.revision, ...extra }),
+    });
+    expect(res.status, route).toBe(409);
+    expect(((await res.json()) as { error: string }).error, route).toMatch(/preparação em andamento/);
+  }
   await new Promise((r) => setTimeout(r, 300));
   expect(modelCalls).toBe(1);
   expect(modelSignals[0]?.aborted).toBe(false);

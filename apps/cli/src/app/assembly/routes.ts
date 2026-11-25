@@ -521,7 +521,14 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
     for (const preview of livePreviews) preview.abort();
   }
 
+  function assertNoPreparation(): void {
+    if (preparationSignal && !preparationSignal.aborted) {
+      throw new HttpError(409, "Já há uma preparação em andamento. Aguarde ela terminar ou cancele antes de retomar.");
+    }
+  }
+
   function begin(stage: string, sourceId?: string): { gen: number; signal: AbortSignal } {
+    assertNoPreparation();
     cancelled = false;
     abortOperations();
     livePreviews.clear();
@@ -533,6 +540,7 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
   }
 
   function beginPreview(): { gen: number; signal: AbortSignal; settle: () => void } {
+    assertNoPreparation();
     cancelled = false;
     const own = new AbortController();
     livePreviews.add(own);
@@ -1183,6 +1191,7 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
       }
 
       if (parts[1] === "source-role" && req.method === "POST") {
+        assertNoPreparation();
         const baseRevision = requireRevision(body);
         const rawIds = Array.isArray(body.sourceIds)
           ? body.sourceIds
@@ -1348,9 +1357,7 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
           { modelOptIn, visualOptIn, needsModel: true },
         );
         if (blocked) throw new HttpError(402, blocked);
-        if (mode === "prepare" && request.trim() === "" && preparationSignal && !preparationSignal.aborted) {
-          throw new HttpError(409, "Já há uma preparação em andamento. Aguarde ela terminar ou cancele antes de retomar.");
-        }
+        assertNoPreparation();
         runBackground(() => {
           const { gen, signal } = begin("preparing");
           const releaseHold = holdPreparation(dir);
@@ -1496,8 +1503,8 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         if (speechProposalInFlight) {
           throw new HttpError(409, "Já há um ajuste de fala em andamento. Aguarde a resposta antes de pedir outro.");
         }
-        speechProposalInFlight = true;
         const { gen, signal } = begin("proposing");
+        speechProposalInFlight = true;
         try {
           const operationDeps = { ...deps, ...await deps.resolveOperationDeps?.() };
           const proposal = await proposeSpeechAdjustment(
