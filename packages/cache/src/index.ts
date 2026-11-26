@@ -1,4 +1,4 @@
-import { mkdir, open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { CancelledError, createLimitedQueue, isCancelledError, type LimitedQueue } from "@decupa/queue";
 
@@ -79,6 +79,11 @@ export async function publishAtomic(path: string, payload: string, opts: Publish
         last = error;
         if (!replaceBusy(error)) throw error;
         try {
+          if (opts.mode !== undefined) {
+            await chmod(path, opts.mode).catch((chmodError: NodeJS.ErrnoException) => {
+              if (chmodError.code !== "ENOENT") throw chmodError;
+            });
+          }
           await write(path, payload);
           await unlink(tmp).catch(() => undefined);
           return;
