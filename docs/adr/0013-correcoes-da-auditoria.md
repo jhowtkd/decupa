@@ -28,7 +28,7 @@
 
 - **Onde:** `apps/cli/src/app/assembly/routes.ts` (`assertNoPreparation`, chamada por `begin`, `beginPreview`, `prepare`/`adjust` e `source-role`)
 - **Contexto:** `begin()` aborta o controller compartilhado e `beginPreview()` incrementa `opGen`. Um segundo "Preparar" com pedido, "Ajustar", `speech-proposal`, `propose`, `analyze`, `source-role` ou `preview` matava a preparação paga, que rodava de novo e cobrava de novo.
-- **Decisão:** A guarda fica dentro de `begin` e `beginPreview`, então toda rota que os chama responde 409 enquanto `preparationSignal` estiver ativo, com ou sem pedido. `prepare`/`adjust` chama a guarda antes de agendar o trabalho. `source-role` chama no início, porque grava o papel antes de analisar e responderia 409 com o projeto já alterado. Em `speech-proposal`, `begin` vem antes de marcar `speechProposalInFlight`, para um 409 não deixar a marca presa. Cancelar continua sendo o caminho para trocar de ação.
+- **Decisão:** A guarda fica dentro de `begin` e `beginPreview`, então toda rota que os chama responde 409 enquanto `preparationSignal` estiver ativo, com ou sem pedido. `prepare`/`adjust` chama a guarda antes de agendar o trabalho. `source-role` chama no início, porque grava o papel antes de analisar e responderia 409 com o projeto já alterado. Se uma preparação começar enquanto o papel é gravado, `source-role` responde 200 com o papel salvo e não inicia a análise, que fica para a própria preparação ou para um "Analisar" depois. Em `speech-proposal`, `begin` vem antes de marcar `speechProposalInFlight`, para um 409 não deixar a marca presa. Cancelar continua sendo o caminho para trocar de ação.
 - **Consequências:** A prévia automática da página também recebe 409 enquanto a preparação roda.
 
 ## Limpeza

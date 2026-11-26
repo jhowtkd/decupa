@@ -521,8 +521,12 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
     for (const preview of livePreviews) preview.abort();
   }
 
+  function preparing(): boolean {
+    return Boolean(preparationSignal && !preparationSignal.aborted);
+  }
+
   function assertNoPreparation(): void {
-    if (preparationSignal && !preparationSignal.aborted) {
+    if (preparing()) {
       throw new HttpError(409, "Já há uma preparação em andamento. Aguarde ela terminar ou cancele antes de retomar.");
     }
   }
@@ -1219,7 +1223,7 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
             const analysis = project.analyses.find((item) => item.sourceId === sourceId);
             return !analysis || analysis.status === "error";
           });
-          if (pending.length) project = await analyzeSources(project, pending, false);
+          if (pending.length && !preparing()) project = await analyzeSources(project, pending, false);
         }
         await sendSnapshot(res, { project, ...snapshot() });
         return true;
