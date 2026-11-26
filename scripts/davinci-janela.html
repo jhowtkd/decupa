@@ -132,7 +132,7 @@ function accountScreen() {
   const form = h('form', {onsubmit: async event => {
     event.preventDefault();
     await send('conectar', account);
-    if (!failure) { editing = false; account = null; shown = ''; refresh(); }
+    if (!failure) { editing = false; account = null; shown = ''; refresh(); } else render();
   }},
     h('h1', null, 'Conectar ao Decupa'), h('p', null, 'Informe o endereço do seu Decupa e como você entra nele.'),
     field('Endereço do Decupa', 'url', {type: 'url', required: true, placeholder: 'https://decupa.suaempresa.com', autocomplete: 'url'}),

@@ -78,10 +78,15 @@ def rate(value):
     return value['num'] / value['den']
 
 
+def safe_url(url):
+    """Endereço que pode levar a senha: https, ou http só dentro deste Mac."""
+    return re.fullmatch(r'https://[^\s"\\]+|http://(127\.0\.0\.1|localhost)(:\d+)?(/[^\s"\\]*)?', url)
+
+
 def read_config(path=CONFIG):
     require(path.is_file(), CONFIG_HELP)
     config = json.loads(path.read_text())
-    require(isinstance(config, dict) and str(config.get('url', '')).startswith(('http://', 'https://')), CONFIG_HELP)
+    require(isinstance(config, dict) and safe_url(str(config.get('url', ''))), CONFIG_HELP)
     # A senha fica em texto puro: recuse arquivo legível por outros usuários.
     require(not config.get('senha') or path.stat().st_mode & 0o077 == 0, f'Proteja a senha: chmod 600 "{path}"')
     return config
@@ -560,7 +565,9 @@ def cut_view(project):
     """O que a tela de cortes mostra: quanto fica, a faixa fica/sai de cada mídia e as falas."""
     assembly = project['assembly']
     fps = rate(assembly['fps'])
-    clips = (tracks_of(assembly, 'video') + tracks_of(assembly, 'audio') or [{'clips': []}])[0]['clips']
+    # Faixa principal: 1ª de vídeo e 1ª de áudio juntas (montagem só de áudio tem a de vídeo vazia); a mesma tomada conta uma vez.
+    main = tracks_of(assembly, 'video')[:1] + tracks_of(assembly, 'audio')[:1]
+    clips = list({(c['sourceId'], c['sourceStartSeconds']): c for track in main for c in track['clips']}.values())
     kept = {}
     for clip in clips:
         kept.setdefault(clip['sourceId'], []).append((clip['sourceStartSeconds'], clip['sourceStartSeconds'] + clip['durationFrames'] / fps))
@@ -598,6 +605,7 @@ class Desk:
         self.config, self.call, self.bridge, self.show, self.wait, self.dial = config, call, bridge, show, wait, dial
         self.token = secrets.token_urlsafe(16)
         self.seen = self.checked = 0
+        self.thumbs = threading.Lock()  # um ffmpeg por vez: a janela pede todas as miniaturas de uma vez
         self.s = {'fase': 'espera'}
 
     def api(self, *args, **kwargs):
@@ -620,7 +628,9 @@ class Desk:
     def connect(self, url, name, password):
         """Tela de conexão: confere o acesso no servidor antes de guardar qualquer coisa."""
         url, name = url.strip().rstrip('/'), name.strip()
-        require(re.fullmatch(r'https?://[^\s"\\]+', url), 'O endereço precisa começar com https:// e não ter espaços.')
+        require(safe_url(url), 'O endereço precisa começar com https:// e não ter espaços.')
+        busy = self.s.get('fase') == 'decupando' or (self.s.get('aplicar') or {}).get('estado') == 'aplicando'
+        require(not busy, 'Espere o Decupa terminar antes de trocar de conta.')
         call = self.dial(url)
         try:
             if password:
@@ -631,6 +641,10 @@ class Desk:
         except (OSError, ValueError):
             raise RuntimeError('Não consegui falar com o Decupa nesse endereço.') from None
         save_account(url, name, password)
+        if url != ((self.config or {}).get('url') or '').rstrip('/'):
+            # Ids de projeto são de cada servidor: os cortes do anterior não valem aqui.
+            self.s = {k: v for k, v in self.s.items() if k in ('sessao', 'projeto', 'turno', 'miniaturas', 'arquivos', 'midias')}
+            self.s['fase'] = 'midias' if self.s.get('arquivos') else 'espera'
         self.config, self.call = {**(self.config or {}), 'url': url, 'nome': name, 'senha': password or None}, call
 
     def open(self, request):
@@ -663,12 +677,16 @@ class Desk:
     def resume(self, s):
         """Cortes já prontos deste projeto do Resolve: a janela retoma, em vez de decupar (e pagar a análise) de novo."""
         try:
+            mine = {unicodedata.normalize('NFC', f.name) for f in s['arquivos']}
             same = [p for p in json.loads(self.api('/api/projects')) if p['nome'] == s['projeto'] and p.get('fluxo') == 'montagem']
             # shortcut: olha só os 3 mais recentes com o mesmo nome; listar para escolher quando alguém precisar de um mais antigo.
             for found in sorted(same, key=lambda p: p.get('atualizadoEm') or 0, reverse=True)[:3]:
                 address = f'/projects/{quote(found["id"], safe="")}/'
                 project = json.loads(self.api(address + 'project'))['project']
-                if (project.get('preparation') or {}).get('status') in ('ready', 'attention') and any(t['clips'] for t in project['assembly']['tracks']):
+                used = {c['sourceId'] for t in project['assembly']['tracks'] for c in t['clips']}
+                # Projeto do Resolve com o mesmo nome, mas outras mídias: não é este trabalho.
+                names = {unicodedata.normalize('NFC', src['name']) for src in project['assembly']['sources'] if src['id'] in used}
+                if (project.get('preparation') or {}).get('status') in ('ready', 'attention') and used and names <= mine:
                     s.update(id=found['id'], endereco=self.config['url'].rstrip('/') + address, cortes=cut_view(project), retomado=True)
                     self.checked = time.time()  # acabou de ler: a releitura periódica espera a vez
                     break
@@ -683,8 +701,9 @@ class Desk:
 
     def thumbnail(self, index):
         s = self.s
-        if index not in s['miniaturas']:
-            s['miniaturas'][index] = thumbnail(s['arquivos'][index])
+        with self.thumbs:
+            if index not in s['miniaturas']:
+                s['miniaturas'][index] = thumbnail(s['arquivos'][index])
         return s['miniaturas'][index]
 
     def start(self, indices):
@@ -693,7 +712,7 @@ class Desk:
         require(s.get('arquivos') and s['fase'] in ('midias', 'erro'), 'Abra o Decupa pelo Resolve: Workspace > Scripts > Decupa.')
         files = [s['arquivos'][i] for i in sorted({i for i in indices if isinstance(i, int) and 0 <= i < len(s['arquivos'])})]
         require(files, 'Escolha pelo menos uma mídia.')
-        s.update(fase='decupando', etapa=0, detalhe='', erro=None, aplicar=None, aviso=None, retomado=False)
+        s.update(enviados=files, fase='decupando', etapa=0, detalhe='', erro=None, aplicar=None, aviso=None, retomado=False)
         threading.Thread(target=self.work, args=(s, files), daemon=True).start()
 
     def work(self, s, files):
@@ -731,7 +750,9 @@ class Desk:
         require((s.get('aplicar') or {}).get('estado') != 'aplicando', 'O Resolve ainda está aplicando.')
         project = json.loads(self.api(f'/projects/{quote(s["id"], safe="")}/project'))['project']
         plan = build_plan(project)
-        local = {f.name: f for f in s['arquivos']}
+        # Só as mídias enviadas nesta decupagem; nome repetido sem envio que desempate fica sem caminho e o Lua recusa.
+        chosen = s.get('enviados') or s['arquivos']
+        local = {f.name: f for f in chosen if [g.name for g in chosen].count(f.name) == 1}
         plan['paths'] = {name: {unicodedata.normalize(form, str(local[key])): True for form in ('NFC', 'NFD')}
                          for name in plan['sources'] for key in [unicodedata.normalize('NFC', name)] if key in local}
         s['turno'] += 1
@@ -850,7 +871,10 @@ def stop_running():
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # trava livre: ninguém rodando, e o pid gravado é velho
         except OSError:
-            os.kill(int(lock.read()), signal.SIGTERM)
+            try:
+                os.kill(int(lock.read()), signal.SIGTERM)
+            except (ValueError, ProcessLookupError):
+                pass  # quem segura a trava acabou de abri-la e ainda não gravou o pid
 
 
 def autostart(on):
@@ -867,6 +891,7 @@ def autostart(on):
     command = f'exec {shlex.quote(sys.executable)} -u {shlex.quote(str(Path(__file__).resolve()))} >> {shlex.quote(str(LOG))} 2>&1'
     quoted = '"' + command.replace('\\', '\\\\').replace('"', '\\"') + '"'
     APP.parent.mkdir(parents=True, exist_ok=True)
+    LOG.parent.mkdir(parents=True, exist_ok=True)  # o shell não cria a pasta do registro
     # O "try" evita a caixa de erro do AppleScript quando o Decupa é encerrado.
     subprocess.run(['osacompile', '-o', str(APP), '-e', 'try', '-e', f'do shell script {quoted}', '-e', 'end try'], check=True, capture_output=True)
     info = APP / 'Contents/Info.plist'
@@ -886,6 +911,7 @@ def main():
     try:
         config = load_config()
         # Duas cópias disputariam a mesma ponte com o Resolve: a segunda sai.
+        LOCK.parent.mkdir(parents=True, exist_ok=True)
         lock = LOCK.open('a+')
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

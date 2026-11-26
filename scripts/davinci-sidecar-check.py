@@ -201,14 +201,15 @@ class Checks(unittest.TestCase):
         self.assertEqual(shown, [1])
 
         (bridge / '1700 feito 1 ok.csv').write_text('sobra de outra sessão')
-        self.request(bridge, '1795 abrir Aula_ é.csv', [('a.mp4', self.folder), ('Timeline 1', '')])
+        other = self.folder / 'B'; other.mkdir(); (other / 'a.mp4').write_bytes(b'bbbb')
+        self.request(bridge, '1795 abrir Aula_ é.csv', [('a.mp4', self.folder), ('a.mp4', other), ('Timeline 1', '')])
         desk.tick()
         self.settle()
         view = desk.view()
-        self.assertEqual((view['fase'], view['projeto'], view['midias']), ('midias', 'Aula_ é', [{'nome': 'a.mp4', 'segundos': None}]))
+        self.assertEqual((view['fase'], view['projeto'], view['midias']), ('midias', 'Aula_ é', [{'nome': 'a.mp4', 'segundos': None}] * 2))
         # A janela já estava aberta (pediu o estado há pouco): não abre outra. A sessão anterior é encerrada.
         self.assertEqual(shown, [1])
-        self.assertEqual([(p.name, p.read_text()) for p in bridge.iterdir()], [('atual.lua', 'return 1795')])
+        self.assertEqual([(p.name, p.read_text()) for p in bridge.iterdir() if p.is_file()], [('atual.lua', 'return 1795')])
         with self.assertRaisesRegex(RuntimeError, 'pelo menos uma'):
             desk.start([7, 'x'])
 
@@ -249,7 +250,7 @@ class Checks(unittest.TestCase):
                 thread.join(5)
 
     def test_reopening_resumes_cuts_that_are_already_prepared(self):
-        (self.folder / 'a.mp4').write_bytes(b'aaaa')
+        (self.folder / 'a.mp4').write_bytes(b'aaaa'); (self.folder / 'b.mp4').write_bytes(b'bbbb')
         bridge = self.folder / 'ponte'; bridge.mkdir()
         ready = {'project': {**project(), 'preparation': {'status': 'ready'}}}
         projects = {'/projects/velho/project': ready, '/projects/sem%20cortes/project': {'project': {**project(), 'preparation': {'status': 'interrupted'}}}}
@@ -262,7 +263,7 @@ class Checks(unittest.TestCase):
             calls.append(path)
             return json.dumps(listing if path == '/api/projects' else projects[path])
         desk = s.Desk({'url': 'https://decupa.exemplo/'}, call, bridge)
-        self.request(bridge, '1795 abrir Aula.csv', [('a.mp4', self.folder)])
+        self.request(bridge, '1795 abrir Aula.csv', [('a.mp4', self.folder), ('b.mp4', self.folder)])
         desk.tick(); self.settle()
         view = desk.view()
         # O mais recente com o mesmo nome não tinha cortes: vale o anterior. Outros nomes e fluxos nem são lidos.
@@ -276,6 +277,10 @@ class Checks(unittest.TestCase):
         desk.s['aplicar']['estado'] = 'aplicado'
         desk.restart()
         self.assertEqual(desk.view()['fase'], 'midias')
+        # Projeto do Resolve com o mesmo nome, mas sem b.mp4: é outro trabalho, não retoma.
+        self.request(bridge, '1797 abrir Aula.csv', [('a.mp4', self.folder)])
+        desk.tick(); self.settle()
+        self.assertEqual((desk.s['fase'], 'cortes' in desk.s), ('midias', False))
         # Servidor fora do ar ao abrir: a janela segue pela lista de mídias.
         listing = None
         self.request(bridge, '1800 abrir Aula.csv', [('a.mp4', self.folder)])
@@ -294,6 +299,9 @@ class Checks(unittest.TestCase):
         self.assertEqual([(part['fica'], part['peso']) for part in view['faixa']],
                          [(False, 10), (True, 3), (False, 7), (False, 2.5), (True, 1), (False, 6.5)])
         self.assertEqual(view['falas'], [{'texto': 'sai', 'fica': False}, {'texto': 'fica', 'fica': True}])
+        tracks = cut['assembly']['tracks']
+        tracks[2]['clips'], tracks[0]['clips'] = tracks[0]['clips'], []
+        self.assertEqual({k: s.cut_view(cut)[k] for k in ('antes', 'depois', 'cortes', 'faixa')}, {k: view[k] for k in ('antes', 'depois', 'cortes', 'faixa')})
 
     def test_window_only_answers_whoever_has_the_token(self):
         desk = s.Desk({'url': 'https://decupa.exemplo'}, None, self.folder)
@@ -383,7 +391,7 @@ class Checks(unittest.TestCase):
         self.assertEqual(desk.view(), {'fase': 'configurar'})
         with self.assertRaisesRegex(RuntimeError, 'Conecte ao Decupa primeiro'):
             desk.start([0])
-        for url, password, message in (('decupa.exemplo', 'certa', 'começar com https://'), ('https://decupa.exemplo', 'errada', 'Confira a senha'),
+        for url, password, message in (('decupa.exemplo', 'certa', 'começar com https://'), ('http://decupa.exemplo', 'certa', 'começar com https://'), ('https://decupa.exemplo', 'errada', 'Confira a senha'),
                                        ('https://fora', 'certa', 'Não consegui falar'), ('https://outro', 'certa', 'não parece ser um Decupa')):
             with self.assertRaisesRegex(RuntimeError, message):
                 desk.connect(url, 'Ana', password)
@@ -396,6 +404,12 @@ class Checks(unittest.TestCase):
                          ({'url': 'https://decupa.exemplo', 'nome': 'Ana', 'projeto': 'p1'}, 0, {'https://decupa.exemplo': 'certa'}))
         self.assertEqual(desk.view(), {'fase': 'espera', 'conta': {'url': 'https://decupa.exemplo', 'nome': 'Ana'}})
         self.assertEqual(s.load_config(path)['senha'], 'certa')
+        desk.s = {'fase': 'decupando', 'arquivos': [self.folder / 'a.mp4'], 'midias': [{'nome': 'a.mp4'}]}
+        with self.assertRaisesRegex(RuntimeError, 'Espere o Decupa terminar'):
+            desk.connect('https://novo.exemplo', 'Ana', 'certa')
+        desk.s.update(fase='cortes', id='p1', cortes={}, endereco='https://decupa.exemplo/projects/p1/')
+        desk.connect('https://novo.exemplo', 'Ana', 'certa')
+        self.assertEqual(desk.s, {'fase': 'midias', 'arquivos': [self.folder / 'a.mp4'], 'midias': [{'nome': 'a.mp4'}]})
 
     def test_retrying_reuses_the_project_created_in_this_session(self):
         (self.folder / 'a.mp4').write_bytes(b'aaaa')
@@ -422,6 +436,11 @@ class Checks(unittest.TestCase):
         s.LOCK.write_text('4242')
         s.stop_running()  # pid velho, trava livre: não mata ninguém
         self.assertEqual(killed, [])
+        with s.LOCK.open('a+') as held:
+            s.fcntl.flock(held, s.fcntl.LOCK_EX | s.fcntl.LOCK_NB)
+            s.stop_running()
+        self.assertEqual(killed, [4242])
+        s.LOCK.write_text('')
         with s.LOCK.open('a+') as held:
             s.fcntl.flock(held, s.fcntl.LOCK_EX | s.fcntl.LOCK_NB)
             s.stop_running()
