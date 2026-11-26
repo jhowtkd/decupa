@@ -127,3 +127,34 @@ it("busy só permite Cancelar quando o runtime é cancelável", async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it("render de MP4 que falha mantém o corte.mp4 anterior", async () => {
+  const root = await mkdtemp(join(tmpdir(), "hub-cleanup-reexport-"));
+  await createCleanupProject(root, "cleanup-a");
+  let fail = false;
+  const executor: Executor = {
+    async run(call: ExecCall) {
+      const destination = call.args.at(-1);
+      if (!call.args.includes("render") || !destination) return { code: 1, stdout: "", stderr: "chamada fora do render local" };
+      if (fail) {
+        await writeFile(destination, "metade");
+        return { code: 1, stdout: "", stderr: "render falhou" };
+      }
+      await copyFile(join(FIXTURES, "clip.mp4"), destination);
+      return { code: 0, stdout: "", stderr: "" };
+    },
+  };
+  const app = await startApp({ projectsRoot: root, port: 0, executor, env: {} });
+  try {
+    const base = `http://127.0.0.1:${app.port}`;
+    const fetchImpl = (url: string, init: RequestInit) => fetch(`${base}${url}`, init);
+    const [project] = await (await fetch(`${base}/api/projects`)).json() as CleanupHubProject[];
+    await runProjectAction(project!, "export", fetchImpl);
+    fail = true;
+    await expect(runProjectAction(project!, "export", fetchImpl)).rejects.toThrow();
+    expect(await readFile(join(root, "cleanup-a", "corte.mp4"))).toEqual(await readFile(join(FIXTURES, "clip.mp4")));
+  } finally {
+    await app.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

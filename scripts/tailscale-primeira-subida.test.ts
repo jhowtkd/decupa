@@ -139,6 +139,20 @@ linuxIt.each([
   } finally { await cleanup(root); }
 });
 
+linuxIt("pede senha nova quando a do .env tem menos de 12 caracteres", async () => {
+  const short = "Curta-12345";
+  const { root, pathDir } = await fixture(FIXTURE_ENV.replace("Senha-Ficticia-123", short));
+  const valid = "Senha-Valida-Ficticia-123";
+  try {
+    const result = await runWizard(root, pathDir, ["", "", valid, valid]);
+    const env = await readFile(join(root, ".env"), "utf8");
+    expect(result.output).toMatch(/menos de 12 caracteres/);
+    expect(result.output).not.toMatch(/continua a mesma/);
+    expect(env).toContain(valid);
+    expect(env).not.toContain(short);
+  } finally { await cleanup(root); }
+});
+
 linuxIt("recusa authkey fora de tskey-[A-Za-z0-9-]+ e persiste apenas a chave válida", async () => {
   const { root, pathDir } = await fixture(FIXTURE_ENV.replace("tskey-auth-Ficticia-123", ""));
   const invalid = "tskey-auth-INVALID_under_score";

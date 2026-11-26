@@ -41,9 +41,11 @@ export function isLoopbackBind(host: string): boolean {
   return false;
 }
 
-export function assertSafeBind(config: ResolvedHostConfig, authPasswordConfigured: boolean): void {
-  if (!isLoopbackBind(config.bindHost) && !authPasswordConfigured) {
-    throw new Error("DECUPA_BIND_HOST fora do loopback exige DECUPA_AUTH_PASSWORD");
+export function assertSafeBind(config: ResolvedHostConfig, authPassword: string | undefined): void {
+  if (isLoopbackBind(config.bindHost)) return;
+  if (!authPassword) throw new Error("DECUPA_BIND_HOST fora do loopback exige DECUPA_AUTH_PASSWORD");
+  if (authPassword === "troque-esta-senha" || authPassword.length < 12) {
+    throw new Error("DECUPA_BIND_HOST fora do loopback exige DECUPA_AUTH_PASSWORD com pelo menos 12 caracteres e diferente da do exemplo");
   }
 }
 

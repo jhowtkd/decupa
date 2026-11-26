@@ -8,6 +8,7 @@ import { open, readFile, unlink } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { access } from "node:fs/promises";
 import { publishAtomic } from "@decupa/cache";
+import { LOCK_OWNER, lockOwnerAlive } from "../storage-lock.ts";
 import { createLimitedQueue, type LimitedQueue } from "@decupa/queue";
 import type {
   Analysis,
@@ -38,15 +39,6 @@ function lockPath(dir: string): string {
   return join(dir, "project.lock");
 }
 
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function writerFor(dir: string): LimitedQueue {
   const existing = writers.get(dir);
   if (existing) return existing;
@@ -74,7 +66,7 @@ async function acquireLock(dir: string): Promise<void> {
   const path = lockPath(dir);
   try {
     const handle = await open(path, "wx");
-    await handle.writeFile(`${process.pid}\n`);
+    await handle.writeFile(`${LOCK_OWNER}\n`);
     await handle.close();
     return;
   } catch (err) {
@@ -82,13 +74,12 @@ async function acquireLock(dir: string): Promise<void> {
     if (code !== "EEXIST") throw err;
   }
   const raw = await readFile(path, "utf8").catch(() => "");
-  const pid = Number(raw.trim());
-  if (Number.isInteger(pid) && pid > 0 && pidAlive(pid)) {
+  if (lockOwnerAlive(raw)) {
     throw new Error("outro processo já escreve neste projeto");
   }
   await unlink(path).catch(() => {});
   const handle = await open(path, "wx");
-  await handle.writeFile(`${process.pid}\n`);
+  await handle.writeFile(`${LOCK_OWNER}\n`);
   await handle.close();
 }
 

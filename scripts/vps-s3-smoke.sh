@@ -6,7 +6,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="$(mktemp -d)"
 project="decupa-s3-smoke-$$"
 cd "$work"
-export DECUPA_AUTH_PASSWORD=smoke-only DECUPA_DOMAIN=decupa.test DECUPA_TLS_MODE=internal
+export DECUPA_AUTH_PASSWORD=smoke-only-sem-uso DECUPA_DOMAIN=decupa.test DECUPA_TLS_MODE=internal
 export ADSCALE_DOMAIN=adscale.test ADSCALE_S3_PRIVATE_HOST=signed.test ADSCALE_S3_PUBLIC_HOST=assets.test
 export S3_PRIVATE_BUCKET=private-objects S3_PUBLIC_BUCKET=public-objects
 export COMPOSE_FILE=docker-compose.yml:fixtures.yml

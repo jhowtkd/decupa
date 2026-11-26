@@ -107,9 +107,18 @@ it("recusa export concorrente da mesma revisão", async () => {
   const project = await projectWithMedia(dir, 3);
   await createProject(dir, project);
   await mkdir(join(dir, "exports"), { recursive: true });
-  await writeFile(join(dir, "exports", ".rev-3.lock"), `${process.pid}\n`, "utf8");
+  await writeFile(join(dir, "exports", ".rev-3.lock"), `${process.ppid}:outra-sessao\n`, "utf8");
   await expect(exportApproved(project, dir))
     .rejects.toThrow(/andamento/);
+});
+
+it("libera lock de export do nosso pid deixado por outra sessão", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "assembly-export-"));
+  const project = await projectWithMedia(dir, 3);
+  await createProject(dir, project);
+  await mkdir(join(dir, "exports"), { recursive: true });
+  await writeFile(join(dir, "exports", ".rev-3.lock"), `${process.pid}:sessao-anterior\n`, "utf8");
+  await expect(exportApproved(project, dir)).resolves.toBe(join(dir, "exports", "3"));
 });
 
 it("grava timeline, referência e manifest na pasta da revisão", async () => {

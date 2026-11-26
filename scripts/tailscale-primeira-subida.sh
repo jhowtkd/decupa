@@ -292,9 +292,12 @@ pause
 # ── 2 ─────────────────────────────────────────────────────────────────────
 stage "Senha do Decupa"
 current=$(_existing DECUPA_AUTH_PASSWORD || true)
-if [[ -n "$current" && "$current" != "troque-esta-senha" ]]; then
+if [[ -n "$current" && "$current" != "troque-esta-senha" && ${#current} -ge 12 ]]; then
   say "DECUPA_AUTH_PASSWORD já está definida. Ela continua a mesma."
 else
+  if [[ -n "$current" && "$current" != "troque-esta-senha" ]]; then
+    warn "A senha atual do $ENV_FILE tem menos de 12 caracteres, e o servidor não sobe com ela. Escolha uma nova."
+  fi
   say "A equipe entra no Decupa com esta senha. Use pelo menos 12 caracteres."
   while :; do
     ask_secret DECUPA_AUTH_PASSWORD "Nova senha:"

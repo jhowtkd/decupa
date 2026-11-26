@@ -3,6 +3,15 @@ import { mkdir, open, readFile, rm, stat } from "node:fs/promises";
 import { dirname } from "node:path";
 
 export const PROCESS_SESSION = randomUUID();
+export const LOCK_OWNER = `${process.pid}:${PROCESS_SESSION}`;
+
+export function lockOwnerAlive(owner: string): boolean {
+  const [pidText, session] = owner.trim().split(":");
+  const pid = Number(pidText);
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  if (pid === process.pid) return session === PROCESS_SESSION;
+  try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; }
+}
 
 export async function withStorageLock<T>(path: string, fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   signal?.throwIfAborted();

@@ -44,7 +44,7 @@ export async function runMarkWeb(opts: {
   const cacheDir = opts.cacheDir ?? resolve("work/proxy");
   const env = opts.env ?? process.env;
   const network = resolveHostConfig(hostConfig(env));
-  assertSafeBind(network, Boolean(env.DECUPA_AUTH_PASSWORD));
+  assertSafeBind(network, env.DECUPA_AUTH_PASSWORD);
   const editorUi = editorUiFromEnv(env);
   const auth = await createAuthRuntime({ env, configDir: opts.configDir, network, now: opts.now, editorUi });
   const info = await probe(opts.input);

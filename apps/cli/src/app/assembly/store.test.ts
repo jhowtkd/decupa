@@ -66,8 +66,16 @@ it("carrega o projeto mesmo com mídia ausente e nomeia as fontes", async () => 
 it("recusa lock vivo de outro pid", async () => {
   const dir = await mkdtemp(join(tmpdir(), "assembly-store-"));
   await createProject(dir, projectAt(1));
-  await writeFile(join(dir, "project.lock"), `${process.pid}\n`, "utf8");
+  await writeFile(join(dir, "project.lock"), `${process.ppid}:outra-sessao\n`, "utf8");
   await expect(saveProject(dir, 1, projectAt(2))).rejects.toThrow(/processo|lock|escreve/i);
+});
+
+it.each([`${process.pid}\n`, `${process.pid}:sessao-anterior\n`])("libera lock do nosso pid deixado por outra sessão (%j)", async lock => {
+  const dir = await mkdtemp(join(tmpdir(), "assembly-store-"));
+  await createProject(dir, projectAt(1));
+  await writeFile(join(dir, "project.lock"), lock, "utf8");
+  await saveProject(dir, 1, projectAt(2));
+  expect((await loadProject(dir)).revision).toBe(2);
 });
 
 it("libera lock abandonado depois de conferir o pid", async () => {

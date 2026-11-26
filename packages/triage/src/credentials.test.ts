@@ -89,6 +89,16 @@ describe("credentials", () => {
     expect((await readCredentials(dir))?.openaiApiKey).toBe("nova");
   });
 
+  it.skipIf(process.platform === "win32")("regrava por arquivo novo e rename, sem truncar o anterior no lugar", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "decupa-cred-"));
+    const path = await writeCredentials(dir, { openaiApiKey: "primeira" });
+    const before = await stat(path);
+    await writeCredentials(dir, { openaiApiKey: "nova" });
+    expect((await stat(path)).ino).not.toBe(before.ino);
+    await expectPrivate(path);
+    expect((await readCredentials(dir))?.openaiApiKey).toBe("nova");
+  });
+
   it("conserva a chave do Jev ao reescrever só a da OpenAI", async () => {
     const dir = await mkdtemp(join(tmpdir(), "decupa-cred-jev-"));
     await writeCredentials(dir, { openaiApiKey: "analise", typesafeApiKey: "jev-secret", typesafe: true });

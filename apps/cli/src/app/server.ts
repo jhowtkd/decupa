@@ -345,7 +345,7 @@ export async function startApp(opts: StartAppOptions): Promise<AppHandle> {
 async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: string }, ledger: ResourceLedger): Promise<AppHandle> {
   const env = opts.env ?? process.env;
   const network = resolveHostConfig(hostConfig(env));
-  assertSafeBind(network, Boolean(env.DECUPA_AUTH_PASSWORD));
+  assertSafeBind(network, env.DECUPA_AUTH_PASSWORD);
   const editorUi = editorUiFromEnv(env);
   const auth = await createAuthRuntime({ env, configDir: opts.providerConfigDir, network, now: opts.now, editorUi });
   const media = await configuredMediaRuntime(opts.env, opts.now);
@@ -958,7 +958,7 @@ async function startCleanupApp(opts: {
 }): Promise<AppHandle> {
   const env = opts.env ?? process.env;
   const network = resolveHostConfig(hostConfig(env));
-  assertSafeBind(network, Boolean(env.DECUPA_AUTH_PASSWORD));
+  assertSafeBind(network, env.DECUPA_AUTH_PASSWORD);
   const editorUi = editorUiFromEnv(env);
   const auth = await createAuthRuntime({ env, configDir: opts.providerConfigDir, network, now: opts.now, editorUi });
   if (opts.providerConfigDir) await installCompanyCredentials(opts.providerConfigDir, opts.env ?? process.env);
@@ -1194,7 +1194,7 @@ async function startAssemblyApp(opts: {
 }, ledger: ResourceLedger, sharedMedia?: MediaRuntime): Promise<AppHandle> {
   const env = opts.env ?? process.env;
   const network = resolveHostConfig(hostConfig(env));
-  assertSafeBind(network, Boolean(env.DECUPA_AUTH_PASSWORD));
+  assertSafeBind(network, env.DECUPA_AUTH_PASSWORD);
   const editorUi = editorUiFromEnv(env);
   const auth = await createAuthRuntime({ env, configDir: opts.providerConfigDir, network, now: opts.now, editorUi });
   if (opts.providerConfigDir) {

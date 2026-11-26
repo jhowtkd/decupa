@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatHostForUrl, hostAllowed, originAllowed } from "./origin.ts";
+import { assertSafeBind, formatHostForUrl, hostAllowed, originAllowed, resolveHostConfig } from "./origin.ts";
 
 describe("originAllowed", () => {
   it("aceita a própria página, nas duas formas de escrever o host", () => {
@@ -97,5 +97,21 @@ describe("hostAllowed", () => {
       if (before === undefined) delete process.env.DECUPA_ALLOWED_HOSTS;
       else process.env.DECUPA_ALLOWED_HOSTS = before;
     }
+  });
+});
+
+describe("assertSafeBind", () => {
+  const exposto = resolveHostConfig({ bindHost: "0.0.0.0" });
+
+  it("recusa fora do loopback a senha do exemplo, senha curta ou nenhuma", () => {
+    expect(() => assertSafeBind(exposto, "troque-esta-senha")).toThrow(/12 caracteres/);
+    expect(() => assertSafeBind(exposto, "onze-chars!")).toThrow(/12 caracteres/);
+    expect(() => assertSafeBind(exposto, undefined)).toThrow(/DECUPA_AUTH_PASSWORD/);
+  });
+
+  it("aceita senha forte fora do loopback e qualquer coisa no loopback", () => {
+    expect(() => assertSafeBind(exposto, "doze-chars!!")).not.toThrow();
+    expect(() => assertSafeBind(resolveHostConfig({}), "troque-esta-senha")).not.toThrow();
+    expect(() => assertSafeBind(resolveHostConfig({}), undefined)).not.toThrow();
   });
 });
