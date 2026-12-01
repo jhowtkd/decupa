@@ -24,13 +24,18 @@ def validate(request):
     require(math.isfinite(rate) and rate > 0, 'FPS inválido')
     require(assembly['width'] > 0 and assembly['height'] > 0, 'resolução inválida')
     require(Path(request['otioPath']).is_file(), 'timeline ausente')
+    source_paths = request.get('sourcePaths')
+    require(isinstance(source_paths, dict) and all(
+        isinstance(source_paths.get(source['id']), str) and os.path.isabs(source_paths[source['id']])
+        for source in assembly['sources']
+    ), 'caminhos de mídia publicados no OTIO inválidos')
     require(request.get('mode', 'create') in ('create', 'open', 'export'), 'modo inválido')
     if request.get('drpPath'):
         require(Path(request['drpPath']).is_absolute() and not Path(request['drpPath']).exists(), 'destino DRP existe ou é inválido')
     return assembly
 
 
-def verify(timeline, assembly):
+def verify(timeline, assembly, source_paths):
     rate = assembly['fps']['num'] / assembly['fps']['den']
     actual_rate = float(timeline.GetSetting('timelineFrameRate'))
     require(abs(actual_rate - rate) < .002, 'FPS importado difere da montagem')
@@ -50,7 +55,7 @@ def verify(timeline, assembly):
                 pool = item.GetMediaPoolItem()
                 require(pool is not None, 'mídia offline')
                 path = pool.GetClipProperty('File Path')
-                require(isinstance(path, str) and Path(path).is_file() and os.path.realpath(path) == os.path.realpath(source['path']), 'mídia ausente ou diferente')
+                require(isinstance(path, str) and Path(path).is_file() and os.path.realpath(path) == os.path.realpath(source_paths[clip['sourceId']]), 'mídia ausente ou diferente')
                 require(abs(item.GetStart(True) - timeline.GetStartFrame() - clip['startFrame']) < .01, 'posição de corte diferente')
                 require(abs(item.GetDuration(True) - clip['durationFrames']) < .01, 'duração de clipe diferente')
                 source_rate = source.get('fps') or assembly['fps']
@@ -80,6 +85,10 @@ def deliver(request, resolve, emit):
         require(same, 'Salve e feche o projeto atual no Resolve antes de continuar.')
     name = request['projectName']
     if mode == 'create':
+        source_paths = request['sourcePaths']
+        used_sources = {clip['sourceId'] for track in assembly['tracks'] for clip in track['clips']}
+        for source_id in sorted(used_sources):
+            require(Path(source_paths[source_id]).is_file(), f'mídia publicada no OTIO ausente: {source_paths[source_id]}')
         project = manager.CreateProject(name)
         require(project is not None, 'nome de projeto indisponível; solicite outra cópia')
         project_id = project.GetUniqueId()
@@ -93,7 +102,7 @@ def deliver(request, resolve, emit):
         timeline = pool.ImportTimelineFromFile(request['otioPath'])
         require(timeline is not None, 'falha ao importar timeline')
         emit({'stage': 'imported', 'projectName': name})
-        media = verify(timeline, assembly)
+        media = verify(timeline, assembly, source_paths)
         folder = pool.AddSubFolder(pool.GetRootFolder(), 'Mídias Decupa')
         require(folder is not None and pool.MoveClips(list(dict.fromkeys(media)), folder), 'falha ao organizar mídias')
         # Markers at the same frame are combined; Resolve permits one per frame.

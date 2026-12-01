@@ -1,9 +1,9 @@
-import {spawn} from "node:child_process";
+import {spawn,spawnSync} from "node:child_process";
 import {createServer} from "node:net";
 import {once} from "node:events";
 import {expect,it} from "vitest";
-import {mkdtemp,copyFile,readFile,writeFile} from "node:fs/promises";
-import {tmpdir} from "node:os";import {join} from "node:path";
+import {mkdtemp,copyFile,readFile,realpath,rm,writeFile} from "node:fs/promises";
+import {tmpdir} from "node:os";import {dirname,join} from "node:path";
 import {createHash} from "node:crypto";
 import {hashFile} from "@decupa/media";
 import {FIXTURES} from "../../../../../tests/fixtures/global-setup.ts";
@@ -13,15 +13,16 @@ import {fixtureAssembly} from "./fixture.ts";
 import {createProject,saveProject} from "./store.ts";
 import {deliverApproved,readDelivery} from "./delivery.ts";
 import type {ExecCall} from "../pipeline.ts";
-async function setup(){
+async function setup({storedName="fala.mp4",videoOnly=false}={}){
  const dir=await mkdtemp(join(tmpdir(),"resolve-delivery-"));const p=blankProject("p");
- const media=join(dir,"fala.mp4");
+ const media=join(dir,storedName);
  await copyFile(join(FIXTURES,"clip.mp4"),media);
  const sample=fixtureAssembly().sources[0]!;
  p.assembly.sources=[{...sample,id:"a",path:media,sha256:await hashFile(media),name:"fala.mp4",durationSeconds:3}];
- const clip={id:"v1",sceneId:"s1",sourceId:"a",sourceStartSeconds:0,startFrame:0,durationFrames:75};
+ const clip={id:"v1",sceneId:"s1",sourceId:"a",sourceStartSeconds:0,startFrame:0,durationFrames:videoOnly?24:75};
  p.assembly.tracks[0]!.clips=[{...clip,id:"v1"}];
- p.assembly.tracks[2]!.clips=[{...clip,id:"a1"}];
+ if(videoOnly)p.assembly.tracks=[p.assembly.tracks[0]!];
+ else p.assembly.tracks[2]!.clips=[{...clip,id:"a1"}];
  const preview=join(dir,"preview.mp4");
  await copyFile(await referenceForAssembly(p.assembly),preview);
  p.previewRevision=0;p.finalApprovedRevision=0;p.previewArtifact={revision:0,relativePath:"preview.mp4",sha256:await hashFile(preview),assemblySha256:createHash("sha256").update(JSON.stringify(p.assembly)).digest("hex")};
@@ -30,6 +31,39 @@ async function setup(){
 it("não chama ponte sem aprovação",async()=>{
  let calls=0;const exec={run:async()=>{calls++;return {code:0,stdout:"",stderr:""};}};
  await expect(deliverApproved(blankProject("p"),"/tmp/unused",exec,new AbortController().signal)).rejects.toThrow(/aprovação/);expect(calls).toBe(0);
+});
+it.skipIf(process.platform === "win32").each([
+  { caso: "aceita o alias publicado", storedName: "interno.mp4", unexpected: false },
+  { caso: "recusa o caminho interno no lugar do alias", storedName: "interno.mp4", unexpected: true },
+  { caso: "aceita a fonte sem alias", storedName: "fala.mp4", unexpected: false },
+])("$caso ao importar o OTIO gerado", async ({ storedName, unexpected }) => {
+  const { dir, p } = await setup({ storedName, videoOnly: true });
+  const sourcePath = p.assembly.sources[0]!.path;
+  const exec = { run: async (call: ExecCall) => {
+    const [bridge, ...args] = call.args;
+    const result = spawnSync(call.command, [
+      "-B", join(dirname(bridge!), "davinci-delivery-check.py"), ...args, unexpected ? sourcePath : "",
+    ], { encoding: "utf8", env: { PATH: process.env.PATH, TMPDIR: dir } });
+    if (result.error) throw result.error;
+    expect(result.stderr).toBe("");
+    for (const line of result.stdout.trim().split("\n")) call.onLine?.(line);
+    return { code: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
+  } };
+  try {
+    const delivery = deliverApproved(p, dir, exec, new AbortController().signal);
+    if (unexpected) {
+      await expect(delivery).rejects.toThrow("mídia ausente ou diferente");
+      expect(await readDelivery(dir, 0)).toMatchObject({ status: "error", stage: "imported" });
+    } else {
+      await expect(delivery).resolves.toMatchObject({ status: "ready", stage: "saved" });
+    }
+    const dest = join(dir, "exports", "0");
+    const otio = JSON.parse(await readFile(join(dest, "timeline.otio"), "utf8"));
+    expect(otio.tracks.children[0].children[0].media_reference.target_url)
+      .toBe(storedName === "fala.mp4" ? await realpath(sourcePath) : join(dest, "fala.mp4"));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 it("repete entrega abrindo projeto e exporta DRP sem reimportação",async()=>{
  const {dir,p}=await setup();const modes:string[]=[];

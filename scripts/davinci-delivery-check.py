@@ -61,6 +61,7 @@ class Checks(unittest.TestCase):
         media=Path(self.tmp.name)/'a.mp4'; media.write_bytes(b'media')
         otio=Path(self.tmp.name)/'timeline.otio'; otio.write_text('{}')
         self.r={'operationId':'test','projectId':'p','revision':1,'projectName':'P-r1-test','otioPath':str(otio),'assembly':{'fps':{'num':24000,'den':1001},'width':320,'height':240,'sources':[{'id':'a','path':str(media),'fps':{'num':24000,'den':1001}}],'tracks':[{'kind':'Video','name':'V1','clips':[{'sourceId':'a','sourceStartSeconds':0,'startFrame':0,'durationFrames':24}]}]},'handoff':[{'id':'n','sceneId':'s','description':'Title','destination':'Resolve','startFrame':0,'durationFrames':24}]}
+        self.r['sourcePaths'] = {'a': str(media)}
         self.api=API(self.r)
     def test_live_bridge_lock_blocks_orphan_overlap(self):
         request=Path(self.tmp.name)/'request.json';request.write_text(json.dumps(self.r))
@@ -90,6 +91,16 @@ class Checks(unittest.TestCase):
                 api=API(self.r); setattr(api,attr,value)
                 with self.assertRaises(Exception): d.deliver(self.r,api,lambda e:None)
                 self.assertNotIn('save',api.events)
+    def test_missing_published_source_does_not_create_project(self):
+        self.r['sourcePaths'] = {}
+        with self.assertRaisesRegex(RuntimeError, 'caminhos de mídia publicados no OTIO inválidos'):
+            d.deliver(self.r, self.api, lambda e: None)
+        self.assertEqual(self.api.events, [])
+    def test_missing_published_file_does_not_create_project(self):
+        self.r['sourcePaths']['a'] = str(Path(self.tmp.name) / 'alias.mp4')
+        with self.assertRaisesRegex(RuntimeError, 'mídia publicada no OTIO ausente'):
+            d.deliver(self.r, self.api, lambda e: None)
+        self.assertEqual(self.api.events, [])
     def test_switch_before_save(self):
         def switched(t):
             self.api.current=object()
@@ -104,4 +115,24 @@ class Checks(unittest.TestCase):
         self.r['mode']='open'
         result=d.deliver(self.r,self.api,lambda e:None)
         self.assertTrue(result['ok']);self.assertEqual(self.api.events,['load'])
-if __name__=='__main__': unittest.main()
+
+def check_otio_request():
+    unexpected_path = sys.argv.pop()
+    request = json.loads(Path(sys.argv[2]).read_text())
+    api = API(request)
+
+    def import_timeline(path):
+        otio = json.loads(Path(path).read_text())
+        clip = otio['tracks']['children'][0]['children'][0]
+        api.path = unexpected_path or clip['media_reference']['target_url']
+        return api
+
+    api.ImportTimelineFromFile = import_timeline
+    d.connect = lambda: api
+    return d.main()
+
+
+if __name__ == '__main__':
+    if sys.argv[1:2] == ['--request']:
+        sys.exit(check_otio_request())
+    unittest.main()
