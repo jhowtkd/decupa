@@ -17,6 +17,7 @@ export function extractAudioArgs(opts: {
   if (opts.startSeconds !== undefined) args.push("-ss", String(opts.startSeconds));
   if (opts.durationSeconds !== undefined) args.push("-t", String(opts.durationSeconds));
   args.push(
+    "-map", "0:a:0",
     "-vn",
     "-ar", String(sampleRate),
     "-ac", "1",

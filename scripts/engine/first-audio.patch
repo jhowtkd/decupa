@@ -1,0 +1,31 @@
+diff --git a/mcp/ve_tools/subtitle.py b/mcp/ve_tools/subtitle.py
+--- a/mcp/ve_tools/subtitle.py
++++ b/mcp/ve_tools/subtitle.py
+@@ -51,5 +51,6 @@
+ _MEAN_VOLUME = re.compile(r"mean_volume:\s*(-?[\d.]+)\s*dB")
+ _MAX_VOLUME = re.compile(r"max_volume:\s*(-?[\d.]+)\s*dB")
++FIRST_AUDIO_STREAM = "0:a:0"
+ # Offset below the file's RMS level used by silence_db="auto". Calibrated on
+ # only two clips so far (a narration-over-music mix and a dry voice recording),
+ # so treat it as a starting point to verify, not a settled constant.
+@@ -65,7 +66,10 @@ def measure_loudness(video_path: Path) -> dict[str, float | None]:
+     threshold. The caller needs to see the level to judge the threshold.
+     """
+-    cmd = ["ffmpeg", "-v", "info", "-i", str(video_path), "-vn", "-af", "volumedetect", "-f", "null", "-"]
++    cmd = [
++        "ffmpeg", "-v", "info", "-i", str(video_path), "-map", FIRST_AUDIO_STREAM,
++        "-vn", "-af", "volumedetect", "-f", "null", "-",
++    ]
+     try:
+         proc = run_proc(cmd, capture_output=True, text=True, timeout=900)
+     except Exception:
+         return {"mean_volume_db": None, "max_volume_db": None}
+@@ -885,7 +889,7 @@
+ def detect_pauses(video_path: Path, *, silence_db: float, min_silence: float) -> list[tuple[float, float]]:
+     """Silence intervals in the source audio, used as legal cue-boundary slots."""
+     cmd = [
+-        "ffmpeg", "-v", "info", "-i", str(video_path),
++        "ffmpeg", "-v", "info", "-i", str(video_path), "-map", FIRST_AUDIO_STREAM,
+         # -vn: this is an audio-only scan, so do not spend time decoding video.
+         "-vn",
+         "-af", f"silencedetect=n={silence_db}dB:d={min_silence}",

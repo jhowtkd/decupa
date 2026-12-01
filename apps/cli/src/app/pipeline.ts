@@ -39,6 +39,7 @@ export interface PipelineJob {
   id: string;
   videoPath: string;
   workDir: string;
+  multipleAudioTracks?: boolean;
   signal?: AbortSignal;
 }
 
@@ -349,6 +350,7 @@ export async function runIngest(
                   signal: abort,
                   onProgress: onLine,
                   taskId: transcriptTaskId(o.input, await stat(o.input), o.model, o.language)
+                    + (job.multipleAudioTracks ? "#audio-first" : "")
                     + (opts.requireSpeech ? TASK_ID_SPEECH_SUFFIX : ""),
                 }, {
                   coordinator: speech.coordinator,
@@ -544,6 +546,7 @@ export async function makeTriageProxy(
       command: "ffmpeg",
       args: [
         "-i", job.videoPath,
+        ...(job.multipleAudioTracks ? ["-map", "0:v:0", "-map", "0:a:0"] : []),
         "-vf", "fps=1,scale='min(270,iw)':'min(480,ih)':force_original_aspect_ratio=decrease",
         "-c:v", "libx264", "-crf", "32", "-preset", "veryfast",
         "-c:a", "aac", "-b:a", "24k", "-ac", "1",
@@ -649,6 +652,12 @@ export async function preflight(job: PipelineJob, exec: Executor): Promise<void>
 
   const patchError = await enginePatchError(engine);
   if (patchError) throw new Error(patchError);
+  if (job.multipleAudioTracks) {
+    const subtitle = await readFile(join(engine, "mcp", "ve_tools", "subtitle.py"), "utf8").catch(() => "");
+    if (!subtitle.includes('FIRST_AUDIO_STREAM = "0:a:0"')) {
+      throw new Error("o motor ainda não analisa a primeira faixa de áudio. Atualize com node scripts/setup.mjs --engine-only");
+    }
+  }
 }
 
 export async function probeFps(

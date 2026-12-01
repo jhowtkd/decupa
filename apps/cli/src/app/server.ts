@@ -1,5 +1,6 @@
 import { readCoordinatorActivity, type RuntimeActivity } from "./hub-activity.ts";
 import { coordinatorForProject } from "@decupa/coordinator";
+import { hasMultipleAudioTracks } from "@decupa/media";
 import { reconcileProjectCleanups } from "./project-cleanup.ts";
 import { createProjectCleanupRoutes } from "./hub/cleanup-routes.ts";
 import { initializeResourceLedger, safeSyncProject, CleanedResourceError, type ResourceLedger } from "./resource-ledger.ts";
@@ -29,7 +30,7 @@ import {
 import { triageIdentity } from "../triage.ts";
 import type { ReviewUnitFlag } from "./review.ts";
 import { editorialStats } from "./stats.ts";
-import { claimWorkDir, cleanupWorkDir, readSourceManifest } from "./session.ts";
+import { archiveLegacyCleanupAudio, claimWorkDir, cleanupWorkDir, readSourceManifest } from "./session.ts";
 import { blankProject, createAssemblyRuntime, sourceFromMedia, withCanvasPolicy, type AssemblyDeps } from "./assembly/routes.ts";
 import { editorUiFromEnv, withStudioShell, type EditorUi } from "./assembly/editor-ui.ts";
 import type { Source } from "./assembly/types.ts";
@@ -732,10 +733,15 @@ type CleanupProjectRuntimeSetup = {
 
 async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): Promise<CleanupProjectRuntimeSetup> {
   const { input, workDir, exec, visualEnv, visualDir } = opts;
+  const multipleAudioTracks = await hasMultipleAudioTracks(input);
   const { staleDir } = await claimWorkDir(workDir, input, opts.now, {
     flow: "limpeza", displayName: opts.displayName ?? basename(input),
   });
   if (staleDir) console.log(`a fonte mudou desde a última sessão; os arquivos antigos foram para ${staleDir}`);
+  if (multipleAudioTracks) {
+    const archive = await archiveLegacyCleanupAudio(workDir, input);
+    if (archive) console.log(`a Limpeza agora usa a primeira faixa de áudio; os arquivos antigos foram para ${archive}`);
+  }
   await mkdir(join(workDir, "out"), { recursive: true });
   const speechSetup = opts.speechRuntime
     ? { ...opts.speechRuntime.attach(workDir), closeSpeech: async () => undefined }
@@ -748,7 +754,7 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
 
   const store = new JobStore();
   const job = store.create({ videoPath: input, workDir, id: stableCleanupJobId(workDir) });
-  const pipelineJob: PipelineJob = { id: job.id, videoPath: input, workDir, signal: store.signal(job.id) };
+  const pipelineJob: PipelineJob = { id: job.id, videoPath: input, workDir, multipleAudioTracks, signal: store.signal(job.id) };
   const journals = new Set<OperationMetrics>();
   const journalCloses = new Map<OperationMetrics, Promise<void>>();
   const openJournal = (operation: string, operationId?: string): OperationMetrics => {
@@ -817,9 +823,12 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
       coordinator: instrumentCoordinator(speech.coordinator, metrics),
     } : undefined;
     ingestInFlight = true;
-    void ensureAudioProxy(pipelineJob, exec).then((ok) => { audioReady = ok; }, () => {});
+    const audioProxy = ensureAudioProxy(pipelineJob, exec).then((ok) => { audioReady = ok; return ok; }, () => false);
     try {
       await metrics.tracer.run("preflight", () => preflight(pipelineJob, ingestExec));
+      if (multipleAudioTracks && !await audioProxy) {
+        throw new Error("não consegui gerar a prévia da primeira faixa de áudio");
+      }
       const ingestResult = await runIngest(
         pipelineJob,
         ingestExec,

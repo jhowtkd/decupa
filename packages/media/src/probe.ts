@@ -77,6 +77,18 @@ export function readRotation(video: FfprobeStream | undefined): number | null {
   return normalized % 90 === 0 ? normalized : null;
 }
 
+export async function hasMultipleAudioTracks(path: string): Promise<boolean> {
+  try {
+    const { stdout } = await run("ffprobe", [
+      "-v", "error", "-select_streams", "a:1", "-show_entries", "stream=index", "-of", "default=nw=1", path,
+    ], { timeout: 30_000 });
+    return /^index=\d+$/m.test(stdout);
+  } catch (error) {
+    if ((error as { code?: number }).code === 1) return false;
+    throw error;
+  }
+}
+
 export async function probe(path: string): Promise<MediaInfo> {
   let stdout: string;
   try {

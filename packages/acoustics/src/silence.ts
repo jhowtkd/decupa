@@ -19,6 +19,7 @@ export async function detectSilence(opts: {
   const { stderr } = await run("ffmpeg", [
     "-v", "info",
     "-i", opts.input,
+    "-map", "0:a:0",
     "-vn",
     "-af", filter,
     "-f", "null", "-",
