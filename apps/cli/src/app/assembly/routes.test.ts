@@ -14,6 +14,7 @@ import type { Executor } from "../pipeline.ts";
 import { startApp } from "../server.ts";
 import { mediaWork } from "./media-work.ts";
 import { applyCanvasPolicy } from "./canvas.ts";
+import { effectiveWords } from "./editor/montage.js";
 import { paidBlockedReason, PAID_BLOCKED, blankProject, publishCorrection, createAssemblyRuntime } from "./routes.ts";
 import { fixtureAssembly } from "./fixture.ts";
 import { applyHistorySnapshot } from "./revisions.ts";
@@ -1044,6 +1045,101 @@ it("corrige fala pelo worker residente, preserva offset e reutiliza o WAV tempor
     [0.3, 0.42], [0.45, 0.63],
   ]);
   await expect(access(alignedWav)).rejects.toThrow();
+});
+
+it("preserva a nova correção e a legenda quando o alinhamento desfeito termina primeiro", async () => {
+  let finishDiscarded!: () => void;
+  let finishReplacement!: () => void;
+  const discarded = new Promise<void>((resolve) => { finishDiscarded = resolve; });
+  const replacement = new Promise<void>((resolve) => { finishReplacement = resolve; });
+  const worker = vi.fn(async (req: import("@decupa/transcript").SpeechWorkerRequest) => {
+    if (req.operation !== "align") throw new Error("esperava operação align");
+    await (req.text === "descartada" ? discarded : replacement);
+    return {
+      language: "pt",
+      words: [{ text: req.text, startMs: 80, endMs: 240, confidence: 0.9, sentenceIndex: 0 }],
+      unaligned: [],
+    };
+  });
+  const { base, dir, clip } = await boot([], { speech: {
+    worker,
+    coordinator: createFileCoordinator(await mkdtemp(join(tmpdir(), "assembly-align-queue-")), { limit: 1 }),
+    extract: async () => {},
+    detectSilence: async () => [],
+  } });
+  const post = async (route: string, body: unknown, status = 200): Promise<Project> => {
+    const res = await fetch(`${base}/project/${route}`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    expect(res.status).toBe(status);
+    return (await res.json() as { project: Project }).project;
+  };
+  const source = { ...fixtureAssembly().sources[0]!, path: clip };
+  const initial = await loadProject(dir);
+  initial.assembly.sources = [source];
+  initial.analyses = [{
+    sourceId: source.id, key: "k", status: "ready", speech: [], visual: [], wordsStatus: "ready",
+    words: [{ id: "w1", sourceId: source.id, text: "original", confidence: 0.9, start: 0.2, end: 0.5 }],
+    visualCoverage: { requested: [], returned: [], missing: [] },
+  }];
+  initial.scenes = [{
+    id: "s1", objective: "", rationale: "", speechIds: [], support: [], visualEvidenceIds: [], gaps: [],
+    takes: [{ id: "t1", sourceId: source.id, speechId: null, start: 0, end: 1, removed: [], protected: [] }],
+  }];
+  initial.assembly = compileScenes(initial, initial.scenes);
+  await saveProject(dir, initial.revision, () => initial);
+  const correct = (baseRevision: number, text: string) => post("edit", {
+    baseRevision, action: { type: "correct", sourceId: source.id, start: 0.2, end: 0.5, text },
+  }, 202);
+  const editWords = (project: Project) => effectiveWords(project, source.id).map((word: { text: string }) => word.text);
+  const subtitleWords = async (revision: number) => {
+    const res = await fetch(`${base}/project/subtitles/${revision}/json`);
+    expect(res.status).toBe(200);
+    return (await res.json() as { cues: { text: string }[] }).cues.map((cue) => cue.text);
+  };
+
+  try {
+    const first = await correct(initial.revision, "descartada");
+    await vi.waitFor(() => expect(worker).toHaveBeenCalledTimes(1), { timeout: 5000 });
+    const undone = await post("undo", { baseRevision: first.revision, revision: initial.revision });
+    expect(undone.corrections).toEqual([]);
+
+    const second = await correct(undone.revision, "nova");
+    expect(second.corrections[0]).toMatchObject({ status: "pending", text: "nova", words: [] });
+    finishDiscarded();
+    await vi.waitFor(async () => {
+      const current = await loadProject(dir);
+      expect(editWords(current)).toEqual(["original"]);
+      expect(worker).toHaveBeenCalledTimes(2);
+    }, { timeout: 5000 });
+    expect(second.corrections[0]!.id).not.toBe(first.corrections[0]!.id);
+    expect(worker.mock.calls.map(([req]) => req.taskId)).toEqual([
+      expect.stringMatching(first.corrections[0]!.id), expect.stringMatching(second.corrections[0]!.id),
+    ]);
+    expect(await subtitleWords(second.revision)).toEqual(["original"]);
+
+    const edited = await post("input", {
+      baseRevision: second.revision, kind: "brief", text: "novo briefing", targetSeconds: 20,
+    });
+    expect(edited.revision).toBeGreaterThan(second.revision);
+    expect(edited.corrections).toEqual(second.corrections);
+    finishReplacement();
+
+    await vi.waitFor(async () => {
+      const current = await loadProject(dir);
+      expect(current.corrections).toMatchObject([{ id: second.corrections[0]!.id, text: "nova", status: "aligned" }]);
+    }, { timeout: 5000 });
+    const response = await fetch(`${base}/project`);
+    expect(response.status).toBe(200);
+    const { project: final } = await response.json() as { project: Project };
+    expect(final.revision).toBe(edited.revision);
+    expect(final.input.text).toBe("novo briefing");
+    expect(editWords(final)).toEqual(["nova"]);
+    expect(await subtitleWords(final.revision)).toEqual(["nova"]);
+  } finally {
+    finishDiscarded();
+    finishReplacement();
+  }
 });
 
 it("correção não publica palavras quando o alinhamento não cobre o texto solicitado", async () => {
