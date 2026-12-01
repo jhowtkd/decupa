@@ -11,12 +11,14 @@ export function extractAudioArgs(opts: {
   sampleRate?: number;
   startSeconds?: number;
   durationSeconds?: number;
+  audioTrack?: "first";
 }): string[] {
   const sampleRate = opts.sampleRate ?? DEFAULT_SAMPLE_RATE;
   const args = ["-v", "error", "-y", "-i", opts.input];
   if (opts.startSeconds !== undefined) args.push("-ss", String(opts.startSeconds));
   if (opts.durationSeconds !== undefined) args.push("-t", String(opts.durationSeconds));
   args.push(
+    ...(opts.audioTrack === "first" ? ["-map", "0:a:0"] : []),
     "-vn",
     "-ar", String(sampleRate),
     "-ac", "1",
@@ -32,6 +34,7 @@ export async function extractAudio(opts: {
   sampleRate?: number;
   startSeconds?: number;
   durationSeconds?: number;
+  audioTrack?: "first";
 }): Promise<void> {
   try {
     await run("ffmpeg", extractAudioArgs(opts));

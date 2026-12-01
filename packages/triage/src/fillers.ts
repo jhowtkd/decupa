@@ -38,7 +38,7 @@ export const FILLER_MIN_GAP_SECONDS: Readonly<Record<FillerFlow, number>> = {
 
 export const FILLER_MECHANIC_VERSION: Readonly<Record<FillerFlow, string>> = {
   montagem: "montagem:2",
-  limpeza: "limpeza:spans.r1@d9fe300+96e4e5055b5f",
+  limpeza: "limpeza:spans.r2@d9fe300+96e4e5055b5f",
 };
 
 export function normalizeFillerText(text: string): string {

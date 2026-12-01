@@ -19,6 +19,9 @@ const exists = path => access(path).then(() => true, () => false);
 export async function installEngine(root, { pin = PIN, remote = join(root, 'scripts/engine/video-agent-kit.bundle') } = {}) {
   const engine = join(root, 'work/video-agent-kit-plugin');
   const patch = join(root, 'scripts/engine/local-engine.patch');
+  const audioPatch = join(root, 'scripts/engine/first-audio.patch');
+  const patches = await exists(audioPatch) ? [patch, audioPatch] : [patch];
+  const diff = dir => execFileSync('git', ['-C', dir, 'diff', '--binary', 'HEAD'], { stdio: ['ignore', 'pipe', 'pipe'] });
   if (await exists(engine)) {
     let head;
     try {
@@ -30,15 +33,22 @@ export async function installEngine(root, { pin = PIN, remote = join(root, 'scri
     const staged = execFileSync('git', ['-C', engine, 'diff', '--cached', '--name-only'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     const untracked = execFileSync('git', ['-C', engine, 'ls-files', '--others', '--exclude-standard'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     if (staged.trim() || untracked.trim()) throw new Error('motor existente modificado; nenhuma alteração feita');
-    const actual = execFileSync('git', ['-C', engine, 'diff', '--binary', 'HEAD'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const actual = diff(engine);
     if (actual.length) {
       const temp = await mkdtemp(join(tmpdir(), 'decupa-engine-check-'));
       try {
         await run('git', ['clone', '--quiet', '--shared', '--no-checkout', engine, temp], root);
         await run('git', ['-C', temp, 'checkout', '--quiet', '--detach', pin], root);
         await run('git', ['-C', temp, 'apply', patch], root);
-        const expected = execFileSync('git', ['-C', temp, 'diff', '--binary', 'HEAD'], { stdio: ['ignore', 'pipe', 'pipe'] });
-        if (!actual.equals(expected)) throw new Error('motor existente modificado; nenhuma alteração feita');
+        if (patches.length > 1) {
+          const previous = diff(temp);
+          await run('git', ['-C', temp, 'apply', audioPatch], root);
+          if (actual.equals(previous)) {
+            await run('git', ['-C', engine, 'apply', audioPatch], root);
+            return;
+          }
+        }
+        if (!actual.equals(diff(temp))) throw new Error('motor existente modificado; nenhuma alteração feita');
         return;
       } finally {
         await rm(temp, { recursive: true, force: true });
@@ -50,7 +60,7 @@ export async function installEngine(root, { pin = PIN, remote = join(root, 'scri
     try {
       await run('git', ['clone', remote, temp], root);
       await run('git', ['-C', temp, 'checkout', '--detach', pin], root);
-      await run('git', ['-C', temp, 'apply', patch], root);
+      await run('git', ['-C', temp, 'apply', ...patches], root);
       try {
         await rename(temp, engine);
       } catch (error) {
@@ -64,8 +74,8 @@ export async function installEngine(root, { pin = PIN, remote = join(root, 'scri
       await rm(temp, { recursive: true, force: true });
     }
   }
-  await run('git', ['-C', engine, 'apply', '--check', patch], root);
-  await run('git', ['-C', engine, 'apply', patch], root);
+  await run('git', ['-C', engine, 'apply', '--check', ...patches], root);
+  await run('git', ['-C', engine, 'apply', ...patches], root);
 }
 
 /**

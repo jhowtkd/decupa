@@ -44,6 +44,7 @@ async function filhoNaoSobreviveAoSinal(
   const script = `#!/bin/sh
 name=$(basename "$0")
 if [ "$name" = "open" ] || [ "$name" = "xdg-open" ]; then exit 0; fi
+if [ "$name" = "ffprobe" ] && [ "$4" = "a:1" ]; then exit 0; fi
 case "$*" in
   *-version*) exit 0 ;;
   *pcm_s16le*) exit 0 ;;

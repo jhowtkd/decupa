@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { withStorageLock } from "./storage-lock.ts";
 
 export const keepPath = (workDir: string) => join(workDir, "keep.txt");
 
@@ -154,4 +155,30 @@ export async function sourceMismatch(workDir: string, input: string, opts: { ref
   if (await sourceUnchanged(workDir, saved, { path: input, size: source.size, mtimeMs: source.mtimeMs }, opts.refreshManifest ?? true)) return null;
   return `o vídeo ${basename(input)} mudou depois que o app abriu (tamanho ou data diferentes do que ` +
     "foi transcrito). Nada foi gerado. Feche e abra o app de novo para transcrever a versão nova.";
+}
+
+export async function archiveLegacyCleanupAudio(workDir: string, input: string): Promise<string | undefined> {
+  const archive = join(workDir, ".decupa", "legacy-audio");
+  const marker = join(archive, ".migrated");
+  const absent = (error: NodeJS.ErrnoException): false => { if (error.code !== "ENOENT") throw error; return false; };
+  return withStorageLock(join(workDir, ".decupa", "legacy-audio.lock"), async () => {
+    if (await lstat(marker).then(() => true, absent)) return;
+    await mkdir(join(archive, "out"), { recursive: true });
+    let moved = false;
+    for (const file of [
+      "transcript.json", "triage-proxy.mp4", "keep.txt", "fillers.json", "fillers-notes.json",
+      ".fillers-session-pending.json", "corte.edl", "corte.otio", "corte.mp4", "corte.srt",
+      "out/speech_index.json", "out/speech_index.md", "out/visual_index.json",
+      "out/triage.json", "out/triage.md", "out/triage_cache",
+      "out/triage-proxy.mp4", "out/triage-proxy.source.sha256",
+      "out/condense_plan.json", "out/condense_timeline.json", "out/condense_script.md",
+      "out/condensed_transcript.json", "out/condense_redline.json",
+    ]) {
+      const path = join(workDir, file);
+      if (resolve(path) === resolve(input)) continue;
+      if (await rename(path, join(archive, file)).then(() => true, absent)) moved = true;
+    }
+    await writeFile(marker, "");
+    if (moved) return archive;
+  });
 }

@@ -50,7 +50,7 @@ const USAGE = `decupa — bancada de medição
   decupa report --out <relatorio.html> <medida1.json> [medida2.json ...]
       Junta relatórios de measure numa página só.
 
-  decupa condense-prep --input <video|wav> --out <transcript.json> [--model small] [--language pt] [--no-trim]
+  decupa condense-prep --input <video|wav> --out <transcript.json> [--model small] [--language pt] [--no-trim] [--first-audio]
       Transcreve com o WhisperX do Decupa e grava no formato que o motor de
       condense (video-agent-kit-plugin) espera. Apara o fim de palavra que o
       alinhador esticou sobre o silêncio — use --no-trim para desligar.
@@ -327,6 +327,7 @@ async function main(argv: string[]): Promise<number> {
         model: { type: "string" },
         language: { type: "string" },
         "no-trim": { type: "boolean" },
+        "first-audio": { type: "boolean" },
       },
     });
     if (!values.input || !values.out) {
@@ -340,6 +341,7 @@ async function main(argv: string[]): Promise<number> {
       model: values.model,
       language: values.language,
       trim: !values["no-trim"],
+      audioTrack: values["first-audio"] ? "first" : undefined,
     });
     console.log(`${result.segments} segmentos, ${result.words} palavras -> ${values.out}`);
     if (result.trimmedSeconds > 0) {

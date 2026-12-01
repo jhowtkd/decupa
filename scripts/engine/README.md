@@ -14,7 +14,11 @@ palavra, a partir do arquivo de spans que o app gera): o app detecta o trecho em
 já instalado com o patch anterior é preservado pelo setup, que avisa do recuo;
 para receber o trecho, mova `work/video-agent-kit-plugin` e rode o setup de novo.
 Os patches individuais antigos são referências; o setup aplica somente
-`local-engine.patch`, que já reúne o estado local completo.
+`local-engine.patch` e `first-audio.patch`. O segundo permite que o índice e o
+plano da Limpeza meçam a primeira faixa de áudio, como o render, sem mudar a
+seleção da Montagem. Rode
+`node scripts/setup.mjs --engine-only` para atualizar uma instalação do bundle
+com apenas o patch anterior. Clones com edições locais não são alterados.
 
 O bundle não inclui ambientes Python, modelos, credenciais ou mídias.
 A instalação completa ainda precisa de internet para dependências e modelos.

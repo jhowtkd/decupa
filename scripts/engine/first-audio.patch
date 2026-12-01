@@ -1,0 +1,36 @@
+diff --git a/mcp/ve_tools/subtitle.py b/mcp/ve_tools/subtitle.py
+--- a/mcp/ve_tools/subtitle.py
++++ b/mcp/ve_tools/subtitle.py
+@@ -23,6 +23,7 @@ from __future__ import annotations
+
+ import json
+ import math
++import os
+ import re
+ import shutil
+ import subprocess
+@@ -65,7 +66,10 @@ def measure_loudness(video_path: Path) -> dict[str, float | None]:
+     threshold. The caller needs to see the level to judge the threshold.
+     """
+-    cmd = ["ffmpeg", "-v", "info", "-i", str(video_path), "-vn", "-af", "volumedetect", "-f", "null", "-"]
++    cmd = [
++        "ffmpeg", "-v", "info", "-i", str(video_path), *_audio_map(),
++        "-vn", "-af", "volumedetect", "-f", "null", "-",
++    ]
+     try:
+         proc = run_proc(cmd, capture_output=True, text=True, timeout=900)
+     except Exception:
+         return {"mean_volume_db": None, "max_volume_db": None}
+@@ -885,7 +889,11 @@
++def _audio_map() -> list[str]:
++    return ["-map", "0:a:0"] if os.environ.get("DECUPA_CONDENSE_FIRST_AUDIO") == "1" else []
++
++
+ def detect_pauses(video_path: Path, *, silence_db: float, min_silence: float) -> list[tuple[float, float]]:
+     """Silence intervals in the source audio, used as legal cue-boundary slots."""
+     cmd = [
+-        "ffmpeg", "-v", "info", "-i", str(video_path),
++        "ffmpeg", "-v", "info", "-i", str(video_path), *_audio_map(),
+         # -vn: this is an audio-only scan, so do not spend time decoding video.
+         "-vn",
+         "-af", f"silencedetect=n={silence_db}dB:d={min_silence}",

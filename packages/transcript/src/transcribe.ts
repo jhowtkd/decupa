@@ -90,7 +90,7 @@ export const DEFAULT_LANGUAGE = "pt";
 export const DEFAULT_MODEL = "small";
 
 export type TranscribeDeps = {
-  extract?: (opts: { input: string; output: string }) => Promise<void>;
+  extract?: (opts: { input: string; output: string; audioTrack?: "first" }) => Promise<void>;
   coordinator?: FileCoordinator;
   runSidecar?: (args: string[]) => Promise<string>;
   worker?: (req: SpeechWorkerRequest) => Promise<SidecarResult>;
@@ -102,6 +102,7 @@ export async function transcribe(
     language?: string;
     model?: string;
     computeType?: string;
+    audioTrack?: "first";
     signal?: AbortSignal;
     onProgress?: (line: string) => void;
     taskId?: string;
@@ -116,7 +117,7 @@ export async function transcribe(
 
   try {
     if (opts.signal?.aborted) throw new Error(`tarefa cancelada: ${opts.input}`);
-    await extract({ input: opts.input, output: wav });
+    await extract({ input: opts.input, output: wav, ...(opts.audioTrack ? { audioTrack: opts.audioTrack } : {}) });
     const parsed = await runSpeechSidecar({
       taskId: opts.taskId ?? opts.input,
       wav,
