@@ -591,9 +591,15 @@ it("grava análise por arquivo e conserva a primeira se a segunda falha", async 
   expect(body.project.analyses[1]!.status).toBe("error");
 });
 
-it("a consulta do projeto conserva a falha de prévia com a revisão solicitada", async () => {
-  const { base } = await boot();
+it.each([
+  { cenário: "sem prévia", revisãoLegada: false },
+  { cenário: "revisão registrada sem artefato", revisãoLegada: true },
+])("a consulta conserva a falha de prévia ($cenário)", async ({ revisãoLegada }) => {
+  const { base, dir } = await boot();
   const { project } = await selectClip(base);
+  if (revisãoLegada) {
+    await saveProject(dir, project.revision, (current) => ({ ...current, previewRevision: current.revision }));
+  }
   await unlink(project.assembly.sources[0]!.path);
   const failed = await fetch(`${base}/project/preview`, {
     method: "POST",
@@ -604,7 +610,7 @@ it("a consulta do projeto conserva a falha de prévia com a revisão solicitada"
   expect(await failed.json()).toMatchObject({ error: expect.stringContaining("mídia ausente") });
   const snapshot = await fetch(`${base}/project`);
   expect(await snapshot.json()).toMatchObject({
-    project: { revision: project.revision },
+    project: { revision: project.revision, previewRevision: revisãoLegada ? project.revision : null, previewArtifact: null },
     previewFailure: { revision: project.revision, error: expect.stringContaining("mídia ausente") },
   });
   expect((await fetch(`${base}/project/cancel`, { method: "POST" })).status).toBe(200);

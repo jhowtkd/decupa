@@ -495,7 +495,7 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
       const project = body.project as Project;
       const snapshot = await assemblyFillerSnapshot(dir, project, deps, fillerSnaps, includeStale);
       fillerSnaps = snapshot.snaps;
-      const failure = previewFailure?.revision === project.revision && project.previewRevision !== project.revision
+      const failure = previewFailure?.revision === project.revision && project.previewArtifact?.revision !== project.revision
         ? previewFailure : null;
       body = { ...body, fillerReport: snapshot.report, previewFailure: failure };
     }
