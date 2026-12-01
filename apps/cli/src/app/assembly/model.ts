@@ -89,6 +89,7 @@ export type DescribeDeps = {
   now?: () => number;
   profile?: VisualProfile;
   coordinator?: FileCoordinator;
+  frameCoordinator?: FileCoordinator;
   priority?: TaskPriority;
   onQueued?: () => void;
   onStarted?: () => void;
@@ -354,7 +355,7 @@ export async function describeSource(
       let extractStarted = extractQueued;
       let frames: VisualFrame[];
       try {
-        const extracted = await runHeavy(deps?.coordinator, {
+        const extracted = await runHeavy(deps?.frameCoordinator ?? deps?.coordinator, {
           stage: "visual",
           priority: deps?.priority,
           signal,

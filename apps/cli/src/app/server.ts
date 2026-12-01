@@ -410,6 +410,7 @@ async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: strin
     selectFn: opts.selectFn,
     exec,
     speech: opts.speech,
+    coordinator,
     send: globalTransports.textSend,
     visualClient: globalTransports.visualClient,
     modelKey: globalTransports.textKey,
@@ -805,6 +806,7 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
   const replan = cleanup.replan;
 
   let audioReady = false;
+  let audioProxy: Promise<boolean> | undefined;
   let ingestInFlight = false;
   let ingestFlight: Promise<void> | undefined;
 
@@ -823,7 +825,7 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
       coordinator: instrumentCoordinator(speech.coordinator, metrics),
     } : undefined;
     ingestInFlight = true;
-    const audioProxy = ensureAudioProxy(pipelineJob, exec).then((ok) => { audioReady = ok; return ok; }, () => false);
+    audioProxy = ensureAudioProxy(pipelineJob, exec, opts.coordinator).then((ok) => { audioReady = ok; return ok; }, () => false);
     try {
       await metrics.tracer.run("preflight", () => preflight(pipelineJob, ingestExec));
       if (multipleAudioTracks && !await audioProxy) {
@@ -934,7 +936,7 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
     if (closing) return closing;
     const runtimeClosed = runtime.close();
     closing = (async () => {
-      const results = await Promise.allSettled([runtimeClosed, ingestFlight]);
+      const results = await Promise.allSettled([runtimeClosed, ingestFlight, audioProxy]);
       while (traceWork.size) await Promise.allSettled(traceWork);
       await Promise.all([...journals].map(closeJournal));
       const failure = results.find(result => result.status === "rejected");
@@ -1254,7 +1256,7 @@ async function startAssemblyApp(opts: {
   const templates=createTemplateRuntime(templatesRoot,{
     editorUi,voltar:"Montagem",
     getMedia: media ? id => media.getMedia(id) : undefined,
-    port:()=>boundPort,originConfig:network,selectFn:opts.selectFn,exec,speech,
+    port:()=>boundPort,originConfig:network,selectFn:opts.selectFn,exec,speech,coordinator,
     send:transports.textSend,visualClient:transports.visualClient,
     modelKey:transports.textKey,
     resolveAnalysis:transports.resolveAnalysis,

@@ -228,20 +228,24 @@ export const visualIndexPath = (job: PipelineJob) => join(job.workDir, "out", "v
 export const visualProxyPath = (job: PipelineJob) => join(job.workDir, "visual-proxy.mp4");
 export const audioProxyPath = (job: PipelineJob) => join(job.workDir, "playback.m4a");
 
-export async function ensureAudioProxy(job: PipelineJob, exec: Executor): Promise<boolean> {
+export async function ensureAudioProxy(job: PipelineJob, exec: Executor, coordinator?: FileCoordinator): Promise<boolean> {
   const out = audioProxyPath(job);
   if (await stat(out).then((s) => s.size > 0, () => false)) return true;
   const tmp = join(job.workDir, `playback.${process.pid}.tmp.m4a`);
-  const made = await exec.run({
-    command: "ffmpeg",
-    args: [
-      "-v", "error", "-y", "-i", job.videoPath,
-      "-map", "0:a:0", "-vn", "-c:a", "aac", "-b:a", "128k",
-      "-movflags", "+faststart", tmp,
-    ],
+  const made = await runHeavy(coordinator, {
+    stage: "audio-proxy",
     signal: job.signal,
+    build: () => exec.run({
+      command: "ffmpeg",
+      args: [
+        "-v", "error", "-y", "-i", job.videoPath,
+        "-map", "0:a:0", "-vn", "-c:a", "aac", "-b:a", "128k",
+        "-movflags", "+faststart", tmp,
+      ],
+      signal: job.signal,
+    }),
   });
-  if (made.code !== 0 || !(await stat(tmp).then((s) => s.size > 0, () => false))) {
+  if (made.code !== 0 || !(await stat(tmp).then((s) => s.size > 0, () => false)) || job.signal?.aborted) {
     await unlink(tmp).catch(() => {});
     return false;
   }
@@ -391,8 +395,8 @@ export async function runIngest(
   throwIfAborted(abort);
 
   const emptySpeech = await activeTracer.run("indexing", async () => {
-    onStage("indexing");
     if (await transcriptHasNoSegments(job)) {
+      onStage("indexing");
       if (opts.requireSpeech) {
         await unlink(transcriptPath(job)).catch(() => {});
         throw new Error(NO_SPEECH_MESSAGE);
@@ -400,13 +404,17 @@ export async function runIngest(
       await writeEmptySpeechIndex(job);
       return true;
     }
-    await must(exec, {
-      command: "python3",
-      args: [CONDENSE, "index", job.videoPath, transcriptPath(job), "--no-visual-survey"],
-      env: envFor(job),
-      signal: abort,
-      onLine,
-    }, "a medição do índice");
+    await runHeavy(coordinator, {
+      stage: "indexing", signal: abort,
+      onQueued: () => onStage("queued"), onStarted: () => onStage("indexing"),
+      build: () => must(exec, {
+        command: "python3",
+        args: [CONDENSE, "index", job.videoPath, transcriptPath(job), "--no-visual-survey"],
+        env: envFor(job),
+        signal: abort,
+        onLine,
+      }, "a medição do índice"),
+    });
     return false;
   });
   throwIfAborted(abort);
