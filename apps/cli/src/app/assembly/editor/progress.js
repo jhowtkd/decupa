@@ -62,6 +62,7 @@ const PREP_STAGES = {
  */
 export function activityView({ project = null, operation = null, ui = {}, watched = null, coverage = null,
   previewInflight = false, previewPending = false } = {}) {
+  const { previewError } = ui;
   const prep = project?.preparation;
   const sources = project?.assembly?.sources || [];
   const relevant = sources.filter((source) => source.included);
@@ -82,7 +83,7 @@ export function activityView({ project = null, operation = null, ui = {}, watche
     : status.watched ? "Prévia v" + project.previewRevision + " · vista até o fim"
     : "Prévia v" + project.previewRevision + " · " + (currentCoverage?.label || "cobertura não confirmada nesta sessão");
   const error = [...new Set([
-    ui.error, ui.connection === "error" && ui.connectionError,
+    ui.error, ui.connection === "error" && ui.connectionError, previewError,
     project?.blockedOutputRevisions?.[project.revision],
     operation?.stage === "error" ? operation.error || "Falha no processamento" : operation?.error, prep?.error,
     ...failed.map((item) => item.name + ": " + prep.sources[item.id].error),
@@ -98,13 +99,13 @@ export function activityView({ project = null, operation = null, ui = {}, watche
     : ui.label || (running ? currentStage || "Atualizando prévia" : null)
     || ((project?.corrections || []).some((item) => item.status === "pending") ? "Alinhando correção" : "Nenhuma etapa em execução");
   const result = cancelled ? "Preparação cancelada · etapas concluídas preservadas"
-    : interrupted || operation?.stage === "error" ? "Processamento precisa de atenção"
+    : interrupted || previewError || operation?.stage === "error" ? "Processamento precisa de atenção"
     : project?.previewRevision != null ? "Prévia v" + project.previewRevision + (status.fresh ? " pronta" : " desatualizada")
     : "Sem prévia gerada";
   let recovery = "Confira o resultado antes de aprovar. A cobertura registra somente a reprodução desta sessão.";
   if (retryConnection) recovery = "Confira a conexão e se o Decupa está aberto. Tente a conexão novamente para atualizar o projeto; depois confira o resultado da última ação antes de repeti-la.";
   else if (cancelled || interrupted || failed.length) recovery = "Nos materiais, use Retomar preparação para concluir as etapas pendentes. As etapas concluídas ficam guardadas.";
-  else if (operation?.stage === "error") recovery = "Confira a etapa e a mídia. Se a falha foi na prévia, use Atualizar prévia; na preparação, use Retomar preparação nos materiais.";
+  else if (previewError || operation?.stage === "error") recovery = "Confira a etapa e a mídia. Se a falha foi na prévia, use Atualizar prévia; na preparação, use Retomar preparação nos materiais.";
   else if (error) recovery = "Confira o detalhe e o estado atual do projeto; corrija a causa indicada e tente novamente a ação pelo seu controle.";
   const states = [
     { key: "connection", label: "Conexão", detail: retryConnection ? "Falha na conexão · estado recebido pode estar desatualizado" : connection === "connected" ? "Conectado · última consulta recebida" : "Conectando ao projeto" },
