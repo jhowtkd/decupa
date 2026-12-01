@@ -107,15 +107,16 @@ it("saveProject com principal ilegível repara o principal e mantém a cópia bo
 it("correção substituída não volta no merge nem no saveProject", async () => {
   const base = withCorrection(projectAt(1, ""));
   const next = applyEdit(base, { type: "correct", sourceId: "s1", start: 1.5, end: 3, text: "novo" });
+  const id = next.corrections[0]!.id;
+  expect(id).not.toBe(base.corrections[0]!.id);
   const merged = mergeProjectCommit(base, next, base);
-  expect(merged.corrections.map((item) => item.id)).toEqual(["c2"]);
-  expect(merged.corrections[0]).toMatchObject({ start: 1, end: 3, text: "novo" });
+  expect(merged.corrections).toMatchObject([{ id, start: 1, end: 3, text: "novo" }]);
 
   const dir = await mkdtemp(join(tmpdir(), "project-correct-"));
   await createProject(dir, base);
   await saveProject(dir, base.revision, next, base);
   const saved = await loadProject(dir);
-  expect(saved.corrections.map((item) => `${item.id}[${item.start},${item.end}]`)).toEqual(["c2[1,3]"]);
+  expect(saved.corrections).toMatchObject([{ id, start: 1, end: 3, text: "novo" }]);
 });
 
 it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("project.json ilegível por permissão não é queda: load e save rejeitam e o arquivo fica intacto", async (ctx) => {

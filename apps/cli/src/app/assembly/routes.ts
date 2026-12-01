@@ -297,38 +297,19 @@ export async function publishCorrection(
   correctionId: string,
   outcome: AlignmentOutcome,
 ): Promise<void> {
-  const settleError = async (message: string) => {
+  const isPending = (project: Project) =>
+    project.corrections.some((item) => item.id === correctionId && item.status === "pending");
+  const settlePending = async (result: AlignmentOutcome) => {
     const fresh = await loadProject(dir);
-    const pending = fresh.corrections.find((item) => item.id === correctionId);
-    if (!pending || pending.status !== "pending") return;
-    await saveProject(dir, fresh.revision, (current) => {
-      const correction = current.corrections.find((item) => item.id === correctionId);
-      if (!correction || correction.status !== "pending") return current;
-      return settleCorrection(current, correctionId, { error: message });
-    });
+    if (!isPending(fresh)) return;
+    await saveProject(dir, fresh.revision, (current) =>
+      isPending(current) ? settleCorrection(current, correctionId, result) : current);
   };
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const fresh = await loadProject(dir);
-      const correction = fresh.corrections.find((item) => item.id === correctionId);
-      if (!correction || correction.status !== "pending") return;
-      await saveProject(dir, fresh.revision, (current) => {
-        try {
-          return settleCorrection(current, correctionId, outcome);
-        } catch (err) {
-          return settleCorrection(current, correctionId, {
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-      });
-      return;
-    } catch (err) {
-      if (err instanceof Error && /revisão desatualizada/.test(err.message)) continue;
-      await settleError(err instanceof Error ? err.message : String(err)).catch(() => undefined);
-      return;
-    }
+  try {
+    await settlePending(outcome);
+  } catch (err) {
+    await settlePending({ error: err instanceof Error ? err.message : String(err) }).catch(() => undefined);
   }
-  await settleError("correção não aplicada após 3 tentativas de rebase concorrente").catch(() => undefined);
 }
 
 async function alignCorrectionJob(
@@ -1743,22 +1724,6 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         } catch (err) {
           throw new HttpError(400, err instanceof Error ? err.message : String(err));
         }
-        let correctionId: string | null = null;
-        if (action.type === "correct") {
-          const current = await loadProject(dir);
-          if (current.revision !== baseRevision) {
-            throw new HttpError(409, `revisão desatualizada: base ${baseRevision}, atual ${current.revision}`);
-          }
-          try {
-            const preview = applyEdit(current, action);
-            const oldIds = new Set(current.corrections.map((item) => item.id));
-            const created = preview.corrections.map((item) => item.id).filter((id) => !oldIds.has(id));
-            if (created.length !== 1 || !created[0]) throw new Error("correção não criada");
-            correctionId = created[0];
-          } catch (err) {
-            throw new HttpError(400, err instanceof Error ? err.message : String(err));
-          }
-        }
         if (action.type === "reorder-scenes") {
           const current = await loadProject(dir);
           if (current.revision !== baseRevision) {
@@ -1775,18 +1740,22 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
             return true;
           }
         }
+        let correctionId: string | undefined;
         let project: Project;
         try {
           project = await mutate(baseRevision, async (loaded) => {
+            const next = applyEdit(loaded, action);
+            if (action.type === "correct") correctionId = next.corrections.at(-1)!.id;
             await writeHistorySnapshot(dir, loaded);
-            return recordUndo(loaded, applyEdit(loaded, action), editLabel(action));
+            return recordUndo(loaded, next, editLabel(action));
           });
         } catch (err) {
           if (err instanceof HttpError) throw err;
           throw new HttpError(400, err instanceof Error ? err.message : String(err));
         }
         if (correctionId) {
-          runBackground(() => alignCorrectionJob(dir, correctionId, project.revision, deps, runtimeLifetime.signal));
+          const id = correctionId;
+          runBackground(() => alignCorrectionJob(dir, id, project.revision, deps, runtimeLifetime.signal));
           await sendSnapshot(res, { project, ...snapshot() }, 202);
           return true;
         }

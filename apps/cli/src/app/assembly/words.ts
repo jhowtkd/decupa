@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { fillerCutIsCurrent, withoutFillerCuts } from "./fillers.ts";
 import { setSceneSupport } from "./scenes.ts";
 import { energyEnvelope, snapCut } from "@decupa/acoustics";
@@ -386,15 +387,11 @@ function applyCorrect(
   const start = Math.min(action.start, ...overlapping.map((item) => item.start));
   const end = Math.max(action.end, ...overlapping.map((item) => item.end));
   const drop = new Set(overlapping.map((item) => item.id));
-  let n = project.corrections.length + 1;
-  let id = `c${n}`;
-  const taken = new Set(project.corrections.map((item) => item.id));
-  while (taken.has(id)) { n += 1; id = `c${n}`; }
   return invalidatePreview({
     ...project,
     corrections: [
       ...project.corrections.filter((item) => !drop.has(item.id)),
-      { id, sourceId: action.sourceId, start, end, text, status: "pending" as const, words: [] },
+      { id: randomUUID(), sourceId: action.sourceId, start, end, text, status: "pending" as const, words: [] },
     ],
   });
 }
