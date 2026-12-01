@@ -7,6 +7,7 @@ import { buildEdl } from "../edl.ts";
 import { buildOtio } from "../assembly/otio.ts";
 import type { Assembly } from "../assembly/types.ts";
 import { FillerRequestError, type createCleanupPlanning } from "../../condense/cleanup-planning.ts";
+import { readCleanupArtifact } from "../../condense/cleanup-artifacts.ts";
 import { serveMedia } from "../../http/media.ts";
 import {
   audioProxyPath, keepListError, planPath, probeFps, probeSourceStartSeconds,
@@ -272,7 +273,7 @@ export function createCleanupRuntime(opts: CleanupRuntimeDeps): CleanupRuntime {
         }
         const plan = await withPlan(async () => {
           if (typeof body.keepList === "string") await replan(body.keepList);
-          return JSON.parse(await readFile(planPath(pipelineJob), "utf8")) as Record<string, any>;
+          return JSON.parse(await readCleanupArtifact(planPath(pipelineJob), path => readFile(path, "utf8"))) as Record<string, any>;
         });
 
         if (kind === "edl") {
@@ -366,7 +367,7 @@ export function createCleanupRuntime(opts: CleanupRuntimeDeps): CleanupRuntime {
         };
         const path = files[parts[3]];
         if (!path) { sendJson(res, { error: "arquivo desconhecido" }, 404); return true; }
-        const handle = await open(path, "r");
+        const handle = parts[3] === "transcript" ? await readCleanupArtifact(path, path => open(path, "r")) : await open(path, "r");
         let size: number;
         try {
           ({ size } = await handle.stat());

@@ -169,10 +169,12 @@ it("export de MP4 congela o plano antes de esperar a fila global", async () => {
     if (call.args.includes("plan")) {
       const start = call.args.indexOf("--keep") + 1;
       const end = call.args.findIndex((arg) => arg.startsWith("--drop"));
-      await writeFile(join(dir, "out", "condense_plan.json"), JSON.stringify({
+      const out = call.env!.DECUPA_CONDENSE_PLAN_OUT!;
+      await writeFile(join(out, "condense_plan.json"), JSON.stringify({
         source_duration: 2, output_duration: 1,
         clips: [{ unit_ids: call.args.slice(start, end), start: 0, end: 1 }], joins: [],
       }));
+      await writeFile(join(out, "condensed_transcript.json"), '{"segments":[]}');
     }
     if (call.args.includes("render")) {
       const plan = JSON.parse(await readFile(join(call.env?.CLAUDE_PROJECT_DIR ?? "", "out", "condense_plan.json"), "utf8")) as {

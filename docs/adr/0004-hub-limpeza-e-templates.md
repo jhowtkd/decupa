@@ -11,7 +11,7 @@ Cada seção abaixo é uma decisão independente, agrupada por área. **Onde** a
 ### 0004.1 Plano da Limpeza serializado e export sobre snapshot do clique
 
 1. **Decisão:** withPlan = serialQueue() (apps/cli/src/app/cleanup/routes.ts) serializa replan e leitura do plano; cacoetes ficam fora de propósito porque a fila do planejamento já funde keep e cacoetes sobrepostos. (`apps/cli/src/app/cleanup/routes.ts`)
-   - **Contexto:** O plano em disco é um só por Limpeza; um /keep entre o replan do export e a leitura trocaria o corte entregue.
+   - **Contexto:** Há um plano publicado por Limpeza; um /keep entre o replan do export e a leitura trocaria o corte entregue.
    - **Consequências:** Sem a fila, o export pode entregar um corte diferente do clicado.
 2. **Decisão:** O export MP4 em apps/cli/src/app/cleanup/routes.ts copia o plano do clique para um mkdtemp .decupa-export-*/out/condense_plan.json e renderiza a partir dele. (`apps/cli/src/app/cleanup/routes.ts`)
    - **Contexto:** O arquivo de plano compartilhado pode mudar enquanto o export espera a fila global.
@@ -19,6 +19,13 @@ Cada seção abaixo é uma decisão independente, agrupada por área. **Onde** a
 3. **Decisão:** Em apps/cli/src/app/cleanup/routes.ts o export entra na fila global via serializeMp4Export sem mudar o estágio do job; exports do mesmo Projeto são serializados porque compartilham corte.mp4. (`apps/cli/src/app/cleanup/routes.ts`)
    - **Contexto:** O estágio do job descreve a preparação da Mídia; o export é uma requisição à parte e todos gravam corte.mp4.
    - **Consequências:** Mudar o estágio confunde a tela; exports paralelos corrompem corte.mp4.
+
+### 0004.29 Plano e transcrição remapeada publicados pela mesma troca
+
+- **Onde:** `apps/cli/src/condense/cleanup-artifacts.ts` e `apps/cli/src/condense/cleanup-planning.ts`.
+- **Contexto:** O motor escreve a transcrição antes de terminar. Restaurar só o plano depois de um erro deixava a transcrição nova disponível para o corte anterior.
+- **Decisão:** O motor escreve numa pasta por geração, com o mesmo índice e as mesmas opções. Os caminhos já usados pelos downloads apontam para a geração corrente. Na primeira troca, esses caminhos passam a apontar para uma cópia dos mesmos artefatos antigos. Depois de validar a geração, um único rename passa a apontar para os novos arquivos. Falha, cancelamento antes da troca ou descarte durante o cálculo deixam a versão publicada intacta.
+- **Consequências:** Não mudam a URL, o nome, o conteúdo do arquivo nem o caminho devolvido pelo export. Downloads já abertos continuam lendo a geração que abriram; leituras concorrentes com a remoção da geração anterior repetem a abertura se necessário. O CLI de condense chamado diretamente mantém as saídas originais.
 
 ## export-gate
 

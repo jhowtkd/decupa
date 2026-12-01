@@ -44,7 +44,9 @@ export async function cleanupFixture(supported = true, extra?: { fetchImpl?: typ
         joins: legacy ? [{ outgoing_unit: "u001", incoming_unit: "u001", source_out: 0.35, source_in: 0.55, removed_seconds: 0.2, kind: "filler" }]
           : selected.map(s => ({ outgoing_unit: s.unit, incoming_unit: s.unit, source_out: s.start, source_in: s.end, removed_seconds: s.end - s.start, kind: "filler" })),
         ...(flag >= 0 ? { removed: { filler_items: selected.map(s => ({ ...s, removed: [{ start: s.start, end: s.end }] })), filler_skipped: [] } } : {}) };
-      await writeFile(join(dir, "out", "condense_plan.json"), JSON.stringify(plan));
+      const out = call.env!.DECUPA_CONDENSE_PLAN_OUT!;
+      await writeFile(join(out, "condense_plan.json"), JSON.stringify(plan));
+      await writeFile(join(out, "condensed_transcript.json"), '{"segments":[]}');
       if (fail) return { code: 2, stdout: "[ERROR] motor simulado", stderr: "" };
     }
     return { code: 0, stdout: "", stderr: "" };

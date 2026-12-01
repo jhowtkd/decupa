@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile, unlink, writeFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import {
@@ -8,7 +8,7 @@ import {
 import type { Tracer } from "@decupa/trace";
 import { createAssemblyDecisionContext } from "../app/assembly/assembly-decisions.ts";
 import { buildReview, type ReviewUnitFlag } from "../app/review.ts";
-import { DEFAULT_ENGINE, engineSupportsFillerSpans, indexPath, planPath, runPlan, transcriptPath,
+import { DEFAULT_ENGINE, engineSupportsFillerSpans, indexPath, runPlan, transcriptPath,
   type Executor, type PipelineJob } from "../app/pipeline.ts";
 import type { JobStore } from "../app/jobs.ts";
 import { initialKeepList, readKeepList } from "../app/session.ts";
@@ -17,6 +17,7 @@ import type { CondenseTranscript } from "./prepare.ts";
 import { ambiguousItems, cleanupFillers, emptyDecisions, fillerPatch, selectedFillers, validateSavedFillers, type FillerCatalog } from "./fillers.ts";
 import { CleanupPlanQueue, persistFillerSession, recoverFillerSession } from "./filler-session.ts";
 import { cleanupFillerNotes } from "./filler-notes.ts";
+import { stageCleanupArtifacts } from "./cleanup-artifacts.ts";
 
 const json = async (path: string): Promise<unknown> => JSON.parse(await readFile(path, "utf8"));
 const optional = async (path: string): Promise<unknown> => json(path).catch(error => {
@@ -97,38 +98,39 @@ export function createCleanupPlanning(opts: { job: PipelineJob; exec: Executor; 
     }
     queue = new CleanupPlanQueue({ generation: 0,
       keepList: initialKeepList(await readKeepList(job.workDir), rawIndex.units.map(u => u.id)), fillers: saved.decisions }, async (state, current) => {
-      const oldPlan = await readFile(planPath(job), "utf8").catch(error => {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error;
-      });
-      const restorePlan = async (): Promise<void> => {
-        if (oldPlan !== null) await writeFile(planPath(job), oldPlan, "utf8");
-        else await unlink(planPath(job)).catch(error => { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; });
-      };
+      let artifacts: Awaited<ReturnType<typeof stageCleanupArtifacts>> | undefined;
       try {
         signal.throwIfAborted();
         store.setStage(job.id, "planning");
         const ids = new Set(expandKeepList(state.keepList));
-        await runPlan(job, state.keepList, opts.exec, opts.tracer, {
+        artifacts = await stageCleanupArtifacts(job.workDir);
+        const outputDir = artifacts.dir;
+        await runPlan(job, state.keepList, { run: call => opts.exec.run({
+          ...call, env: { ...call.env, DECUPA_CONDENSE_PLAN_OUT: outputDir },
+        }) }, opts.tracer, {
           generation: state.generation, supported, engine: opts.env.VE_PLUGIN_ROOT ?? DEFAULT_ENGINE, spans: selectedFillers(catalog, state.fillers, ids),
         });
         signal.throwIfAborted();
-        const review = buildReview(await json(planPath(job)), rawIndex, await opts.visual(), await opts.flags(), {
+        await access(join(outputDir, "condensed_transcript.json"));
+        const review = buildReview(await json(join(outputDir, "condense_plan.json")), rawIndex, await opts.visual(), await opts.flags(), {
           generation: state.generation, catalog, decisions: state.fillers, supported,
         });
-        if (!current()) { await restorePlan(); return; }
+        if (!current()) return;
+        await artifacts.prepare();
+        signal.throwIfAborted();
+        if (!current()) return;
+        artifacts.publish();
+        store.setReview(job.id, review, state.keepList);
         try {
-          await persistFillerSession(job.workDir, state, catalog.transcriptSha256, signal, { preserveFillers: Boolean(catalog.legacyReason) });
+          await persistFillerSession(job.workDir, state, catalog.transcriptSha256, undefined, { preserveFillers: Boolean(catalog.legacyReason) });
           warn("persistence", "");
         } catch {
-          signal.throwIfAborted();
           warn("persistence", "não consegui gravar a sessão; ela não será retomada com esta mudança");
         }
-        store.setReview(job.id, review, state.keepList);
         warn("plan", "");
         noteIds = ids;
         await refreshNotes();
       } catch (error) {
-        await restorePlan();
         if (current()) {
           if (store.get(job.id)?.review) {
             store.setStage(job.id, "ready");
@@ -136,6 +138,8 @@ export function createCleanupPlanning(opts: { job: PipelineJob; exec: Executor; 
           } else store.fail(job.id, error instanceof Error ? error.message : String(error));
         }
         throw error;
+      } finally {
+        await artifacts?.close();
       }
     });
   })().catch(error => { loaded = null; throw error; });

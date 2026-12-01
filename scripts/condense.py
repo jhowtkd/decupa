@@ -62,6 +62,17 @@ def cmd_index(args: argparse.Namespace) -> int:
 def cmd_plan(args: argparse.Namespace) -> int:
     ctx = RunContext(session_kind="cli")
     plan_args: dict = {"video_path": args.video, "keep": args.keep}
+    if output_dir := os.environ.get("DECUPA_CONDENSE_PLAN_OUT"):
+        plan_args.update({
+            key: str(Path(output_dir) / name)
+            for key, name in (
+                ("output_json", "condense_plan.json"),
+                ("timeline_json", "condense_timeline.json"),
+                ("script_md", "condense_script.md"),
+                ("output_transcript", "condensed_transcript.json"),
+                ("redline_json", "condense_redline.json"),
+            )
+        })
     if args.drop_fillers:
         plan_args["drop_fillers"] = args.drop_fillers
     if args.drop_filler_spans is not None:

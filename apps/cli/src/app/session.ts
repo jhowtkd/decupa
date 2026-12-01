@@ -173,6 +173,7 @@ export async function archiveLegacyCleanupAudio(workDir: string, input: string):
       "out/triage-proxy.mp4", "out/triage-proxy.source.sha256",
       "out/condense_plan.json", "out/condense_timeline.json", "out/condense_script.md",
       "out/condensed_transcript.json", "out/condense_redline.json",
+      "out/.cleanup-plans",
     ]) {
       const path = join(workDir, file);
       if (resolve(path) === resolve(input)) continue;
