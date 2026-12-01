@@ -10,9 +10,11 @@ on:
       - docker-compose.tailscale.yml
       - Caddyfile
       - .dockerignore
+      - .gitignore
       - .env.example
       - docker/**
       - scripts/docker-smoke.sh
+      - scripts/ignore-smoke.sh
       - scripts/vps-s3-smoke.*
       - scripts/tailscale-primeira-subida.sh
       - scripts/tailscale-smoke.sh
@@ -36,6 +38,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - name: arquivos locais fora do Git e do contexto Docker
+        run: bash scripts/ignore-smoke.sh
 
       # O Decupa recusa envio de mídia com menos de 15 GiB livres além do
       # arquivo (SPACE_MARGIN_BYTES em apps/cli/src/app/space.ts), e o runner

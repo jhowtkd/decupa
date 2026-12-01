@@ -8,6 +8,9 @@ __pycache__/
 .DS_Store
 *.pcm
 work/
+.env
+.env.*
+!/.env.example
 
 # O motor de condense grava aqui no cwd (ou em CLAUDE_PROJECT_DIR):
 # cache de índice, frames e waveforms do QC. Artefato de execução.
