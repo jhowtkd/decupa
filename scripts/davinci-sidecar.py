@@ -426,6 +426,7 @@ if #clips == 0 then error('Decupa: não há mídias na pasta aberta do Media Poo
 local name, session = project:GetName(), os.time()
 local base = __BRIDGE__ .. '/' .. session .. ' '
 local load_base = __LOAD_BRIDGE__ .. '/' .. session .. ' '
+__BEFORE_REQUEST__
 local function say(text)
   text = text:gsub(__INVALID_NAME__, '_')
   -- Corta sem partir um caractere acentuado ao meio: o nome do arquivo precisa ser UTF-8 válido.
@@ -441,7 +442,7 @@ while os.time() - started < 12 * 3600 do
 __CHECK_HELPER__
   -- Um clique mais novo no menu assume a janela: esta espera termina.
   local newest = loadfile(__LOAD_BRIDGE__ .. '/atual.lua')
-  if newest and newest() > session then break end
+__CHECK_NEWEST__
   local apply = loadfile(load_base .. 'aplicar ' .. turn .. '.lua')
   if apply then
     say('recebido ' .. turn)
@@ -473,8 +474,15 @@ local alive = loadfile({active})
 if not alive then error({lua(WIN_START_ERROR)}, 0) end
 local instance = alive()""" if WINDOWS else ''
     check = f'  local active = loadfile({active})\n  if not active or active() ~= instance then break end' if WINDOWS else ''
+    before = f"local previous = loadfile({loader} .. '/atual.lua')\nlocal session_before = previous and previous()\nlocal claimed = false" if WINDOWS else ''
+    newest = """  if newest then
+    local current = newest()
+    if current == session then claimed = true
+    elseif claimed or current ~= session_before then break end
+  end""" if WINDOWS else '  if newest and newest() > session then break end'
     parts = {
         '__HOST__': host, '__BRIDGE__': root, '__LOAD_BRIDGE__': loader, '__CHECK_HELPER__': check,
+        '__BEFORE_REQUEST__': before, '__CHECK_NEWEST__': newest,
         '__INVALID_NAME__': lua(r'[%c/\:<>"|?*]' if WINDOWS else r'[%c/\:]'),
         '__START_ERROR__': lua(WIN_START_ERROR if WINDOWS else
                                'Decupa: o Decupa não está rodando neste Mac. Abra-o e tente de novo.'),
@@ -710,7 +718,7 @@ class Desk:
         self.config, self.call, self.bridge, self.show, self.wait, self.dial = config, call, bridge, show, wait, dial
         self.token = secrets.token_urlsafe(16)
         self.seen = self.checked = 0
-        self.last_request = ''
+        self.handled_requests = set()
         self.thumbs = threading.Lock()  # um ffmpeg por vez: a janela pede todas as miniaturas de uma vez
         self.s = {'fase': 'espera'}
 
@@ -788,7 +796,6 @@ class Desk:
             s.update(fase='erro', erro=str(exc), arquivos=[])
             print(f'Janela aberta para "{name}" com aviso: {exc}', flush=True)
         if WINDOWS:
-            self.last_request = request.name
             try:
                 request.unlink(missing_ok=True)
             except PermissionError:
@@ -904,8 +911,14 @@ class Desk:
 
     def tick(self):
         """Uma passada: sessão nova pedida pelo Resolve, resposta do aplicar, cortes editados no navegador."""
-        requests = sorted(p for p in self.bridge.glob('* abrir *.csv')
-                          if (not WINDOWS or p.name > self.last_request) and time.time() - p.stat().st_mtime >= 1)
+        if WINDOWS:
+            available = {(p.stat().st_mtime_ns, p) for p in self.bridge.glob('* abrir *.csv')}
+            self.handled_requests.intersection_update(available)
+            ready = sorted(item for item in available - self.handled_requests if time.time_ns() - item[0] >= 1_000_000_000)
+            self.handled_requests.update(ready)
+            requests = [p for _, p in ready]
+        else:
+            requests = sorted(p for p in self.bridge.glob('* abrir *.csv') if time.time() - p.stat().st_mtime >= 1)
         if requests:
             if not WINDOWS:
                 for older in requests[:-1]:

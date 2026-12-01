@@ -245,12 +245,15 @@ def check(old, new, folder):
                            'import ssl, urllib.request; assert urllib.request.HTTPSHandler and ssl.OPENSSL_VERSION') == 0
                 assert run(helper, '-B', str(APP / 'davinci-sidecar.py')) == 0
                 assert api(url)['conta']['nome'] == 'Operador ç'
-                exercise_menu(url, media, session=int(time.time()))
+                first_session = int(time.time())
+                exercise_menu(url, media, session=first_session)
                 locked = DATA / 'ponte' / '1 abrir pedido antigo.csv'
                 with locked.open('w') as pending:
                     pending.write('fixture mantida aberta')
                     pending.flush()
-                    exercise_menu(url, media, wrong_path=True, session=int(time.time()) + 10)
+                    later = time.time() + 60
+                    os.utime(locked, (later, later))
+                    exercise_menu(url, media, wrong_path=True, session=first_session - 120)
                     assert locked.is_file()
                 media.write_bytes(b'outro arquivo com o mesmo nome')
                 try:
