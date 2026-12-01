@@ -6,7 +6,7 @@ import {createServer} from "node:net";
 import {fileURLToPath} from "node:url";
 import type {Executor} from "../pipeline.ts";
 import type {Project} from "./types.ts";
-import {exportApproved} from "./export.ts";
+import {exportApprovedWithOtioPaths} from "./export.ts";
 import {buildHandoff} from "./handoff.ts";
 import {loadProject} from "./store.ts";
 import {assertProjectOutput} from "./timeline-sources.ts";
@@ -36,7 +36,7 @@ async function deliverApprovedOperation(project:Project,dir:string,exec:Executor
   if(previous?.status==="running")throw Error("entrega em andamento");
   if(previous?.status==="error"&&previous.created!==false&&!options.newCopy)throw Error("Entrega anterior incompleta. Solicite uma nova cópia; o projeto anterior será preservado.");
   if(options.exportDrp&&(!previous||previous.status!=="ready"))throw Error("Crie e verifique o projeto no Resolve antes de exportar DRP.");
-  const dest=await exportApproved(project,dir);
+  const {dest,sourcePaths}=await exportApprovedWithOtioPaths(project,dir);
   const root=join(dir,"deliveries",String(project.revision));await mkdir(root,{recursive:true});
   const same=previous?.status==="ready"&&!options.newCopy;
   if(same)previousReady=previous;
@@ -49,7 +49,7 @@ async function deliverApprovedOperation(project:Project,dir:string,exec:Executor
   try{await ledger.register({id:`delivery:${dir}:${project.revision}`,kind:"delivery",projectDir:dir},project.assembly.sources.map(s=>mediaKey(s.sha256)));}catch(error){ledger.markIncomplete(error,dir);}
   const requestPath=join(root,`request-${operationId}.json`);
   const drpPath=options.exportDrp?join(root,`project-${operationId}.drp`):undefined;
-  await atomic(requestPath,{...record,mode,projectId:project.id,otioPath:join(dest,"timeline.otio"),assembly:project.assembly,handoff:buildHandoff(project),drpPath});
+  await atomic(requestPath,{...record,mode,projectId:project.id,otioPath:join(dest,"timeline.otio"),sourcePaths,assembly:project.assembly,handoff:buildHandoff(project),drpPath});
   const timeoutMs=options.timeoutMs??DELIVERY_TIMEOUT_MS;
   const bridge=new AbortController();const cancel=()=>bridge.abort();
   if(signal.aborted)cancel();else signal.addEventListener("abort",cancel,{once:true});

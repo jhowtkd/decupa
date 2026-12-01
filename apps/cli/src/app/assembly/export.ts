@@ -217,7 +217,7 @@ async function addPortablePackage(project: Project, dir: string, dest: string, i
   }
 }
 
-async function exportApprovedOperation(project: Project, dir: string): Promise<string> {
+async function exportApprovedOperation(project: Project, dir: string): Promise<{ dest: string; sourcePaths: Record<string, string> }> {
   if (project.finalApprovedRevision !== project.revision) {
     throw new Error("aprovação final desatualizada");
   }
@@ -307,6 +307,7 @@ async function exportApprovedOperation(project: Project, dir: string): Promise<s
       }
     }
     const otioText = `${buildOtio(snapshot)}\n`;
+    const exported = { dest, sourcePaths: Object.fromEntries(snapshot.sources.map(s => [s.id, s.path])) };
     const otioSha = createHash("sha256").update(otioText, "utf8").digest("hex");
     const handoffText = JSON.stringify({projectId:project.id,revision:project.revision,items:buildHandoff(project)},null,2)+"\n";
     const handoffSha = createHash("sha256").update(handoffText).digest("hex");
@@ -332,14 +333,14 @@ async function exportApprovedOperation(project: Project, dir: string): Promise<s
         && JSON.stringify(existing.legendas) === JSON.stringify(legendas);
       localValid = matchesExpected && await exportedDirValid(dest, aliases);
       if (localValid && await packageValid(dest, { statOnly: true })) {
-        return dest;
+        return exported;
       }
     } catch {
     }
     if (localValid) {
       await addPortablePackage(project, dir, dest, instructionsText,
         Buffer.byteLength(otioText) + 2 * Buffer.byteLength(instructionsText) + 3 * Buffer.byteLength(JSON.stringify(project.assembly.sources)) + 1024 * 1024);
-      return dest;
+      return exported;
     }
     const tmp = join(dir, "exports", `.tmp-${project.revision}-${process.pid}-${Date.now()}`);
     const destDevice = (await stat(dir)).dev;
@@ -444,30 +445,34 @@ async function exportApprovedOperation(project: Project, dir: string): Promise<s
             && existing.instrucoes === instructionsSha
             && JSON.stringify(existing.sources) === JSON.stringify(sourceShas)
             && JSON.stringify(existing.legendas) === JSON.stringify(legendas);
-          if (same && (await exportedDirValid(dest, aliases)) && await packageValid(dest, { statOnly: true })) return dest;
+          if (same && (await exportedDirValid(dest, aliases)) && await packageValid(dest, { statOnly: true })) return exported;
         } catch {
         }
         throw new Error(`export da revisão ${project.revision} está inconsistente: reexporte`);
       }
       throw err;
     }
-    return dest;
+    return exported;
     } finally { await reservation(); }
   } finally {
     await unlink(lock).catch(() => {});
   }
 }
 
-export async function exportApproved(project: Project, dir: string): Promise<string> {
+export async function exportApprovedWithOtioPaths(project: Project, dir: string) {
   assertProjectOutput(project);
   return withResourceWork(dir, "export", project.assembly.sources, async () => {
-    const dest = await exportApprovedOperation(project, dir);
+    const exported = await exportApprovedOperation(project, dir);
     const ledger = resourceLedgerForProject(dir);
     try {
       await ledger.register({ id: `export:${resolve(dir)}:${project.revision}`, kind: "export", projectDir: resolve(dir) }, project.assembly.sources.map(s => mediaKey(s.sha256)));
-      const manifest = JSON.parse(await readFile(join(dest, "package-manifest.json"), "utf8")) as { sources: Record<string, string> };
+      const manifest = JSON.parse(await readFile(join(exported.dest, "package-manifest.json"), "utf8")) as { sources: Record<string, string> };
       await ledger.register({ id: packageOwnerId(dir, project.revision), kind: "package", projectDir: resolve(dir) }, Object.values(manifest.sources).map(mediaKey));
     } catch (error) { ledger.markIncomplete(error, dir); }
-    return dest;
+    return exported;
   });
+}
+
+export async function exportApproved(project: Project, dir: string): Promise<string> {
+  return (await exportApprovedWithOtioPaths(project, dir)).dest;
 }
