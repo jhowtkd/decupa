@@ -30,13 +30,39 @@ nunca abre navegador.
 
 `DECUPA_TLS_MODE=auto` usa o HTTPS automático do Caddy para um domínio público;
 `internal` usa a CA interna do Caddy (aceite o certificado nos clientes da
-LAN); `off` mantém HTTP para redes onde TLS é terminado antes do host. O
-domínio precisa resolver para a máquina e as portas escolhidas precisam estar
-livres. Se uma porta HTTP diferente de 80/443 for publicada, inclua o domínio
-com a porta em `DECUPA_ALLOWED_HOSTS`.
+LAN). O domínio precisa resolver para a máquina e as portas escolhidas
+precisam estar livres. Para acessar a partir do próprio host, mantenha
+`DECUPA_DOMAIN=localhost` e use `https://localhost` com a CA local do Caddy.
+Se o navegador usar uma porta diferente de 80/443, inclua o domínio com essa
+porta em `DECUPA_ALLOWED_HOSTS`.
 
 Com o perfil Tailscale, o HTTPS vem do certificado `.ts.net` do Tailscale e
 `DECUPA_TLS_MODE` não se aplica.
+
+### TLS terminado em um proxy no mesmo host
+
+Use Docker Engine 28 ou mais novo e Docker Compose 2.24.4 ou mais novo. No
+`.env`, configure, por exemplo:
+
+```dotenv
+COMPOSE_FILE=docker-compose.yml:docker-compose.external-tls.yml
+DECUPA_DOMAIN=decupa.example.test
+DECUPA_HTTP_PORT=8080
+```
+
+O override ativa `off` e substitui as portas publicadas: só o HTTP em
+`127.0.0.1:8080` fica disponível ao proxy no host. Não publique essa porta
+em outra interface. No proxy, encaminhe **apenas** a entrada HTTPS para
+`http://127.0.0.1:8080`, preservando o `Host` público; redirecione HTTP para
+HTTPS antes de encaminhar. O Caddy marca a requisição interna como HTTPS
+pela configuração, independentemente dos cabeçalhos recebidos, e o Decupa
+emite o cookie de sessão com `Secure`.
+
+O loopback é a fronteira de confiança: use este modo somente num host em
+que os processos locais são confiáveis. Não combine este override com o
+perfil Tailscale ou com o proxy compartilhado da VPS. Para usar GPU,
+inclua `docker-compose.gpu.yml` antes do override de TLS externo. Configurar
+`DECUPA_TLS_MODE=off` sem o override não inicia o Caddy.
 
 ## Volumes e bind mounts
 
@@ -618,7 +644,7 @@ e o worker reais do AdScale.
 ### Como funciona
 
 - O Caddyfile da VPS importa o Caddyfile base, então o site do Decupa continua
-  definido num só lugar. `DECUPA_TLS_MODE` vale também para o AdScale.
+  definido num só lugar. Os modos `auto` e `internal` valem também para o AdScale.
   `ADSCALE_DOMAIN` e `ADSCALE_UPSTREAM` mudam o domínio e o destino (padrões:
   `adscaleapp.com` e `app:3000`).
 - O Caddy fica nas redes do Decupa, `adscale_default` e `winefolio_default`. O compose recusa subir

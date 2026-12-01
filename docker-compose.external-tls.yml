@@ -1,0 +1,7 @@
+services:
+  caddy:
+    ports: !override
+      - "127.0.0.1:${DECUPA_HTTP_PORT:-80}:80"
+    environment:
+      DECUPA_TLS_MODE: "off"
+      DECUPA_EXTERNAL_TLS: "1"
