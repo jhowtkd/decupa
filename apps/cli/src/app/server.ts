@@ -410,6 +410,7 @@ async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: strin
     selectFn: opts.selectFn,
     exec,
     speech: opts.speech,
+    coordinator,
     send: globalTransports.textSend,
     visualClient: globalTransports.visualClient,
     modelKey: globalTransports.textKey,
@@ -822,8 +823,9 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
       worker: instrumentSpeechWorker(speech.worker, metrics),
       coordinator: instrumentCoordinator(speech.coordinator, metrics),
     } : undefined;
+    const coordinator = instrumentCoordinator(opts.coordinator, metrics);
     ingestInFlight = true;
-    const audioProxy = ensureAudioProxy(pipelineJob, exec).then((ok) => { audioReady = ok; return ok; }, () => false);
+    const audioProxy = ensureAudioProxy(pipelineJob, ingestExec, coordinator).then((ok) => { audioReady = ok; return ok; }, () => false);
     try {
       await metrics.tracer.run("preflight", () => preflight(pipelineJob, ingestExec));
       if (multipleAudioTracks && !await audioProxy) {
@@ -837,7 +839,7 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
         metrics.tracer,
         ingestSpeech,
         ingestAbort.signal,
-        { requireSpeech: true, coordinator: instrumentCoordinator(opts.coordinator, metrics) },
+        { requireSpeech: true, coordinator },
       );
       if (ingestResult.warning) store.setWarning(job.id, ingestResult.warning);
       if (store.get(job.id)?.stage === "cancelled") return;
@@ -848,6 +850,7 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
       ingestInFlight = false;
       const stage = store.get(job.id)?.stage;
       metrics.emit("ingest-result", { stage, category: stage === "cancelled" ? "cancelled" : stage === "error" ? "error" : "ok" });
+      await audioProxy;
       await closeJournal(metrics);
     }
   }
@@ -1254,7 +1257,7 @@ async function startAssemblyApp(opts: {
   const templates=createTemplateRuntime(templatesRoot,{
     editorUi,voltar:"Montagem",
     getMedia: media ? id => media.getMedia(id) : undefined,
-    port:()=>boundPort,originConfig:network,selectFn:opts.selectFn,exec,speech,
+    port:()=>boundPort,originConfig:network,selectFn:opts.selectFn,exec,speech,coordinator,
     send:transports.textSend,visualClient:transports.visualClient,
     modelKey:transports.textKey,
     resolveAnalysis:transports.resolveAnalysis,

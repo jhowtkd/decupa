@@ -5,6 +5,7 @@ import {hashFile,probe} from "@decupa/media";
 import {publishAtomic} from "@decupa/cache";
 import {payloadProfileKey} from "@decupa/triage";
 import {createOperationMetrics} from "@decupa/bench";
+import type {FileCoordinator} from "@decupa/coordinator";
 import type {Executor,IngestSpeech} from "../pipeline.ts";
 import type {Source,Span,VisualSpan} from "../assembly/types.ts";
 import {analysisKey} from "../assembly/analysis.ts";
@@ -21,6 +22,7 @@ export type RecipeAnalysisDeps={
  workDir:string;exec:Executor;send:(content:unknown[],signal?:AbortSignal)=>Promise<string>;modelKey:string;
  metricsDir?:string;
  allowModel:boolean;allowVisual:boolean;persist:(recipe:Recipe)=>Promise<void>;speech?:IngestSpeech;
+ coordinator?:FileCoordinator;
  visualClient?:VisualClient;
  legacyModelKey?:string;
  legacyVisualCompatible?:boolean;
@@ -75,13 +77,13 @@ export async function analyzeRecipe(recipe:Recipe,deps:RecipeAnalysisDeps,signal
     try{const value=await deps.transcribe(source,signal);speechMetric.finish({key:analysisKey(source.sha256),status:"ready"});return value;}
     catch(error){speechMetric.fail();throw error;}
    }
-   const result=await analyzeSourceWithMetrics(source,speechWork,deps.exec,{signal,speech:deps.speech},metrics);
+   const result=await analyzeSourceWithMetrics(source,speechWork,deps.exec,{signal,speech:deps.speech,heavyCoordinator:deps.coordinator},metrics);
    if(result.status!=="ready")throw Error(result.error||"transcrição incompleta");
    return result.speech;
   },legacySpeech,()=>speechMetric.hit(analysisKey(source.sha256)));
   await stage("visual");
   let visualReused=false;
-  const visual=await cached(visualWork,"visual",()=>deps.describe?deps.describe(source,signal):describeSource(source,visualWork??deps.workDir,signal,{exec:deps.exec,client:deps.visualClient,ffmpegLimit:1,networkLimit:1,onCacheMetric:metric=>metrics.emit("cache",metric)}),legacyVisual,()=>{visualReused=true;});
+  const visual=await cached(visualWork,"visual",()=>deps.describe?deps.describe(source,signal):describeSource(source,visualWork??deps.workDir,signal,{exec:deps.exec,client:deps.visualClient,frameCoordinator:deps.coordinator,ffmpegLimit:1,networkLimit:1,onCacheMetric:metric=>metrics.emit("cache",metric)}),legacyVisual,()=>{visualReused=true;});
   const emitVisualReuse=(spans:VisualSpan[]|null):void=>{
    for(const window of visualWindows(source.durationSeconds)){
     const missing=spans===null||subtractRanges([{start:window.start,end:window.end}],spans).length>0;
