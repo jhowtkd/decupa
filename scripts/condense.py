@@ -59,20 +59,26 @@ def cmd_index(args: argparse.Namespace) -> int:
     return _print_result(result)
 
 
+class StagedPlanContext(RunContext):
+    def __init__(self, staging: Path, original: RunContext) -> None:
+        self.original = original
+        os.environ["CLAUDE_PROJECT_DIR"] = str(staging)
+        super().__init__(session_kind="cli")
+
+    def virtualize(self, path: str | Path) -> str:
+        if Path(path).resolve().is_relative_to(self.project_dir):
+            return super().virtualize(path)
+        return self.original.virtualize(path)
+
+
 def cmd_plan(args: argparse.Namespace) -> int:
     ctx = RunContext(session_kind="cli")
     plan_args: dict = {"video_path": args.video, "keep": args.keep}
     if output_dir := os.environ.get("DECUPA_CONDENSE_PLAN_OUT"):
-        plan_args.update({
-            key: str(Path(output_dir) / name)
-            for key, name in (
-                ("output_json", "condense_plan.json"),
-                ("timeline_json", "condense_timeline.json"),
-                ("script_md", "condense_script.md"),
-                ("output_transcript", "condensed_transcript.json"),
-                ("redline_json", "condense_redline.json"),
-            )
-        })
+        plan_args["video_path"] = str(ctx.resolve(args.video))
+        index = ctx.resolve("out/speech_index.json")
+        ctx = StagedPlanContext(Path(output_dir).parent, ctx)
+        (ctx.output_dir / "speech_index.json").symlink_to(index)
     if args.drop_fillers:
         plan_args["drop_fillers"] = args.drop_fillers
     if args.drop_filler_spans is not None:
@@ -91,6 +97,13 @@ def cmd_plan(args: argparse.Namespace) -> int:
         if value is not None:
             plan_args[key] = value
     result = condense_plan(plan_args, ctx)
+    if output_dir and not result.text.lstrip().startswith("[ERROR]"):
+        for name in ("condense_plan.json", "condense_timeline.json", "condense_script.md",
+                     "condensed_transcript.json", "condense_redline.json"):
+            if not (ctx.output_dir / name).is_file():
+                print(f"[ERROR] o motor não gerou {name}. Confira o motor com node scripts/setup.mjs --engine-only.")
+                return 2
+        (ctx.output_dir / "speech_index.json").unlink()
     return _print_result(result)
 
 

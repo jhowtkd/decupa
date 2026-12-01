@@ -111,7 +111,10 @@ export function createCleanupPlanning(opts: { job: PipelineJob; exec: Executor; 
           generation: state.generation, supported, engine: opts.env.VE_PLUGIN_ROOT ?? DEFAULT_ENGINE, spans: selectedFillers(catalog, state.fillers, ids),
         });
         signal.throwIfAborted();
-        await access(join(outputDir, "condensed_transcript.json"));
+        await access(join(outputDir, "condensed_transcript.json")).catch(error => {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+          throw Error("o motor não gerou a transcrição remapeada. Confira o motor com node scripts/setup.mjs --engine-only.");
+        });
         const review = buildReview(await json(join(outputDir, "condense_plan.json")), rawIndex, await opts.visual(), await opts.flags(), {
           generation: state.generation, catalog, decisions: state.fillers, supported,
         });

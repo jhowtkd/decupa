@@ -43,17 +43,20 @@ async function bootComPlano<E extends Executor = FakeExecutor>(
     clips: [{ unit_ids: ["u002", "u003"], start: 10, end: 30 }],
     joins: [],
   }), "utf8");
-  const app = await startApp({
-    input: join(dir, "v.mp4"), port: 0, autoStart: false, workDir: dir,
-    executor: { run: async call => {
-      const result = await exec.run(call);
+  if (exec instanceof FakeExecutor) {
+    const run = exec.run.bind(exec);
+    exec.run = async call => {
+      const result = await run(call);
       const out = call.env?.DECUPA_CONDENSE_PLAN_OUT;
-      if (out && exec instanceof FakeExecutor && result.code === 0) {
+      if (out && result.code === 0) {
         await copyFile(join(dir, "out", "condense_plan.json"), join(out, "condense_plan.json"));
         await writeFile(join(out, "condensed_transcript.json"), '{"segments":[]}');
       }
       return result;
-    } },
+    };
+  }
+  const app = await startApp({
+    input: join(dir, "v.mp4"), port: 0, autoStart: false, executor: exec, workDir: dir,
     triageFn,
   });
   stop = app.close;

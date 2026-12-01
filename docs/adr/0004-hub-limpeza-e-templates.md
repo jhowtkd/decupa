@@ -24,7 +24,7 @@ Cada seção abaixo é uma decisão independente, agrupada por área. **Onde** a
 
 - **Onde:** `apps/cli/src/condense/cleanup-artifacts.ts` e `apps/cli/src/condense/cleanup-planning.ts`.
 - **Contexto:** O motor escreve a transcrição antes de terminar. Restaurar só o plano depois de um erro deixava a transcrição nova disponível para o corte anterior.
-- **Decisão:** O motor escreve numa pasta por geração, com o mesmo índice e as mesmas opções. Os caminhos já usados pelos downloads apontam para a geração corrente. Na primeira troca, esses caminhos passam a apontar para uma cópia dos mesmos artefatos antigos. Depois de validar a geração, um único rename passa a apontar para os novos arquivos. Falha, cancelamento antes da troca ou descarte durante o cálculo deixam a versão publicada intacta.
+- **Decisão:** O motor usa uma pasta por geração como raiz, inclusive para seus caminhos padrão. Ele lê o índice original por um link e recebe as mesmas opções. Os caminhos já usados pelos downloads apontam para a geração corrente. Na primeira troca, esses caminhos passam a apontar para uma cópia dos mesmos artefatos antigos. Depois de validar a geração, um único rename passa a apontar para os novos arquivos. Falha, cancelamento antes da troca ou descarte durante o cálculo deixam a versão publicada intacta.
 - **Consequências:** Não mudam a URL, o nome, o conteúdo do arquivo nem o caminho devolvido pelo export. Downloads já abertos continuam lendo a geração que abriram; leituras concorrentes com a remoção da geração anterior repetem a abertura se necessário. O CLI de condense chamado diretamente mantém as saídas originais.
 
 ## export-gate

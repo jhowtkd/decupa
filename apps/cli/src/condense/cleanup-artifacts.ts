@@ -28,24 +28,28 @@ export async function stageCleanupArtifacts(workDir: string) {
   const root = join(out, rootName);
   await mkdir(root, { recursive: true });
   const staged = await mkdtemp(join(root, "generation-"));
+  const stagedOut = join(staged, "out");
+  await mkdir(stagedOut);
   const current = join(root, "current");
   const pending = join(staged, ".current");
   let published = false;
   let previous: string | undefined;
 
   return {
-    dir: staged,
+    dir: stagedOut,
     prepare: async (): Promise<void> => {
       previous = await readlink(current).catch(absent);
       if (!previous) {
         const legacy = await mkdtemp(join(root, "legacy-"));
-        await Promise.all(files.map(name => copyFile(join(out, name), join(legacy, name)).catch(absent)));
+        const legacyOut = join(legacy, "out");
+        await mkdir(legacyOut);
+        await Promise.all(files.map(name => copyFile(join(out, name), join(legacyOut, name)).catch(absent)));
         previous = basename(legacy);
         await symlink(previous, current);
       }
       for (const name of files) {
         const path = join(out, name);
-        const target = join(rootName, "current", name);
+        const target = join(rootName, "current", "out", name);
         const existing = await readlink(path).catch((error: NodeJS.ErrnoException) => {
           if (error.code !== "EINVAL" && error.code !== "ENOENT") throw error;
         });

@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import type { Executor } from "../pipeline.ts";
+import { SpawnExecutor, type Executor } from "../pipeline.ts";
 import { startApp } from "../server.ts";
 import { claimWorkDir } from "../session.ts";
 
@@ -17,10 +17,11 @@ function pair(unit: typeof first) {
   };
 }
 
-it.each(["falha", "cancelamento", "sucesso"])("preserva ou publica o par no download: %s", async (outcome) => {
+it.each(["falha", "cancelamento", "sucesso", "saída incompleta"])("preserva ou publica o par no download: %s", async (outcome) => {
   const dir = await mkdtemp(join(tmpdir(), "cleanup-artifacts-"));
   const input = join(dir, "video.mp4");
   const workDir = join(dir, "limpeza");
+  const engine = join(dir, "engine");
   const out = join(workDir, "out");
   const planFile = "condense_plan.json";
   const transcriptFile = "condensed_transcript.json";
@@ -40,17 +41,46 @@ it.each(["falha", "cancelamento", "sucesso"])("preserva ou publica o par no down
     await mkdir(out);
     await writeFile(join(out, "speech_index.json"), JSON.stringify({ units: [first, next] }));
     await writePair(out, pair(first));
+    if (outcome === "saída incompleta") {
+      const stub = join(engine, "mcp", "ve_tools");
+      await mkdir(stub, { recursive: true });
+      await writeFile(join(stub, "run_context.py"), `import os
+from pathlib import Path
+
+class RunContext:
+    def __init__(self, session_kind):
+        self.project_dir = Path(os.environ["CLAUDE_PROJECT_DIR"])
+        self.output_dir = self.project_dir / "out"
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+
+    def resolve(self, path):
+        return (self.project_dir / path).resolve()
+`);
+      await writeFile(join(stub, "condense.py"), `from types import SimpleNamespace
+
+condense_index = condense_render = condense_qc = None
+
+def condense_plan(args, ctx):
+    assert ctx.resolve("out/speech_index.json").is_file()
+    (ctx.output_dir / "${planFile}").write_text(${JSON.stringify(JSON.stringify(pair(next).plan))})
+    (ctx.output_dir / "${transcriptFile}").write_text(${JSON.stringify(JSON.stringify(pair(next).transcript))})
+    return SimpleNamespace(text="ok")
+`);
+    }
+    const subprocess = new SpawnExecutor();
     const exec: Executor = { run: async (call) => {
       if (call.args[1] !== "plan") return { code: 0, stdout: "", stderr: "" };
       const second = call.args.includes(next.id);
-      await writePair(call.env?.DECUPA_CONDENSE_PLAN_OUT ?? out, pair(second ? next : first));
+      let result = { code: second && outcome === "falha" ? 2 : 0, stdout: "", stderr: "" };
+      if (second && outcome === "saída incompleta") result = await subprocess.run(call);
+      else await writePair(call.env?.DECUPA_CONDENSE_PLAN_OUT ?? out, pair(second ? next : first));
       if (second) {
         markWritten();
         await gate;
       }
-      return { code: second && outcome === "falha" ? 2 : 0, stdout: "", stderr: "" };
+      return result;
     } };
-    const app = await startApp({ input, workDir, executor: exec, autoStart: false, port: 0, env: {}, providerConfigDir: join(dir, "config") });
+    const app = await startApp({ input, workDir, executor: exec, autoStart: false, port: 0, env: { VE_PLUGIN_ROOT: engine }, providerConfigDir: join(dir, "config") });
     stop = app.close;
     const origin = `http://127.0.0.1:${app.port}`;
     const job = `/jobs/${app.jobId}`;
@@ -77,7 +107,9 @@ it.each(["falha", "cancelamento", "sucesso"])("preserva ou publica o par no down
     }
     release();
     const committed = outcome === "sucesso";
-    expect((await pending).status).toBe(committed ? 200 : 500);
+    const response = await pending;
+    expect(response.status).toBe(committed ? 200 : 500);
+    if (outcome === "saída incompleta") expect(await response.text()).toContain("o motor não gerou condense_timeline.json");
     await expectPair(pair(committed ? next : first));
     const exported = await post("/export", { kind: "transcript" });
     expect(exported.status, await exported.clone().text()).toBe(200);
