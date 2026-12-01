@@ -7,7 +7,6 @@
   "exports": { ".": "./src/index.ts" },
   "dependencies": {
     "@decupa/coordinator": "workspace:*",
-    "@decupa/core": "workspace:*",
     "@decupa/media": "workspace:*"
   }
 }
