@@ -253,6 +253,8 @@ class Checks(unittest.TestCase):
         (self.folder / 'a.mp4').write_bytes(b'aaaa'); (self.folder / 'b.mp4').write_bytes(b'bbbb')
         bridge = self.folder / 'ponte'; bridge.mkdir()
         ready = {'project': {**project(), 'preparation': {'status': 'ready'}}}
+        for source in ready['project']['assembly']['sources'][:2]:
+            source['sha256'] = s.sha256_of(self.folder / source['name'])
         projects = {'/projects/velho/project': ready, '/projects/sem%20cortes/project': {'project': {**project(), 'preparation': {'status': 'interrupted'}}}}
         listing = [{'id': 'velho', 'nome': 'Aula', 'fluxo': 'montagem', 'atualizadoEm': 1},
                    {'id': 'sem cortes', 'nome': 'Aula', 'fluxo': 'montagem', 'atualizadoEm': 2},
@@ -286,6 +288,77 @@ class Checks(unittest.TestCase):
         self.request(bridge, '1800 abrir Aula.csv', [('a.mp4', self.folder)])
         desk.tick(); self.settle()
         self.assertEqual((desk.s['fase'], 'cortes' in desk.s), ('midias', False))
+
+    def test_reopening_refuses_same_named_media_from_a_different_batch(self):
+        bridge = self.folder / 'ponte'; bridge.mkdir()
+        first = self.folder / 'lote 1'; first.mkdir()
+        second = self.folder / 'lote 2'; second.mkdir()
+        for folder, content in ((first, b'take 1'), (second, b'take 2')):
+            (folder / 'a.mp4').write_bytes(b'vinheta')
+            (folder / 'b.mp4').write_bytes(content)
+        ready = {**project(), 'preparation': {'status': 'ready'}}
+        for source in ready['assembly']['sources'][:2]:
+            source['sha256'] = s.sha256_of(first / source['name'])
+        call, _ = server({'/projects/p/project': ready}, [{'id': 'p', 'nome': 'Aula', 'fluxo': 'montagem'}])
+        desk = s.Desk({'url': 'https://decupa.exemplo'}, call, bridge)
+
+        self.request(bridge, '1795 abrir Aula.csv', [('a.mp4', first), ('b.mp4', first)])
+        desk.tick(); self.settle()
+        self.assertEqual(desk.view()['fase'], 'cortes')
+
+        self.request(bridge, '1796 abrir Aula.csv', [('a.mp4', second), ('b.mp4', second)])
+        desk.tick(); self.settle()
+        self.assertEqual(desk.view()['fase'], 'midias')
+        self.assertNotIn('cortes', desk.view())
+        with self.assertRaisesRegex(RuntimeError, 'Ainda não há cortes'):
+            desk.apply()
+        self.assertEqual(list(bridge.glob('* aplicar *.lua')), [])
+
+    def test_reopening_uses_registered_proxy_and_applies_only_to_the_verified_paths(self):
+        bridge = self.folder / 'ponte'; bridge.mkdir()
+        original = self.folder / 'b.mp4'; original.write_bytes(b'original pesado')
+        (self.folder / 'a.mp4').write_bytes(b'aaaa')
+        other = self.folder / 'outro'; other.mkdir(); (other / 'b.mp4').write_bytes(b'outro original')
+        proxy_hash = s.hashlib.sha256(b'leve').hexdigest()
+        s.SENT.write_text(json.dumps({s.sha256_of(original): proxy_hash}))
+        ready = {**project(), 'preparation': {'status': 'ready'}}
+        first, second = ready['assembly']['sources'][:2]
+        first['sha256'], second['sha256'] = s.sha256_of(self.folder / 'a.mp4'), proxy_hash
+        call, _ = server({'/projects/p/project': ready}, [{'id': 'p', 'nome': 'Aula', 'fluxo': 'montagem'}])
+        desk = s.Desk({'url': 'https://decupa.exemplo'}, call, bridge)
+
+        self.request(bridge, '1795 abrir Aula.csv', [('a.mp4', self.folder), ('b.mp4', other), ('b.mp4', self.folder)])
+        desk.tick(); self.settle()
+        self.assertEqual((desk.view()['fase'], desk.view()['retomado']), ('cortes', True))
+        desk.apply()
+        script = (bridge / '1795 aplicar 1.lua').read_text()
+        self.assertIn('["requirePaths"] = true', script)
+        self.assertIn(f'["b.mp4"] = {{["{original}"] = true}}', script)
+        self.assertNotIn(str(other / 'b.mp4'), script)
+
+        desk.s['aplicar']['estado'] = 'aplicado'
+        original.write_bytes(b'outro original')
+        with self.assertRaisesRegex(RuntimeError, 'identidade'):
+            desk.apply()
+        self.assertEqual(desk.view()['fase'], 'midias')
+        self.assertNotIn('cortes', desk.view())
+        self.assertFalse((bridge / '1795 aplicar 2.lua').exists())
+
+    def test_reopening_refuses_legacy_cuts_without_a_hash_for_each_used_source(self):
+        bridge = self.folder / 'ponte'; bridge.mkdir()
+        (self.folder / 'a.mp4').write_bytes(b'aaaa')
+        (self.folder / 'b.mp4').write_bytes(b'bbbb')
+        ready = {**project(), 'preparation': {'status': 'ready'}}
+        ready['assembly']['sources'][0]['sha256'] = s.sha256_of(self.folder / 'a.mp4')
+        tracks = ready['assembly']['tracks']
+        tracks[1]['clips'].append(tracks[0]['clips'].pop())
+        call, _ = server({'/projects/p/project': ready}, [{'id': 'p', 'nome': 'Aula', 'fluxo': 'montagem'}])
+        desk = s.Desk({'url': 'https://decupa.exemplo'}, call, bridge)
+
+        self.request(bridge, '1795 abrir Aula.csv', [('a.mp4', self.folder), ('b.mp4', self.folder)])
+        desk.tick(); self.settle()
+        self.assertEqual(desk.view()['fase'], 'midias')
+        self.assertNotIn('cortes', desk.view())
 
     def test_cut_view_shows_what_stays_and_what_goes(self):
         cut = project()
