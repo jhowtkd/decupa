@@ -85,6 +85,10 @@ def deliver(request, resolve, emit):
         require(same, 'Salve e feche o projeto atual no Resolve antes de continuar.')
     name = request['projectName']
     if mode == 'create':
+        source_paths = request['sourcePaths']
+        used_sources = {clip['sourceId'] for track in assembly['tracks'] for clip in track['clips']}
+        for source_id in sorted(used_sources):
+            require(Path(source_paths[source_id]).is_file(), f'mídia publicada no OTIO ausente: {source_paths[source_id]}')
         project = manager.CreateProject(name)
         require(project is not None, 'nome de projeto indisponível; solicite outra cópia')
         project_id = project.GetUniqueId()
@@ -98,7 +102,7 @@ def deliver(request, resolve, emit):
         timeline = pool.ImportTimelineFromFile(request['otioPath'])
         require(timeline is not None, 'falha ao importar timeline')
         emit({'stage': 'imported', 'projectName': name})
-        media = verify(timeline, assembly, request['sourcePaths'])
+        media = verify(timeline, assembly, source_paths)
         folder = pool.AddSubFolder(pool.GetRootFolder(), 'Mídias Decupa')
         require(folder is not None and pool.MoveClips(list(dict.fromkeys(media)), folder), 'falha ao organizar mídias')
         # Markers at the same frame are combined; Resolve permits one per frame.

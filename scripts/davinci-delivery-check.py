@@ -96,6 +96,11 @@ class Checks(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'caminhos de mídia publicados no OTIO inválidos'):
             d.deliver(self.r, self.api, lambda e: None)
         self.assertEqual(self.api.events, [])
+    def test_missing_published_file_does_not_create_project(self):
+        self.r['sourcePaths']['a'] = str(Path(self.tmp.name) / 'alias.mp4')
+        with self.assertRaisesRegex(RuntimeError, 'mídia publicada no OTIO ausente'):
+            d.deliver(self.r, self.api, lambda e: None)
+        self.assertEqual(self.api.events, [])
     def test_switch_before_save(self):
         def switched(t):
             self.api.current=object()
