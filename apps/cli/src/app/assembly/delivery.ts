@@ -9,6 +9,7 @@ import type {Project} from "./types.ts";
 import {exportApproved} from "./export.ts";
 import {buildHandoff} from "./handoff.ts";
 import {loadProject} from "./store.ts";
+import {assertProjectOutput} from "./timeline-sources.ts";
 export type DeliveryRecord={operationId:string;revision:number;assemblySha256:string;status:"running"|"ready"|"error";stage:string;projectName:string;pid:number;error?:string;drpPath?:string;previousReady?:DeliveryRecord;created?:boolean};
 const active=new Set<string>();
 const recordPath=(dir:string,rev:number)=>join(dir,"deliveries",String(rev),"resolve-delivery.json");
@@ -79,5 +80,6 @@ async function deliverApprovedOperation(project:Project,dir:string,exec:Executor
 export async function deliverApproved(...args: Parameters<typeof deliverApprovedOperation>): Promise<DeliveryRecord> {
  args[1]=resolve(args[1]);
  const [project,dir]=args;
+ assertProjectOutput(project);
  return withResourceWork(dir,"export",project.assembly.sources,()=>deliverApprovedOperation(...args));
 }

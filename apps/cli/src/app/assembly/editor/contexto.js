@@ -107,9 +107,13 @@ export function mountStage({ state, api, player }) {
       return;
     }
     const original = state.get("view") === "original";
-    if (!original && previewPlayer.hasAttribute("src") && !previewPlayer.hasAttribute("data-rev") && project.previewRevision == null) {
+    const blocked = project.blockedOutputRevisions?.[project.revision];
+    const mountedRevision = previewPlayer.getAttribute("data-rev");
+    if (!original && previewPlayer.hasAttribute("src")
+      && (blocked || (mountedRevision ? project.blockedOutputRevisions?.[mountedRevision] : project.previewRevision == null))) {
       previewPlayer.pause();
       previewPlayer.removeAttribute("src");
+      previewPlayer.removeAttribute("data-rev");
       previewPlayer.load();
     }
     const hasPreview = project.previewRevision != null || previewPlayer.hasAttribute("data-rev");
@@ -123,15 +127,15 @@ export function mountStage({ state, api, player }) {
     document.getElementById("viewLabel").textContent = original ? "Original · " + (source?.name || "") : "Prévia da montagem";
     const hasMedia = project.assembly.sources.length > 0;
     const prep = project.preparation;
-    document.getElementById("emptyTitle").textContent = !hasMedia ? "Seu próximo vídeo começa aqui"
+    document.getElementById("emptyTitle").textContent = blocked ? "Prévia bloqueada" : !hasMedia ? "Seu próximo vídeo começa aqui"
       : prep?.status === "running" ? "Sua montagem está sendo preparada"
       : prep && ["interrupted", "attention"].includes(prep.status) ? "Vamos concluir a preparação"
       : project.scenes.length ? "A prévia ainda não está pronta" : "Materiais prontos para começar";
-    document.getElementById("emptyMessage").textContent = !hasMedia
+    document.getElementById("emptyMessage").textContent = blocked || (!hasMedia
       ? "Importe os materiais, conte o que você quer no briefing e monte seu primeiro corte."
       : prep?.status === "running" ? "Acompanhe as etapas abaixo. A transcrição já aparece no texto enquanto isso."
       : prep && ["interrupted", "attention"].includes(prep.status) ? "Veja o material com falha no rail e retome a preparação. A transcrição concluída continua no texto."
-      : "Confira o briefing e clique em Montar vídeo. Para assistir a uma fonte, escolha Original ou sua miniatura.";
+      : "Confira o briefing e clique em Montar vídeo. Para assistir a uma fonte, escolha Original ou sua miniatura.");
     document.getElementById("importFromStage").hidden = hasMedia;
     setDisabled(document.getElementById("refreshPreview"), !project.scenes.length || refreshPreview.busy());
     paintReview(project);
@@ -184,6 +188,7 @@ export function mountStage({ state, api, player }) {
     setDisabled(
       refresh,
       refreshing
+      || !!blocked
       || project.scenes.length === 0
       || (current && project.previewArtifact?.revision === project.revision)
       || backgroundBusy(project, state.get("operation"), player),

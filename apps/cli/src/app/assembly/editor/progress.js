@@ -83,6 +83,7 @@ export function activityView({ project = null, operation = null, ui = {}, watche
     : "Prévia v" + project.previewRevision + " · " + (currentCoverage?.label || "cobertura não confirmada nesta sessão");
   const error = [...new Set([
     ui.error, ui.connection === "error" && ui.connectionError,
+    project?.blockedOutputRevisions?.[project.revision],
     operation?.stage === "error" ? operation.error || "Falha no processamento" : operation?.error, prep?.error,
     ...failed.map((item) => item.name + ": " + prep.sources[item.id].error),
     ...(project?.corrections || []).filter((item) => item.status === "error")
