@@ -45,7 +45,7 @@ descreve a descoberta de scripts em Utility. O [caminho por usuário no Windows]
 é `%APPDATA%\Blackmagic Design\DaVinci Resolve\Support\Fusion\Scripts\Utility`.
 O instalador procura o Resolve no local padrão ou no App Paths do Windows; não
 deduz edição ou compatibilidade pela presença do executável. O Lua verifica
-se a API e `loadfile` existem antes de abrir a ponte. Se o perfil usa
+se a API e as funções da ponte existem antes de abrir a janela. Se o perfil usa
 caracteres que a página de código do Windows não representa e não há alias
 curto, o instalador explica a limitação no log e não registra um script quebrado.
 Windows 10, ARM64 e o servidor Decupa nativo no Windows não são alvos.

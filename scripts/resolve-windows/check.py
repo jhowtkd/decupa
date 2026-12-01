@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 import winreg
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -131,14 +132,27 @@ function owner:GetProjectManager() return owner end
 function owner:GetCurrentProject() return project end
 function owner:OpenPage(page) assert(page == 'edit') end
 function Resolve() return owner end
-bmd = {wait = wait}
+bmd = {
+  wait = wait,
+  createuuid = function() return createuuid() end,
+  fileexists = function(path) return fileexists(path) end,
+}
 os.time = function() return session_time() end
 '''
 
 
-def exercise_menu(url, media, *, wrong_path=False, session):
+def exercise_menu(url, media, *, wrong_path=False, overlap=False, session):
     files, finished = [], False
     session_clock = session
+    request_id, pending_id = uuid.uuid4(), uuid.uuid4()
+    pending_seen = 0
+    pointer = DATA / 'ponte' / 'atual.lua'
+
+    def selected(identity):
+        try:
+            return pointer.read_text() == f'return "{identity.hex}"'
+        except OSError:
+            return False
 
     def emit(raw):
         nonlocal finished
@@ -146,20 +160,34 @@ def exercise_menu(url, media, *, wrong_path=False, session):
         assert path.parent == DATA / 'ponte'
         with path.open('w', encoding='utf-16', newline='') as file:
             csv.writer(file).writerows([['File Name', 'Clip Directory'], [media.name, str(media.parent)]])
+        if overlap and not files:
+            later = time.time() + 60
+            os.utime(path, (later, later))
+            queued = path.with_name(path.name.replace(request_id.hex, pending_id.hex, 1))
+            queued.write_bytes(path.read_bytes())
+            earlier = time.time() - 3
+            os.utime(queued, (earlier, earlier))
         files.append(path)
         finished = ' feito ' in path.name
         return True
 
     def wait(_seconds):
-        nonlocal session_clock
+        nonlocal session_clock, pending_seen
         if finished:
             session_clock += 12 * 3600
+        if overlap and selected(pending_id):
+            pending_seen += 1
+            if pending_seen == 2:
+                earlier = time.time() - 2
+                os.utime(files[0], (earlier, earlier))
         time.sleep(0.05)
 
     lua = LuaRuntime(encoding=None)
     actual = (media.parent / 'outro lote' / media.name) if wrong_path else media
     bindings = dict(project_name=PROJECT.encode(), media_name=media.name.encode(), resolve_path=(actual.drive.lower() + actual.as_posix()[2:]).encode(),
-                    emit=emit, wait=wait, session_time=lambda: session_clock)
+                    emit=emit, wait=wait, session_time=lambda: session_clock,
+                    createuuid=lambda: ('{' + str(request_id).upper() + '}').encode(),
+                    fileexists=lambda path: Path(path.decode()).is_file())
     for key, value in bindings.items():
         lua.globals()[key.encode()] = value
     lua.execute(RESOLVE)
@@ -167,9 +195,15 @@ def exercise_menu(url, media, *, wrong_path=False, session):
     with ThreadPoolExecutor(1) as pool:
         action = pool.submit(lua.execute, entry)
         try:
-            state = eventually(lambda: api(url), lambda value: value.get('fase') == 'cortes'
-                               and (DATA / 'ponte' / 'atual.lua').read_text() == f'return {session}')
+            def pending_state():
+                if action.done():
+                    action.result()
+                    raise AssertionError('O Lua da sessão encerrou antes de receber os cortes.')
+                return api(url)
+
+            state = eventually(pending_state, lambda value: value.get('fase') == 'cortes' and selected(request_id))
             assert state['retomado'] and state['midias'][0]['nome'] == media.name
+            assert not overlap or pending_seen >= 2
             api(url, 'aplicar', {})
             action.result(15)
             assert any(' aplicar ' in p.name for p in (DATA / 'ponte').glob('*.lua'))
@@ -191,7 +225,8 @@ def check_profile(helper, folder):
     bridge = local / 'Decupa Resolve' / 'ponte'
     (bridge / 'ativo.lua').write_text('return "instancia"', encoding='ascii')
     lua = LuaRuntime(encoding=None)
-    lua.execute(b'resolve = {GetProjectManager = function() error("ponte-acessivel") end}')
+    lua.execute(b'bmd = {createuuid = function() end, fileexists = function() end}; '
+                b'resolve = {GetProjectManager = function() error("ponte-acessivel") end}')
     try:
         lua.execute(staged.read_bytes())
     except LuaError as exc:
@@ -253,7 +288,7 @@ def check(old, new, folder):
                     pending.flush()
                     later = time.time() + 60
                     os.utime(locked, (later, later))
-                    exercise_menu(url, media, wrong_path=True, session=first_session - 120)
+                    exercise_menu(url, media, wrong_path=True, overlap=True, session=first_session - 120)
                     assert locked.is_file()
                 media.write_bytes(b'outro arquivo com o mesmo nome')
                 try:

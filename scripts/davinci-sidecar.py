@@ -423,19 +423,21 @@ end
 local clips = media(pool:GetSelectedClips())
 if #clips == 0 then clips = media(pool:GetCurrentFolder():GetClipList()) end
 if #clips == 0 then error('Decupa: não há mídias na pasta aberta do Media Pool.', 0) end
-local name, session = project:GetName(), os.time()
+local name, session = project:GetName(), __SESSION__
 local base = __BRIDGE__ .. '/' .. session .. ' '
 local load_base = __LOAD_BRIDGE__ .. '/' .. session .. ' '
-__BEFORE_REQUEST__
-local function say(text)
+local function message_path(text)
   text = text:gsub(__INVALID_NAME__, '_')
   -- Corta sem partir um caractere acentuado ao meio: o nome do arquivo precisa ser UTF-8 válido.
   if #text > 150 then text = text:sub(1, 150):gsub('[\192-\255][\128-\191]*$', '') end
-  return pool:ExportMetadata(base .. text .. '.csv', clips)
+  return base .. text .. '.csv'
 end
-if not say('abrir ' .. name) then error(__START_ERROR__, 0) end
+local function say(text) return pool:ExportMetadata(message_path(text), clips) end
+local request = 'abrir ' .. name
+if not say(request) then error(__START_ERROR__, 0) end
 print('Decupa: janela aberta. Este script fica à espera dos cortes; pode continuar editando.')
 local started, turn = os.time(), 1
+__WAIT_STATE__
 -- shortcut: a espera dura 12 h; depois disso é preciso abrir o Decupa de novo pelo menu.
 while os.time() - started < 12 * 3600 do
   bmd.wait(1)
@@ -443,7 +445,7 @@ __CHECK_HELPER__
   -- Um clique mais novo no menu assume a janela: esta espera termina.
   local newest = loadfile(__LOAD_BRIDGE__ .. '/atual.lua')
 __CHECK_NEWEST__
-  local apply = loadfile(load_base .. 'aplicar ' .. turn .. '.lua')
+  local apply = __CLAIM_REQUIRED__loadfile(load_base .. 'aplicar ' .. turn .. '.lua')
   if apply then
     say('recebido ' .. turn)
     local current = resolve:GetProjectManager():GetCurrentProject()
@@ -467,22 +469,29 @@ def menu_script(bridge):
     root = lua(bridge.as_posix() if WINDOWS else str(bridge))
     loader = win.lua_file_path(bridge) if WINDOWS else root
     active = f"{loader} .. '/ativo.lua'"
-    host = WIN_RESOLVE + f"""if type(loadfile) ~= 'function' then
-  error('Decupa: esta edição ou versão não permite carregar os cortes com loadfile. Use o Resolve Studio.', 0)
+    host = WIN_RESOLVE + f"""if type(loadfile) ~= 'function' or not bmd or type(bmd.createuuid) ~= 'function' or type(bmd.fileexists) ~= 'function' then
+  error('Decupa: esta edição ou versão não oferece todas as funções Lua da ponte. Use o Resolve Studio.', 0)
 end
 local alive = loadfile({active})
 if not alive then error({lua(WIN_START_ERROR)}, 0) end
 local instance = alive()""" if WINDOWS else ''
     check = f'  local active = loadfile({active})\n  if not active or active() ~= instance then break end' if WINDOWS else ''
-    before = f"local previous = loadfile({loader} .. '/atual.lua')\nlocal session_before = previous and previous()\nlocal claimed = false" if WINDOWS else ''
-    newest = """  if newest then
-    local current = newest()
-    if current == session then claimed = true
-    elseif claimed or current ~= session_before then break end
+    newest = f"""  local current = newest and newest()
+  if current == session then
+    claimed = true
+  elseif current and claimed then
+    break
+  elseif not claimed and not bmd.fileexists(message_path(request)) then
+    newest = loadfile({loader} .. '/atual.lua')
+    current = newest and newest()
+    if current ~= session then break end
+    claimed = true
   end""" if WINDOWS else '  if newest and newest() > session then break end'
     parts = {
         '__HOST__': host, '__BRIDGE__': root, '__LOAD_BRIDGE__': loader, '__CHECK_HELPER__': check,
-        '__BEFORE_REQUEST__': before, '__CHECK_NEWEST__': newest,
+        '__SESSION__': "bmd.createuuid():lower():gsub('[{}%-]', '')" if WINDOWS else 'os.time()',
+        '__WAIT_STATE__': 'local claimed = false' if WINDOWS else '', '__CHECK_NEWEST__': newest,
+        '__CLAIM_REQUIRED__': 'current == session and ' if WINDOWS else '',
         '__INVALID_NAME__': lua(r'[%c/\:<>"|?*]' if WINDOWS else r'[%c/\:]'),
         '__START_ERROR__': lua(WIN_START_ERROR if WINDOWS else
                                'Decupa: o Decupa não está rodando neste Mac. Abra-o e tente de novo.'),
@@ -767,22 +776,21 @@ class Desk:
         for old in self.bridge.iterdir():
             if not old.name.startswith(session + ' ') and (not WINDOWS or old.name not in ('ativo.lua', 'atual.lua')):
                 if WINDOWS:
-                    try:
-                        old.unlink(missing_ok=True)
-                    except PermissionError:
-                        pass
+                    if not win.request_name(old.name):
+                        win.discard(old)
                 else:
                     old.unlink()  # sobra de sessões anteriores
         # "abrindo" desde já: a janela não pode mostrar a lista antes de as mídias serem lidas.
         self.s = s = {'fase': 'abrindo', 'sessao': session, 'projeto': name, 'turno': 0, 'miniaturas': {}}
         try:
-            require(session.isdigit(), 'pedido do Resolve com nome inesperado')
+            require(bool(win.request_name(request.name)) if WINDOWS else session.isdigit(), 'pedido do Resolve com nome inesperado')
             # Avisa os scripts de cliques anteriores, ainda à espera no Resolve, de que podem encerrar.
             partial = self.bridge / 'atual.tmp'
-            partial.write_text(f'return {int(session)}')
             if WINDOWS:
+                partial.write_text('return ' + lua(session), encoding='ascii')
                 win.replace(partial, self.bridge / 'atual.lua')
             else:
+                partial.write_text(f'return {int(session)}')
                 partial.replace(self.bridge / 'atual.lua')
             s['arquivos'] = requested_files(request.read_text(encoding='utf-16'))
             require(s['arquivos'], 'A pasta aberta no Media Pool não tem vídeo nem áudio. Selecione as mídias e abra o Decupa de novo.')
@@ -796,10 +804,7 @@ class Desk:
             s.update(fase='erro', erro=str(exc), arquivos=[])
             print(f'Janela aberta para "{name}" com aviso: {exc}', flush=True)
         if WINDOWS:
-            try:
-                request.unlink(missing_ok=True)
-            except PermissionError:
-                pass
+            win.discard(request)
         else:
             request.unlink()
 
@@ -912,7 +917,7 @@ class Desk:
     def tick(self):
         """Uma passada: sessão nova pedida pelo Resolve, resposta do aplicar, cortes editados no navegador."""
         if WINDOWS:
-            available = {(p.stat().st_mtime_ns, p) for p in self.bridge.glob('* abrir *.csv')}
+            available = {(p.stat().st_mtime_ns, p) for p in self.bridge.glob('* abrir *.csv') if win.request_name(p.name)}
             self.handled_requests.intersection_update(available)
             ready = sorted(item for item in available - self.handled_requests if time.time_ns() - item[0] >= 1_000_000_000)
             self.handled_requests.update(ready)
@@ -920,9 +925,8 @@ class Desk:
         else:
             requests = sorted(p for p in self.bridge.glob('* abrir *.csv') if time.time() - p.stat().st_mtime >= 1)
         if requests:
-            if not WINDOWS:
-                for older in requests[:-1]:
-                    older.unlink()
+            for older in requests[:-1]:
+                win.discard(older) if WINDOWS else older.unlink()
             self.open(requests[-1])
             # Com a janela já aberta (ela pede o estado a cada segundo), basta ela mostrar a sessão nova.
             if time.time() - self.seen > 5:

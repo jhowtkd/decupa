@@ -93,6 +93,17 @@ def replace(path, target=None):
             time.sleep(0.05)
 
 
+def request_name(name):
+    return re.fullmatch(r'[0-9a-f]{32} abrir .+\.csv', name)
+
+
+def discard(path):
+    try:
+        path.unlink(missing_ok=True)
+    except PermissionError:
+        pass
+
+
 def owns(path, header):
     if path.is_symlink() or not path.is_file():
         return False
