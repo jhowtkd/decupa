@@ -195,6 +195,9 @@ def build_plan(project):
         for index, track in enumerate(tracks_of(assembly, kind), 1):
             for clip in sorted(track['clips'], key=lambda c: c['startFrame']):
                 source = sources[clip['sourceId']]
+                require(source.get('included') is not False,
+                        f'O material excluído “{source["name"]}” ainda está na pista {track["name"]}. '
+                        'Retire seus clipes da timeline ou inclua o material novamente.')
                 # Medido no Resolve 21.1.1: quadros na taxa da mídia de origem, fim exclusivo.
                 source_rate = rate(source.get('fps') or assembly['fps'])
                 start = round(clip['sourceStartSeconds'] * source_rate)

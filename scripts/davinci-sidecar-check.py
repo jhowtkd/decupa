@@ -72,6 +72,23 @@ class Checks(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'mesmo nome: a.mp4'):
             s.build_plan(twice)
 
+    def test_manual_apply_blocks_excluded_support_until_the_clip_is_removed(self):
+        draft = project(approved=None)
+        tracks = draft['assembly']['tracks']
+        tracks[1]['clips'].append(tracks[0]['clips'].pop())
+        draft['assembly']['sources'][1]['included'] = False
+        call, _ = server({'/projects/apoio/project': draft}, [])
+        desk = s.Desk({'url': 'https://decupa.exemplo'}, call, self.folder)
+        desk.s = {'fase': 'cortes', 'id': 'apoio', 'sessao': 'sessao', 'turno': 0, 'arquivos': []}
+        with self.assertRaisesRegex(RuntimeError, r'b\.mp4.*pista V2.*Retire seus clipes da timeline'):
+            desk.apply()
+        self.assertEqual(list(self.folder.glob('*.lua')), [])
+        self.assertEqual(desk.s['turno'], 0)
+
+        tracks[1]['clips'].clear()
+        desk.apply()
+        self.assertNotIn('b.mp4', (self.folder / 'sessao aplicar 1.lua').read_text())
+
     def test_lua_literals_cannot_break_out_of_strings(self):
         hostile = 'x"]] os.exit() --\\\n\x00é'
         self.assertEqual(s.lua(hostile), '"x\\"]] os.exit() --\\\\\\010\\000é"')
