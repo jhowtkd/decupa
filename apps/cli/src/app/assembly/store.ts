@@ -23,6 +23,7 @@ import type {
   Word,
 } from "./types.ts";
 import { validateAssembly } from "./validate.ts";
+import { timelineSourceConflict } from "./timeline-sources.ts";
 import { readUndoStack } from "./undo.ts";
 
 const writers = new Map<string, LimitedQueue>();
@@ -457,13 +458,28 @@ function validateV2(value: Record<string, unknown>): Project {
   const undo = readUndoStack(value.undo);
   const preparedRevision = Number.isSafeInteger(value.preparedRevision) && (value.preparedRevision as number) >= 0
     ? value.preparedRevision as number : undefined;
+  const revision = value.revision as number;
+  const blockedOutputRevisions: NonNullable<Project["blockedOutputRevisions"]> = {};
+  if (isRecord(value.blockedOutputRevisions)) {
+    for (const [rev, reason] of Object.entries(value.blockedOutputRevisions)) {
+      if (/^(0|[1-9]\d*)$/.test(rev) && Number(rev) <= revision && typeof reason === "string" && reason) {
+        blockedOutputRevisions[Number(rev)] = reason;
+      }
+    }
+  }
+  const conflict = timelineSourceConflict(assembly);
+  if (conflict) blockedOutputRevisions[revision] = conflict;
+  const previewRevision = approvalRevision(value.previewRevision, "projeto.previewRevision");
+  const finalApprovedRevision = approvalRevision(value.finalApprovedRevision, "projeto.finalApprovedRevision");
+  const preview = previewArtifact as Project["previewArtifact"];
+  const blocked = (rev: number | null) => Boolean(blockedOutputRevisions[revision] || (rev !== null && blockedOutputRevisions[rev]));
   const project: Project = {
     ...(value.lifecycle !== undefined ? { lifecycle: validateLifecycle(value.lifecycle) } : {}),
     ...(value.template!==undefined?{template:approvedSnapshot(value.template)}:{}),
     ...(value.templateReport!==undefined?{templateReport:validateTemplateReport(value.templateReport,approvedSnapshot(value.template))}:{}),
     version: 2,
     id: value.id,
-    revision: value.revision as number,
+    revision,
     input: {
       kind,
       text: value.input.text,
@@ -473,12 +489,13 @@ function validateV2(value: Record<string, unknown>): Project {
     scenes,
     analyses,
     proposal: (value.proposal ?? null) as Project["proposal"],
-    previewRevision: approvalRevision(value.previewRevision, "projeto.previewRevision"),
-    finalApprovedRevision: approvalRevision(value.finalApprovedRevision, "projeto.finalApprovedRevision"),
+    previewRevision: blocked(previewRevision) ? null : previewRevision,
+    finalApprovedRevision: blocked(finalApprovedRevision) ? null : finalApprovedRevision,
+    ...(Object.keys(blockedOutputRevisions).length ? { blockedOutputRevisions } : {}),
     corrections,
     preparation: preparation as Project["preparation"],
     permissions: value.permissions as Project["permissions"],
-    previewArtifact: previewArtifact as Project["previewArtifact"],
+    previewArtifact: blocked(preview?.revision ?? null) ? null : preview,
     ...(undo !== undefined ? { undo } : {}),
     ...(preparedRevision !== undefined ? { preparedRevision } : {}),
   };
@@ -813,15 +830,19 @@ export async function saveProject(
       current.lifecycle = await deriveLifecycle(dir, current.lifecycle, { project: current });
       let next: Project;
       if (typeof nextOrFn === "function") {
-        next = validateProject(nextOrFn(current));
+        next = nextOrFn(current);
       } else {
         if (current.revision !== expectedRevision) {
           throw new Error(
             `revisão desatualizada: base ${expectedRevision}, atual ${current.revision}`,
           );
         }
-        next = validateProject(mergeProjectCommit(current, validateProject(nextOrFn), base));
+        next = mergeProjectCommit(current, validateProject(nextOrFn), base);
       }
+      if (current.blockedOutputRevisions) {
+        next = { ...next, blockedOutputRevisions: { ...current.blockedOutputRevisions, ...next.blockedOutputRevisions } };
+      }
+      next = validateProject(next);
       if (raw.version === 1) {
         try {
           const handle = await open(backupPath(dir), "wx");

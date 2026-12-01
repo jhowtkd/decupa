@@ -19,6 +19,7 @@ import { verifySourceIdentity } from "./media.ts";
 import { timelineDurationMismatch } from "./render.ts";
 import { loadProject, missingMedia, saveProject } from "./store.ts";
 import type { Project } from "./types.ts";
+import { assertProjectOutput } from "./timeline-sources.ts";
 
 async function sha256(path: string): Promise<string> {
   const hash = createHash("sha256");
@@ -60,6 +61,7 @@ export async function readVerification(dir: string, revision: number): Promise<V
 }
 
 export async function confirmImportVerification(project: Project, dir: string): Promise<VerificationRecord> {
+  assertProjectOutput(project);
   const dest = join(dir, "exports", String(project.revision));
   let manifest: ExportManifest | null;
   try {
@@ -457,6 +459,7 @@ async function exportApprovedOperation(project: Project, dir: string): Promise<s
 }
 
 export async function exportApproved(project: Project, dir: string): Promise<string> {
+  assertProjectOutput(project);
   return withResourceWork(dir, "export", project.assembly.sources, async () => {
     const dest = await exportApprovedOperation(project, dir);
     const ledger = resourceLedgerForProject(dir);

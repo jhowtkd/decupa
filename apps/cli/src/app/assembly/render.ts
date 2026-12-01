@@ -12,6 +12,7 @@ import { timelineDurationFrames } from "./otio.ts";
 import { PREVIEW_CACHE_MARKER, pruneProject } from "./retention.ts";
 import type { Assembly, Source, Track } from "./types.ts";
 import { validateAssembly } from "./validate.ts";
+import { assertTimelineSources } from "./timeline-sources.ts";
 import { encoderFor, detectHardwareProfile, type HardwareProfile } from "./hardware.ts";
 import type { FileCoordinator } from "@decupa/coordinator";
 import { runHeavy } from "../heavy-work.ts";
@@ -328,5 +329,6 @@ async function renderAssemblyOperation(
 
 export async function renderAssembly(...args: Parameters<typeof renderAssemblyOperation>): Promise<string> {
   const [assembly, dir] = args;
+  assertTimelineSources(assembly);
   return withResourceWork(dir, "render", assembly.sources, () => renderAssemblyOperation(...args));
 }

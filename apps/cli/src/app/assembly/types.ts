@@ -206,6 +206,7 @@ export type Project = {
   proposal: Proposal | null;
   previewRevision: number | null;
   finalApprovedRevision: number | null;
+  blockedOutputRevisions?: Record<number, string>;
   corrections: TextCorrection[];
   preparation: Preparation | null;
   permissions: { model: boolean; visual: boolean };

@@ -50,6 +50,7 @@ import { compileScenes, proposeScenes, rescaleSupport, validateProposal } from "
 import { selectLocalFiles, type SelectResult } from "./select.ts";
 import { drainProjectWrites, createProject, loadProject, mergeAnalyses, readHistorySnapshot, saveProject, writeHistorySnapshot } from "./store.ts";
 import type { Assembly, Project, Source, UndoStep } from "./types.ts";
+import { assertProjectOutput, assertTimelineSources, TimelineSourceConflictError } from "./timeline-sources.ts";
 import { editLabel, popRedo, popUndo, recordUndo, redoTop, undoTop } from "./undo.ts";
 import type { AlignmentOutcome } from "./words.ts";
 import { parseEditAction, sceneOrderChanged, settleCorrection, snapWordCuts } from "./words.ts";
@@ -817,7 +818,7 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
           rhythmProfiles: RHYTHM_PROFILES,
           templateReport: buildTemplateReport(project),
           brollCandidates: candidates,
-          verificacao: await readVerification(dir, project.revision),
+          verificacao: project.blockedOutputRevisions?.[project.revision] ? null : await readVerification(dir, project.revision),
           ...snapshot(),
         });
         return true;
@@ -920,11 +921,16 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
       }
 
       if (parts[1] === "resolve-status" && req.method === "GET") {
-        const project=await loadProject(dir); await sendSnapshot(res,{delivery:await readDelivery(dir,project.revision), capabilities: await capabilities}); return true;
+        const project = await loadProject(dir);
+        const delivery = project.blockedOutputRevisions?.[project.revision] ? null : await readDelivery(dir, project.revision);
+        await sendSnapshot(res, { delivery, capabilities: await capabilities });
+        return true;
       }
       if (parts[1] === "resolve-drp" && req.method === "GET") {
         if (parts.length > 3 || (parts[2] !== undefined && !/^\d+$/.test(parts[2]))) throw new HttpError(404, "saída desconhecida");
-        const revision = parts[2] !== undefined ? Number(parts[2]) : (await loadProject(dir)).revision;
+        const project = await loadProject(dir);
+        const revision = parts[2] !== undefined ? Number(parts[2]) : project.revision;
+        assertProjectOutput(project, revision);
         const delivery = await readDelivery(dir, revision);
         if (!delivery?.drpPath || delivery.revision !== revision) throw new HttpError(404, "DRP não registrado");
         const drp = relative(resolve(dir, "deliveries", String(revision)), resolve(delivery.drpPath));
@@ -933,6 +939,7 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
       }
       if (parts[1] === "preview" && req.method === "GET") {
         const project = await loadProject(dir);
+        assertProjectOutput(project, Number(parts[2]));
         const artifact = project.previewArtifact;
         if (!artifact || String(artifact.revision) !== parts[2]) throw new HttpError(404, "prévia não registrada");
         const path = join(dir, artifact.relativePath);
@@ -973,6 +980,7 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         const revision = parts[2] ?? "";
         const kind = parts[3] ?? "";
         if (!/^\d+$/.test(revision) || parts.length !== 4) throw new HttpError(404, "saída desconhecida");
+        assertProjectOutput(await loadProject(dir), Number(revision));
         try {
           if (kind === "package") {
             const downloading = servePackage(req, res, dir, revision); packageDownloads.add(downloading);
@@ -1007,7 +1015,9 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         if (!/^\d+$/.test(revision) || parts.length !== 4 || !["vtt", "srt", "json"].includes(kind)) {
           throw new HttpError(404, "legenda desconhecida");
         }
-        const found = await revisionSubtitles(dir, await loadProject(dir), Number(revision));
+        const project = await loadProject(dir);
+        if (Number(revision) !== project.revision) assertProjectOutput(project, Number(revision));
+        const found = await revisionSubtitles(dir, project, Number(revision));
         if (!found.ok) throw new HttpError(404, found.motivo);
         const { legendas, subtitles } = found;
         if (kind === "json") {
@@ -1241,6 +1251,7 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
             if (!known.has(id)) throw new HttpError(404, `fonte não cadastrada: ${id}`);
           }
           const wanted = new Set(sourceIds);
+          if (!included) assertTimelineSources(project.assembly, wanted);
           const sources = project.assembly.sources.map((source) =>
             wanted.has(source.id) ? { ...source, included } : source,
           );
@@ -1655,6 +1666,7 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         if (!proposal || proposal.id !== proposalId || proposal.baseRevision !== project.revision) {
           throw new HttpError(409, "proposta ausente ou desatualizada");
         }
+        assertProjectOutput(project);
         const assembly = rhythmSampleAssembly(project, proposal, which);
         if (!assembly) throw new HttpError(404, "amostra indisponível: a proposta não tem trecho com pausa");
         const rendered = await renderAssembly(assembly, join(dir, "rhythm-samples"), deps.exec, {
@@ -1866,6 +1878,7 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
           try {
             return approveFinal(project, watchedRevision);
           } catch (err) {
+            if (err instanceof TimelineSourceConflictError) throw err;
             const message = err instanceof Error ? err.message : String(err);
             throw new HttpError(/assistida/.test(message) ? 400 : 409, message);
           }
@@ -1875,9 +1888,10 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
       }
 
       if ((parts[1] === "deliver-resolve" || parts[1] === "export-drp") && req.method === "POST") {
-        if (!(await capabilities).resolve) throw new HttpError(409, "DaVinci Resolve não está instalado nesta máquina; prepare MP4 + pacote.");
         const expected=requireRevision(body);const project=await loadProject(dir);
         if(project.revision!==expected)throw new HttpError(409,"revisão desatualizada");
+        assertProjectOutput(project);
+        if (!(await capabilities).resolve) throw new HttpError(409, "DaVinci Resolve não está instalado nesta máquina; prepare MP4 + pacote.");
         try {
           const delivery=await deliverApproved(project,dir,deps.exec,new AbortController().signal,{exportDrp:parts[1]==="export-drp",newCopy:body.newCopy===true});
           await sendSnapshot(res,{project:await loadProject(dir),delivery});
@@ -1929,6 +1943,9 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
 
       return false;
     } catch (err) {
+      if (err instanceof TimelineSourceConflictError) {
+        await sendSnapshot(res, { error: err.message }, 409); return true;
+      }
       if (err instanceof Error && err.message === "revisão desatualizada") {
         await sendSnapshot(res, { error: err.message }, 409); return true;
       }

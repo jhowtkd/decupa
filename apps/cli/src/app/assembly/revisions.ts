@@ -3,6 +3,7 @@ import type { EditorialSnapshot } from "./store.ts";
 import { compileScenes, validateResolvedProposal } from "./scenes.ts";
 import { autoFillerTargets, withFillerCuts, withoutFillerCuts, type FillerSnaps, type FillerTarget } from "./fillers.ts";
 import { applyTextEdit, invalidatePreview } from "./words.ts";
+import { assertProjectOutput } from "./timeline-sources.ts";
 
 export function applyEdit(p: Project, action: EditAction): Project {
   const next = applyTextEdit(p, action);
@@ -98,6 +99,7 @@ export function recordPreview(
   p: Project,
   artifact: NonNullable<Project["previewArtifact"]>,
 ): Project {
+  assertProjectOutput(p);
   if (artifact.revision !== p.revision) {
     throw new Error(`prévia de outra revisão: ${artifact.revision}, atual ${p.revision}`);
   }
@@ -105,6 +107,7 @@ export function recordPreview(
 }
 
 export function approveFinal(p: Project, watchedRevision: number): Project {
+  assertProjectOutput(p);
   if (!p.previewArtifact || p.previewArtifact.revision !== p.revision) {
     throw new Error("prévia desatualizada: gere a prévia da revisão atual");
   }

@@ -272,7 +272,7 @@ function maybeScheduleAutoPreview(path) {
 }
 
 function autoPreviewWanted(p, operation) {
-  if (!p || !p.scenes.length) return false;
+  if (!p || !p.scenes.length || p.blockedOutputRevisions?.[p.revision]) return false;
   if (p.previewRevision === p.revision) return false;
   if (p.preparation && p.preparation.status === "running") return false;
   return !(operation && (operation.stage === "preparing" || operation.stage === "rendering"));
