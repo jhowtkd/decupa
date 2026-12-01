@@ -1,16 +1,19 @@
-import {expect,it,afterEach} from "vitest";
+import {expect,it,afterEach,vi} from "vitest";
 import {createServer} from "node:http";import {copyFile,mkdtemp,mkdir,readFile,realpath,rm} from "node:fs/promises";import {tmpdir} from "node:os";import {join} from "node:path";
 import {createTemplateRuntime} from "./routes.ts";import {loadRecipe,saveRecipe} from "./store.ts";
 import {FIXTURES} from "../../../../../tests/fixtures/global-setup.ts";
 import {startApp} from "../server.ts";
 import {hashFile} from "@decupa/media";
+import * as coordinator from "@decupa/coordinator";
+import * as analysis from "./analysis.ts";
+import type {Recipe} from "./types.ts";
 const closes:Array<()=>Promise<void>>=[];const tempDirs:string[]=[];
-afterEach(async()=>{for(const close of closes.splice(0))await close();for(const dir of tempDirs.splice(0))await rm(dir,{recursive:true,force:true});});
+afterEach(async()=>{vi.restoreAllMocks();for(const close of closes.splice(0))await close();for(const dir of tempDirs.splice(0))await rm(dir,{recursive:true,force:true});});
 async function tempDir(prefix:string){const path=await realpath(await mkdtemp(join(tmpdir(),prefix)));tempDirs.push(path);return path;}
-async function boot(){const root=await mkdtemp(join(tmpdir(),"template-routes-"));let port=0;let calls=0;
+async function boot(){const root=await tempDir("template-routes-");let port=0;let calls=0;
  const runtime=createTemplateRuntime(root,{port:()=>port,selectFn:async()=>({paths:[join(FIXTURES,"clip.mp4")]}),exec:{run:async()=>{calls++;throw Error("external blocked");}},send:async()=>{calls++;return "{}";},modelKey:"test",allowModel:false,allowVisual:false});
  const server=createServer((req,res)=>{void runtime.handleTemplates(req,res).then(handled=>{if(!handled){res.writeHead(404);res.end();}});});await new Promise<void>(r=>server.listen(0,"127.0.0.1",r));port=(server.address() as {port:number}).port;closes.push(()=>new Promise(r=>server.close(()=>r())));
- const base=`http://127.0.0.1:${port}`;const create=await fetch(base+"/templates/api",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({name:"Evento"})});const {recipe}=await create.json() as any;
+ const base=`http://127.0.0.1:${port}`;const create=await fetch(base+"/templates/api",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({name:"Evento"})});const {recipe}=await create.json() as {recipe:Recipe};
  return {root,base,recipe,calls:()=>calls};}
 it("apenas approve publica versão vista; PATCH não aprova",async()=>{
  const {base,root,recipe}=await boot();let r=await fetch(base+`/templates/api/${recipe.id}`,{method:"PATCH",body:JSON.stringify({baseRevision:1,status:"approved",name:"Hack",rules:[]})});expect(r.status).toBe(400);
@@ -25,6 +28,54 @@ it("protege origem, consentimento e tamanho de body",async()=>{
  expect((await fetch(base+"/templates/api",{method:"POST",headers:{origin:"https://evil.example"},body:"{}"})).status).toBe(403);
  expect((await fetch(base+"/templates/api",{method:"POST",body:"x".repeat(1024*1024+1)})).status).toBe(413);
  expect((await fetch(base+"/templates/api/not-an-id")).status).toBe(400);
+});
+it.each(["ready","running"] as const)("recuperação atrasada devolve o estado atual %s sem sobrescrevê-lo",async status=>{
+ const {base,root,recipe}=await boot();
+ const running:Recipe={...recipe,revision:2,analysis:{status:"running",stage:"synthesis",pid:process.pid}};
+ await saveRecipe(root,running,1);
+ const current:Recipe=status==="ready"
+  ?{...running,analysis:{status:"ready",stage:"complete"},rules:[{id:"abertura",category:"narrative",observation:"Abre com uma pergunta.",instruction:"Comece com uma pergunta.",enabled:true,confidence:"observed",evidence:[{start:0,end:1}]}]}
+  :{...running,revision:3,analysis:{status:"running",stage:"media",pid:process.pid}};
+
+ let atWriter!:()=>void;const entered=new Promise<void>(resolve=>{atWriter=resolve;});
+ let resume!:()=>void;const paused=new Promise<void>(resolve=>{resume=resolve;});
+ const realCoordinator=coordinator.createFileCoordinator;
+ vi.spyOn(coordinator,"createFileCoordinator").mockImplementationOnce((...args)=>{
+  const writer=realCoordinator(...args);
+  return {...writer,
+   async run(options){atWriter();await paused;return writer.run(options);},
+   async withSlot(options,build){atWriter();await paused;return writer.withSlot(options,build);},
+  };
+ });
+ const list=status==="running";
+ const delayed=fetch(base+"/templates/api"+(list?"":`/${recipe.id}`));
+ try{
+  await Promise.race([entered,delayed.then(response=>{throw Error(`Leitura respondeu antes da recuperação: ${response.status}`);})]);
+  await saveRecipe(root,current,running.revision);
+ }finally{resume();}
+ const response=await delayed;
+ expect(response.status).toBe(200);
+ expect(await response.json()).toEqual(list?{recipes:[current]}:{recipe:current});
+ expect(await loadRecipe(root,recipe.id)).toEqual(current);
+});
+it("recupera uma análise interrompida e permite retomá-la pela rota da interface",async()=>{
+ const {base,root,recipe}=await boot();
+ const running:Recipe={...recipe,revision:2,analysis:{status:"running",stage:"visual",pid:process.pid}};
+ await saveRecipe(root,running,1);
+ const url=base+`/templates/api/${recipe.id}`;
+ const recovered=await fetch(url);
+ expect(recovered.status).toBe(200);
+ const {recipe:interrupted}=await recovered.json() as {recipe:Recipe};
+ expect(interrupted).toEqual({...running,analysis:{status:"error",stage:"visual",error:expect.stringContaining("retome")}});
+ expect(await loadRecipe(root,recipe.id)).toEqual(interrupted);
+
+ const worker=vi.spyOn(analysis,"analyzeRecipe").mockImplementation(async next=>next);
+ const retry=await fetch(url+"/analyze",{method:"POST",body:JSON.stringify({baseRevision:interrupted.revision,modelOptIn:true,visualOptIn:true})});
+ expect(retry.status).toBe(202);
+ const {recipe:restarted}=await retry.json() as {recipe:Recipe};
+ expect(restarted).toEqual({...running,revision:3,analysis:{status:"running",stage:"media",pid:process.pid}});
+ expect(worker).toHaveBeenCalledExactlyOnceWith(restarted,expect.any(Object),expect.any(AbortSignal));
+ expect(await loadRecipe(root,recipe.id)).toEqual(restarted);
 });
 it("referência cadastrada permite range e não path arbitrário",async()=>{
  const {base,recipe}=await boot();const r=await fetch(base+`/templates/api/${recipe.id}/media`,{headers:{range:"bytes=0-9"}});expect(r.status).toBe(206);expect((await r.arrayBuffer()).byteLength).toBe(10);

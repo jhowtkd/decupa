@@ -36,9 +36,10 @@ export function approveRecipe(recipe:Recipe,expectedRevision:number):Recipe{
 type LibraryEntry={current:Recipe;approved:Recipe[]};
 const entryPath=(root:string,id:string)=>join(root,recipeId(id),"recipe.json");
 async function entry(root:string,id:string):Promise<LibraryEntry>{return JSON.parse(await readFile(entryPath(root,id),"utf8"));}
+const recipeWriter=(root:string)=>createFileCoordinator(join(root,".writers"),{limit:1});
 export async function saveRecipe(root:string,recipe:Recipe,expectedRevision:number|null):Promise<void>{
  const valid=validateRecipe(recipe);
- await createFileCoordinator(join(root,".writers"),{limit:1}).run({id:randomUUID(),stage:"save-template",build:async()=>{
+ await recipeWriter(root).run({id:randomUUID(),stage:"save-template",build:async()=>{
   let old:LibraryEntry|undefined;try{old=await entry(root,valid.id);}catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT")throw e;}
   if((old?.current.revision??null)!==expectedRevision)throw Error("revisão desatualizada");
   if(old?.current.status==="approved" && valid.revision<=old.current.revision)throw Error("revisão aprovada é imutável");
@@ -51,6 +52,17 @@ export async function saveRecipe(root:string,recipe:Recipe,expectedRevision:numb
   }
   await publishAtomic(entryPath(root,valid.id),JSON.stringify({current:valid,approved}));
  }});
+}
+export async function recoverRecipe(root:string,observed:Recipe,isActive:()=>boolean):Promise<Recipe>{
+ if(observed.analysis.status!=="running"||isActive())return observed;
+ return recipeWriter(root).withSlot({stage:"save-template"},async()=>{
+  const data=await entry(root,observed.id);
+  const current=validateRecipe(data.current);
+  if(current.analysis.status!=="running"||current.revision!==observed.revision||current.analysis.pid!==observed.analysis.pid||isActive())return current;
+  const next:Recipe={...current,analysis:{status:"error",stage:current.analysis.stage,error:"Análise interrompida; retome para reutilizar etapas concluídas."}};
+  await publishAtomic(entryPath(root,observed.id),JSON.stringify({...data,current:next}));
+  return next;
+ });
 }
 export async function loadRecipe(root:string,id:string,revision?:number):Promise<Recipe>{
  const data=await entry(root,id);
