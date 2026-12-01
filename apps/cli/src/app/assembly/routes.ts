@@ -82,7 +82,6 @@ export type AssemblyOperation = {
   sourceId?: string;
   progress?: string;
   error?: string;
-  failedPreviewRevision?: number;
 } | null;
 
 export type AssemblyDeps = FillerObserveDeps & {
@@ -432,6 +431,7 @@ export async function sourceFromMedia(
 
 export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
   let operation: AssemblyOperation = null;
+  let previewFailure: { revision: number; error: string } | null = null;
   let activityStartedAt: number | null = null;
   let fillerSnaps: FillerSnaps = {};
   let opGen = 0;
@@ -492,9 +492,12 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
 
   async function sendSnapshot(res: ServerResponse, body: Record<string, unknown>, status?: number, includeStale = false): Promise<void> {
     if (body.project) {
-      const snapshot = await assemblyFillerSnapshot(dir, body.project as Project, deps, fillerSnaps, includeStale);
+      const project = body.project as Project;
+      const snapshot = await assemblyFillerSnapshot(dir, project, deps, fillerSnaps, includeStale);
       fillerSnaps = snapshot.snaps;
-      body = { ...body, fillerReport: snapshot.report };
+      const failure = previewFailure?.revision === project.revision && project.previewRevision !== project.revision
+        ? previewFailure : null;
+      body = { ...body, fillerReport: snapshot.report, previewFailure: failure };
     }
     sendJson(res, body, status);
   }
@@ -1817,10 +1820,8 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
               });
             } catch (err) {
               if (stillCurrent(gen)) {
-                operation = {
-                  stage: "error", failedPreviewRevision: baseRevision,
-                  error: err instanceof Error ? err.message : String(err),
-                };
+                previewFailure = { revision: baseRevision, error: err instanceof Error ? err.message : String(err) };
+                operation = null;
               }
               throw err;
             }
@@ -1834,6 +1835,7 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
               sha256: await hashFile(reference),
             });
           });
+          if (stillCurrent(gen) && project.previewRevision === baseRevision) previewFailure = null;
           await sendSnapshot(res, { project, ...snapshot() });
         } finally {
           settle();
@@ -1941,7 +1943,8 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
     ensureProject,
     handle: handleAssembly,
     isBusy: hasActiveOperation,
-    activity: () => ({ operation, busy: hasActiveOperation(), cancellable: hasCancellableOperation(), alignmentActive: alignmentActive(),
+    activity: () => ({ operation: operation ?? (previewFailure ? { stage: "error", error: previewFailure.error } : null),
+      busy: hasActiveOperation(), cancellable: hasCancellableOperation(), alignmentActive: alignmentActive(),
       startedAt: hasCancellableOperation() ? activityStartedAt : null }),
     close: async (): Promise<void> => {
       runtimeLifetime.abort();

@@ -605,7 +605,13 @@ it("a consulta do projeto conserva a falha de prévia com a revisão solicitada"
   const snapshot = await fetch(`${base}/project`);
   expect(await snapshot.json()).toMatchObject({
     project: { revision: project.revision },
-    operation: { stage: "error", failedPreviewRevision: project.revision, error: expect.stringContaining("mídia ausente") },
+    previewFailure: { revision: project.revision, error: expect.stringContaining("mídia ausente") },
+  });
+  expect((await fetch(`${base}/project/cancel`, { method: "POST" })).status).toBe(200);
+  expect(await (await fetch(`${base}/project`)).json()).toMatchObject({
+    project: { revision: project.revision },
+    operation: { stage: "cancelled" },
+    previewFailure: { revision: project.revision, error: expect.stringContaining("mídia ausente") },
   });
 });
 

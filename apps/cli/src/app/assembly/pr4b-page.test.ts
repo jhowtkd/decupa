@@ -4,7 +4,6 @@ import { afterEach, expect, it, vi } from "vitest";
 import { refreshPreviewAction } from "./editor/contexto.js";
 import { installDom } from "./editor/fake-dom.test-helper.ts";
 import { activityView, mountActivity } from "./editor/progress.js";
-import type { AssemblyOperation } from "./routes.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -134,34 +133,39 @@ async function previewSandbox() {
     revision: 2, previewRevision: 1, scenes: [{ id: "s" }],
     blockedOutputRevisions: {} as Record<number, string>,
   };
-  let operation: AssemblyOperation = { stage: "idle" };
+  let operation: { stage: string } | null = { stage: "idle" };
+  let previewFailure: { revision: number; error: string } | null = null;
   const requests: number[] = [];
   box.client.call.mockImplementation(async (path, opts) => {
-    if (path === "project") return { res: { ok: true, status: 200 }, body: { project, operation } };
+    if (path === "project") return { res: { ok: true, status: 200 }, body: { project, operation, previewFailure } };
     expect(path).toBe("project/preview");
     const { baseRevision } = JSON.parse(opts.body);
     requests.push(baseRevision);
     if (requests.length === 1) {
-      operation = { stage: "error", failedPreviewRevision: baseRevision, error: failure };
+      previewFailure = { revision: baseRevision, error: failure };
+      operation = null;
       return { res: { ok: false, status: 500 }, body: { error: failure } };
     }
     project = { ...project, previewRevision: baseRevision };
+    previewFailure = null;
     operation = { stage: "ready" };
-    return { res: { ok: true, status: 200 }, body: { project, operation } };
+    return { res: { ok: true, status: 200 }, body: { project, operation, previewFailure } };
   });
   box.state.set("project", project);
   const retry = refreshPreviewAction({ state: box.state, api: page, onStale: page.scheduleAutoPreview });
   return {
     document, failure, page, requests, retry,
     update: (changes: Partial<typeof project>) => { project = { ...project, ...changes }; },
+    updateOperation: (stage: string) => { operation = { stage }; },
   };
 }
 
 it("mantém o erro da prévia e não repete o render em consultas da mesma revisão", async () => {
-  const { document, failure, page, requests } = await previewSandbox();
+  const { document, failure, page, requests, updateOperation } = await previewSandbox();
   page.scheduleAutoPreview();
   await vi.advanceTimersByTimeAsync(900);
-  for (let i = 0; i < 3; i += 1) {
+  for (const stage of ["idle", "cancelled", "ready"]) {
+    updateOperation(stage);
     await page.call("project");
     expect(document.getElementById("status")?.dataset.tone).toBe("error");
     expect(document.getElementById("activityError")?.textContent).toBe(failure);

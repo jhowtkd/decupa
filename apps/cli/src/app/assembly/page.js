@@ -79,11 +79,10 @@ function renderStatus() {
   const previewBusy = previewInflight || previewPending;
   if (state.get("previewBusy") !== previewBusy) state.set("previewBusy", previewBusy);
   const current = project();
-  const operation = state.get("operation");
+  const failure = state.get("previewFailure");
   activity.render(activityView({
-    project: current, ui,
-    operation: operation?.failedPreviewRevision != null && operation.failedPreviewRevision !== current?.revision
-      ? null : operation,
+    project: current, operation: state.get("operation"),
+    ui: { ...ui, previewError: failure?.revision === current?.revision ? failure?.error : null },
     watched: state.get("watched"), coverage: state.get("watchCoverage"),
     previewInflight, previewPending,
   }));
@@ -140,6 +139,7 @@ async function call(path, opts = {}) {
       recordProjectConnection(latest.res, latest.body);
       if (latest.res.ok && latest.body.project) {
         if (latest.body.fillerReport) state.set("fillerReport", latest.body.fillerReport);
+        if (Object.hasOwn(latest.body, "previewFailure")) state.set("previewFailure", latest.body.previewFailure);
         state.set("project", latest.body.project);
         state.set("operation", latest.body.operation || null);
       }
@@ -160,7 +160,7 @@ async function call(path, opts = {}) {
     }
     const current = !body.project || fresh(body.project);
     if (current) {
-      for (const key of ["fillerReport", "undoRevision", "redoRevision", "brollCandidates", "templateProposal", "verificacao", "speechProposal", "supportSwap", "rhythmProposal", "rhythmProfiles", "templateReport"]) {
+      for (const key of ["fillerReport", "undoRevision", "redoRevision", "brollCandidates", "templateProposal", "verificacao", "speechProposal", "supportSwap", "rhythmProposal", "rhythmProfiles", "templateReport", "previewFailure"]) {
         if (Object.hasOwn(body, key)) state.set(key, body[key]);
       }
     }
@@ -277,7 +277,7 @@ function maybeScheduleAutoPreview(path) {
 
 function autoPreviewWanted(p, operation) {
   if (!p || !p.scenes.length || p.blockedOutputRevisions?.[p.revision]) return false;
-  if (p.previewRevision === p.revision || operation?.failedPreviewRevision === p.revision) return false;
+  if (p.previewRevision === p.revision || state.get("previewFailure")?.revision === p.revision) return false;
   if (p.preparation && p.preparation.status === "running") return false;
   return !(operation && (operation.stage === "preparing" || operation.stage === "rendering"));
 }
