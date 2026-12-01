@@ -276,7 +276,8 @@ for _, name in ipairs(plan.sources) do
     end
   end
   items[name] = exact or found[1]
-  if #found == 0 then missing[#missing + 1] = name elseif #found > 1 and not exact then repeated[#repeated + 1] = name end
+  if #found == 0 or (plan.requirePaths and not exact) then missing[#missing + 1] = name
+  elseif #found > 1 and not exact then repeated[#repeated + 1] = name end
 end
 if #missing > 0 then error('Decupa: importe no Media Pool antes de aplicar: ' .. table.concat(missing, ', '), 0) end
 if #repeated > 0 then error('Decupa: há arquivos diferentes com o mesmo nome no Media Pool: ' .. table.concat(repeated, ', '), 0) end
@@ -445,6 +446,43 @@ def sha256_of(path):
         for block in iter(lambda: file.read(1 << 20), b''):
             digest.update(block)
     return digest.hexdigest()
+
+
+def matching_paths(project, files, hashes):
+    assembly = project['assembly']
+    sources = {src['id']: src for src in assembly['sources']}
+    used = {c['sourceId'] for t in assembly['tracks'] for c in t['clips']}
+    try:
+        sent = json.loads(SENT.read_text())
+    except (OSError, ValueError):
+        sent = {}
+    if not isinstance(sent, dict):
+        sent = {}
+
+    local = {}
+    for source_id in used:
+        source = sources.get(source_id, {})
+        name, digest = source.get('name'), source.get('sha256')
+        if not isinstance(name, str) or not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest):
+            return {}
+        name = unicodedata.normalize('NFC', name)
+        if name in local:
+            return {}
+        for path in files:
+            if path.name != name:
+                continue
+            if path not in hashes:
+                try:
+                    hashes[path] = sha256_of(path)
+                except OSError:
+                    hashes[path] = None
+            original = hashes[path]
+            if original and (original == digest or sent.get(original) == digest):
+                local[name] = path
+                break
+        else:
+            return {}
+    return local
 
 
 def tool(name):
@@ -677,16 +715,13 @@ class Desk:
     def resume(self, s):
         """Cortes já prontos deste projeto do Resolve: a janela retoma, em vez de decupar (e pagar a análise) de novo."""
         try:
-            mine = {unicodedata.normalize('NFC', f.name) for f in s['arquivos']}
+            hashes = {}
             same = [p for p in json.loads(self.api('/api/projects')) if p['nome'] == s['projeto'] and p.get('fluxo') == 'montagem']
             # shortcut: olha só os 3 mais recentes com o mesmo nome; listar para escolher quando alguém precisar de um mais antigo.
             for found in sorted(same, key=lambda p: p.get('atualizadoEm') or 0, reverse=True)[:3]:
                 address = f'/projects/{quote(found["id"], safe="")}/'
                 project = json.loads(self.api(address + 'project'))['project']
-                used = {c['sourceId'] for t in project['assembly']['tracks'] for c in t['clips']}
-                # Projeto do Resolve com o mesmo nome, mas outras mídias: não é este trabalho.
-                names = {unicodedata.normalize('NFC', src['name']) for src in project['assembly']['sources'] if src['id'] in used}
-                if (project.get('preparation') or {}).get('status') in ('ready', 'attention') and used and names <= mine:
+                if (project.get('preparation') or {}).get('status') in ('ready', 'attention') and matching_paths(project, s['arquivos'], hashes):
                     s.update(id=found['id'], endereco=self.config['url'].rstrip('/') + address, cortes=cut_view(project), retomado=True)
                     self.checked = time.time()  # acabou de ler: a releitura periódica espera a vez
                     break
@@ -749,10 +784,21 @@ class Desk:
         require(s.get('fase') == 'cortes', 'Ainda não há cortes para aplicar.')
         require((s.get('aplicar') or {}).get('estado') != 'aplicando', 'O Resolve ainda está aplicando.')
         project = json.loads(self.api(f'/projects/{quote(s["id"], safe="")}/project'))['project']
+        resumed = s.get('retomado')
+        if resumed:
+            local = matching_paths(project, s['arquivos'], {})
+            if not local:
+                s['fase'] = 'midias'
+                for key in ('id', 'endereco', 'cortes', 'aplicar', 'retomado'):
+                    s.pop(key, None)
+                raise RuntimeError('Não consegui confirmar a identidade das mídias. Selecione as mídias para decupar de novo.')
+        else:
+            # Só as mídias enviadas nesta decupagem; nome repetido sem envio que desempate fica sem caminho e o Lua recusa.
+            chosen = s.get('enviados') or s['arquivos']
+            local = {f.name: f for f in chosen if [g.name for g in chosen].count(f.name) == 1}
         plan = build_plan(project)
-        # Só as mídias enviadas nesta decupagem; nome repetido sem envio que desempate fica sem caminho e o Lua recusa.
-        chosen = s.get('enviados') or s['arquivos']
-        local = {f.name: f for f in chosen if [g.name for g in chosen].count(f.name) == 1}
+        if resumed:
+            plan['requirePaths'] = True
         plan['paths'] = {name: {unicodedata.normalize(form, str(local[key])): True for form in ('NFC', 'NFD')}
                          for name in plan['sources'] for key in [unicodedata.normalize('NFC', name)] if key in local}
         s['turno'] += 1
