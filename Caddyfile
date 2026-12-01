@@ -12,6 +12,7 @@
 	# O padrão do reverse_proxy já repassa o Host original (com a porta, que o
 	# Decupa confere) e gera X-Forwarded-* descartando os valores do cliente.
 	reverse_proxy decupa:7788 {
+		{$DECUPA_CADDY_PROXY_SCHEME}
 		transport http {
 			read_timeout 30m
 			write_timeout 30m
