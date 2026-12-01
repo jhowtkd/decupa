@@ -10,7 +10,7 @@ import type {SelectResult} from "../assembly/select.ts";
 import type {MediaRuntime} from "../media-runtime.ts";
 import type {EditorUi} from "../assembly/editor-ui.ts";
 import {analyzeRecipe,relinkRecipe,type RecipeAnalysisDeps} from "./analysis.ts";
-import {approveRecipe,listRecipes,loadRecipe,saveRecipe,validateRecipe,recipeId} from "./store.ts";
+import {approveRecipe,listRecipes,loadRecipe,recoverRecipe,saveRecipe,validateRecipe,recipeId} from "./store.ts";
 import type {Recipe} from "./types.ts";
 const jobs=new Map<string,AbortController>();
 const HERE=fileURLToPath(new URL(".",import.meta.url));
@@ -42,12 +42,13 @@ export function createTemplateRuntime(root:string,deps:Deps){
   if(await hashFile(path)!==sha256){verified.delete(key);return false;}
   verified.set(key,{size:current.size,mtimeMs:current.mtimeMs});return true;
  }
- async function recover(r:Recipe):Promise<Recipe>{
-  if(r.analysis.status!=="running"||jobs.has(join(root,r.id)))return r;
-  let alive=false;if(r.analysis.pid&&r.analysis.pid!==process.pid)try{process.kill(r.analysis.pid,0);alive=true;}catch{}
-  if(alive)return r;
-  const next={...r,analysis:{status:"error" as const,stage:r.analysis.stage,error:"Análise interrompida; retome para reutilizar etapas concluídas."}};
-  await saveRecipe(root,next,r.revision);return next;
+ function recover(r:Recipe):Promise<Recipe>{
+  return recoverRecipe(root,r,()=>{
+   if(jobs.has(join(root,r.id)))return true;
+   const pid=r.analysis.pid;
+   if(!pid||pid===process.pid)return false;
+   try{process.kill(pid,0);return true;}catch{return false;}
+  });
  }
  async function handleTemplates(req:IncomingMessage,res:ServerResponse):Promise<boolean>{
   const url=new URL(req.url??"/","http://localhost");if(url.pathname!=="/templates"&&!url.pathname.startsWith("/templates/"))return false;
