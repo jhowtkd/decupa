@@ -68,7 +68,7 @@ it("atualiza o bundle real sem remoto, repete e preserva WIP", async () => {
   const engine = join(root, "work/video-agent-kit-plugin");
   const diff = execFileSync("git", ["-C", engine, "diff", "--binary", "HEAD", "--", ".", ":(exclude)mcp/ve_tools/subtitle.py"]);
   expect(diff).toEqual(await readFile(join(root, "scripts/engine/local-engine.patch")));
-  expect(await readFile(join(engine, "mcp/ve_tools/subtitle.py"), "utf8")).toContain('FIRST_AUDIO_STREAM = "0:a:0"');
+  expect(await readFile(join(engine, "mcp/ve_tools/subtitle.py"), "utf8")).toContain("DECUPA_CONDENSE_FIRST_AUDIO");
   expect(await readFile(join(engine, "LICENSE"), "utf8")).toContain("MIT License");
   const file = join(engine, "mcp/ve_tools/render.py");
   await writeFile(file, "# alteração do usuário\n");

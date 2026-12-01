@@ -11,6 +11,7 @@ export async function detectSilence(opts: {
   input: string;
   thresholdDb?: number;
   minDurationMs?: number;
+  audioTrack?: "first";
 }): Promise<Interval[]> {
   const thresholdDb = opts.thresholdDb ?? -35;
   const minDurationMs = opts.minDurationMs ?? 300;
@@ -19,7 +20,7 @@ export async function detectSilence(opts: {
   const { stderr } = await run("ffmpeg", [
     "-v", "info",
     "-i", opts.input,
-    "-map", "0:a:0",
+    ...(opts.audioTrack === "first" ? ["-map", "0:a:0"] : []),
     "-vn",
     "-af", filter,
     "-f", "null", "-",

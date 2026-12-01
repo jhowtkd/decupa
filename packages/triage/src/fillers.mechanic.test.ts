@@ -132,4 +132,9 @@ describe("ensaio ouvido com a versão anterior não vale para o mecanismo novo",
     expect(gate.passed).toBe(false);
     expect(gate.heard).toBe(0);
   });
+
+  it("não reaproveita escutas da revisão anterior à seleção da primeira faixa", () => {
+    const gate = fillerGoldGate(heardLimpezaTagFinal("limpeza:spans.r1@d9fe300+96e4e5055b5f"), cell);
+    expect(gate).toMatchObject({ passed: false, heard: 0 });
+  });
 });

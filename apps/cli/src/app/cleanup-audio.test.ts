@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { createFileCoordinator } from "@decupa/coordinator";
-import { DEFAULT_SAMPLE_RATE, readPcm } from "@decupa/media";
+import { DEFAULT_SAMPLE_RATE, extractAudio, readPcm } from "@decupa/media";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { installEngine } from "../../../../scripts/setup.mjs";
-import { SpawnExecutor, TASK_ID_SPEECH_SUFFIX, transcriptTaskId, type Executor } from "./pipeline.ts";
+import { runIngest, SpawnExecutor, TASK_ID_SPEECH_SUFFIX, transcriptTaskId, type Executor } from "./pipeline.ts";
 import { startApp } from "./server.ts";
 import { claimWorkDir } from "./session.ts";
 
@@ -183,4 +183,20 @@ it("não invalida a transcrição legada de uma fonte com uma faixa", async () =
     expect(await readFile(join(workDir, "transcript.json"), "utf8")).toBe(transcript);
     await expect(stat(join(workDir, ".decupa", "legacy-audio"))).rejects.toMatchObject({ code: "ENOENT" });
   } finally { await app.close(); }
+});
+
+it("mantém a seleção anterior fora da Limpeza para não misturar com a análise da Montagem", async () => {
+  const workDir = join(root, "montagem");
+  await mkdir(workDir);
+  const legacyWav = join(workDir, "legado.wav");
+  await extractAudio({ input: multi, output: legacyWav });
+  expect(Math.abs(await frequency(legacyWav) - 880)).toBeLessThan(3);
+  await runIngest({ id: "montagem", videoPath: multi, workDir }, exec, () => {}, undefined, undefined, {
+    async worker({ wav }) {
+      expect(Math.abs(await frequency(wav) - 880)).toBeLessThan(3);
+      return { language: "pt", words: [{ text: "Padrão.", startMs: 150, endMs: 1400, confidence: 1, sentenceIndex: 0 }], unaligned: [] };
+    },
+  }, undefined, { visual: false });
+  const index = JSON.parse(await readFile(join(workDir, "out", "speech_index.json"), "utf8"));
+  expect(index).toMatchObject({ audio: { pause_count: 0, max_volume_db: expect.closeTo(-3.1, 0) } });
 });
