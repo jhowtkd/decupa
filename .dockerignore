@@ -14,5 +14,8 @@ tests/fixtures/generated
 __pycache__
 *.pyc
 .DS_Store
-.env
+**/.env
+**/.env.*
+!.env.example
+**/.decupa
 *.log
