@@ -27,7 +27,7 @@ function deferred() {
 
 const waitFor = (check: () => void | Promise<void>) => vi.waitFor(check, { timeout: 5_000 });
 
-it("Limpeza enfileira FFmpeg do áudio e índice atrás de render de outro projeto, sem bloquear preflight", async () => {
+it.each(["falha no índice", "fechamento"] as const)("Limpeza enfileira áudio e índice sem bloquear preflight: %s", async (scenario) => {
   const coordinatorDir = join(root, "queue");
   const queue = createFileCoordinator(coordinatorDir, { limit: 1, pollMs: 5 });
   const other = { id: "render", videoPath, workDir: join(root, "render") };
@@ -74,6 +74,17 @@ it("Limpeza enfileira FFmpeg do áudio e índice atrás de render de outro proje
       expect((await queue.queue!()).map(entry => entry.stage).sort()).toEqual(["audio-proxy", "indexing"]);
     });
     expect(started).toEqual(["render"]);
+    if (scenario === "fechamento") {
+      let closed = false;
+      const closing = app.close().then(() => { closed = true; });
+      await waitFor(() => expect(closed).toBe(true));
+      await closing;
+      expect(started).toEqual(["render"]);
+      expect(await queue.queue!()).toEqual([]);
+      expect(await queue.holders!()).toMatchObject([{ stage: "rendering", projectId: other.id }]);
+      app = undefined;
+      return;
+    }
 
     releaseRender.resolve();
     await waitFor(async () => {
@@ -198,5 +209,27 @@ it("cancelar o encode ativo só libera a vaga quando o subprocesso sai", async (
     ctrl.abort();
     stopped.resolve();
     await Promise.all([encode, render]);
+  }
+});
+
+it("cancelar antes de adquirir a vaga retorna false sem disparar o encoder", async () => {
+  const queue = createFileCoordinator(join(root, "queue"), { limit: 1, pollMs: 5 });
+  const ctrl = new AbortController();
+  const stopRender = deferred();
+  const render = queue.withSlot({ stage: "rendering" }, () => stopRender.promise);
+  const executor = { run: vi.fn(async () => ok) };
+  let encode: Promise<boolean> | undefined;
+  try {
+    await waitFor(async () => expect(await queue.holders!()).toMatchObject([{ stage: "rendering" }]));
+    encode = ensureAudioProxy({ id: "proxy", videoPath, workDir: root, signal: ctrl.signal }, executor, queue);
+    await waitFor(async () => expect(await queue.queue!()).toMatchObject([{ stage: "audio-proxy" }]));
+    ctrl.abort();
+    await expect(encode).resolves.toBe(false);
+    expect(executor.run).not.toHaveBeenCalled();
+    expect(await queue.queue!()).toEqual([]);
+  } finally {
+    ctrl.abort();
+    stopRender.resolve();
+    await Promise.all([render, encode]);
   }
 });

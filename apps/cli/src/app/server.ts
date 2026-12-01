@@ -806,7 +806,6 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
   const replan = cleanup.replan;
 
   let audioReady = false;
-  let audioProxy: Promise<boolean> | undefined;
   let ingestInFlight = false;
   let ingestFlight: Promise<void> | undefined;
 
@@ -824,8 +823,9 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
       worker: instrumentSpeechWorker(speech.worker, metrics),
       coordinator: instrumentCoordinator(speech.coordinator, metrics),
     } : undefined;
+    const coordinator = instrumentCoordinator(opts.coordinator, metrics);
     ingestInFlight = true;
-    audioProxy = ensureAudioProxy(pipelineJob, exec, opts.coordinator).then((ok) => { audioReady = ok; return ok; }, () => false);
+    const audioProxy = ensureAudioProxy(pipelineJob, ingestExec, coordinator).then((ok) => { audioReady = ok; return ok; }, () => false);
     try {
       await metrics.tracer.run("preflight", () => preflight(pipelineJob, ingestExec));
       if (multipleAudioTracks && !await audioProxy) {
@@ -839,7 +839,7 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
         metrics.tracer,
         ingestSpeech,
         ingestAbort.signal,
-        { requireSpeech: true, coordinator: instrumentCoordinator(opts.coordinator, metrics) },
+        { requireSpeech: true, coordinator },
       );
       if (ingestResult.warning) store.setWarning(job.id, ingestResult.warning);
       if (store.get(job.id)?.stage === "cancelled") return;
@@ -850,6 +850,7 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
       ingestInFlight = false;
       const stage = store.get(job.id)?.stage;
       metrics.emit("ingest-result", { stage, category: stage === "cancelled" ? "cancelled" : stage === "error" ? "error" : "ok" });
+      await audioProxy;
       await closeJournal(metrics);
     }
   }
@@ -936,7 +937,7 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
     if (closing) return closing;
     const runtimeClosed = runtime.close();
     closing = (async () => {
-      const results = await Promise.allSettled([runtimeClosed, ingestFlight, audioProxy]);
+      const results = await Promise.allSettled([runtimeClosed, ingestFlight]);
       while (traceWork.size) await Promise.allSettled(traceWork);
       await Promise.all([...journals].map(closeJournal));
       const failure = results.find(result => result.status === "rejected");

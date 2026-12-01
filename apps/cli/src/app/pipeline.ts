@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { detectSilence } from "@decupa/acoustics";
 import type { FileCoordinator } from "@decupa/coordinator";
 import { readTimecode, selectFrameRate } from "@decupa/media";
-import { CancelledError } from "@decupa/queue";
+import { CancelledError, isCancelledError } from "@decupa/queue";
 import { createTracer, type Tracer } from "@decupa/trace";
 import { DEFAULT_LANGUAGE, DEFAULT_MODEL, transcribe, type TranscribeDeps } from "@decupa/transcript";
 
@@ -231,6 +231,7 @@ export const audioProxyPath = (job: PipelineJob) => join(job.workDir, "playback.
 export async function ensureAudioProxy(job: PipelineJob, exec: Executor, coordinator?: FileCoordinator): Promise<boolean> {
   const out = audioProxyPath(job);
   if (await stat(out).then((s) => s.size > 0, () => false)) return true;
+  if (job.signal?.aborted) return false;
   const tmp = join(job.workDir, `playback.${process.pid}.tmp.m4a`);
   const made = await runHeavy(coordinator, {
     stage: "audio-proxy",
@@ -244,8 +245,11 @@ export async function ensureAudioProxy(job: PipelineJob, exec: Executor, coordin
       ],
       signal: job.signal,
     }),
+  }).catch(error => {
+    if (!isCancelledError(error)) throw error;
+    return null;
   });
-  if (made.code !== 0 || !(await stat(tmp).then((s) => s.size > 0, () => false)) || job.signal?.aborted) {
+  if (!made || made.code !== 0 || !(await stat(tmp).then((s) => s.size > 0, () => false))) {
     await unlink(tmp).catch(() => {});
     return false;
   }
