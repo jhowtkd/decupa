@@ -1,0 +1,68 @@
+name: resolve-windows
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/resolve-windows.yml'
+      - 'scripts/davinci-janela.html'
+      - 'scripts/davinci-sidecar*.py'
+      - 'scripts/davinci_windows.py'
+      - 'scripts/resolve-windows/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/resolve-windows.yml'
+      - 'scripts/davinci-janela.html'
+      - 'scripts/davinci-sidecar*.py'
+      - 'scripts/davinci_windows.py'
+      - 'scripts/resolve-windows/**'
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: instalar o compilador fixado
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'innosetup.exe'
+          $inno = Join-Path $env:RUNNER_TEMP 'inno'
+          Invoke-WebRequest -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' -OutFile $installer
+          if ((Get-FileHash $installer).Hash -ne '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0') {
+            throw 'SHA-256 inesperado no Inno Setup.'
+          }
+          $setup = Start-Process $installer -ArgumentList '/CURRENTUSER', '/PORTABLE=1', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/DIR="{0}"' -f $inno) -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Falha no Inno Setup: $($setup.ExitCode)" }
+          "ISCC=$inno\ISCC.exe" >> $env:GITHUB_ENV
+      - name: compilar os instaladores
+        shell: pwsh
+        run: |
+          ./scripts/resolve-windows/build.ps1 -Compiler $env:ISCC -Version 0.0.1 -OutputDir "$env:RUNNER_TEMP\anterior"
+          ./scripts/resolve-windows/build.ps1 -Compiler $env:ISCC
+      - name: testar instalação e execução com Resolve simulado
+        shell: pwsh
+        run: |
+          'lupa==2.6 --hash=sha256:b1335a5835b0a25ebdbc75cf0bda195e54d133e4d994877ef025e218c2e59db9' | Set-Content "$env:RUNNER_TEMP\resolve-requirements.txt"
+          python -m pip install --only-binary=:all: --require-hashes -r "$env:RUNNER_TEMP\resolve-requirements.txt"
+          python scripts/resolve-windows/check.py "$env:RUNNER_TEMP\anterior\Decupa-Resolve-Windows-x64.exe" 'dist\resolve-windows\Decupa-Resolve-Windows-x64.exe'
+      - name: registrar assinatura e hash
+        shell: pwsh
+        run: |
+          $file = 'dist\resolve-windows\Decupa-Resolve-Windows-x64.exe'
+          $signature = (Get-AuthenticodeSignature $file).Status
+          if ($signature -ne 'NotSigned') { throw "Estado de assinatura inesperado: $signature" }
+          $hash = (Get-FileHash $file).Hash
+          "Artefato **decupa-resolve-windows-x64**, sem assinatura Authenticode. SHA-256: $hash." >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: decupa-resolve-windows-x64
+          path: dist/resolve-windows/Decupa-Resolve-Windows-x64.exe
+          if-no-files-found: error
+          retention-days: 14

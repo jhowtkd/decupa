@@ -1,4 +1,4 @@
-"""Sidecar do Decupa para o DaVinci Resolve. Roda no Mac, fora do Resolve.
+"""Sidecar do Decupa para o DaVinci Resolve. Roda fora do Resolve.
 
 Workspace > Scripts > Decupa, no Resolve, abre a janela do Decupa com as mídias
 do Media Pool. Na janela a pessoa pede os cortes, vê o que fica e o que sai e
@@ -14,7 +14,6 @@ cada revisão daquele projeto com aprovação final.
 macOS; `--remover` desfaz.
 """
 import csv
-import fcntl
 import hashlib
 import io
 import json
@@ -40,15 +39,23 @@ from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
 
-CONFIG = Path.home() / '.config' / 'decupa' / 'resolve.json'
+WINDOWS = sys.platform == 'win32'
+TOOL_OPTIONS = {'creationflags': subprocess.CREATE_NO_WINDOW} if WINDOWS else {}
+if WINDOWS:
+    import davinci_windows as win
+else:
+    import fcntl
+
+CONFIG = (Path(os.environ['LOCALAPPDATA']) / 'Decupa Resolve' if WINDOWS else Path.home() / '.config' / 'decupa') / 'resolve.json'
 CONFIG_HELP = (
+    'Conecte pela janela do Decupa.' if WINDOWS else
     f'Conecte pela janela do Decupa, ou crie o arquivo {CONFIG} com {{"url": "https://endereco-do-decupa", "nome": "Seu nome", "senha": "..."}} '
     'e proteja-o com chmod 600. "nome" é o mesmo do login no Decupa; "senha" só é necessária se o servidor '
     'pedir login; "projeto" (id), opcional, põe no menu do Resolve os cortes aprovados daquele projeto.'
 )
-# shortcut: pasta de scripts do Resolve no macOS; outros sistemas quando houver quem use.
 # Em Utility o item aparece no primeiro nível de Workspace > Scripts em qualquer página do Resolve.
-SCRIPTS = Path.home() / 'Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility'
+SCRIPTS = (Path(os.environ['APPDATA']) / 'Blackmagic Design/DaVinci Resolve/Support' if WINDOWS else
+           Path.home() / 'Library/Application Support/Blackmagic Design/DaVinci Resolve') / 'Fusion/Scripts/Utility'
 POLL_SECONDS = 10
 # A ponte com o Resolve gratuito: o Lua grava CSVs aqui (ExportMetadata) e lê daqui arquivos .lua (loadfile).
 BRIDGE = CONFIG.parent / 'ponte'
@@ -79,7 +86,7 @@ def rate(value):
 
 
 def safe_url(url):
-    """Endereço que pode levar a senha: https, ou http só dentro deste Mac."""
+    """Endereço que pode levar a senha: https, ou http só neste computador."""
     return re.fullmatch(r'https://[^\s"\\]+|http://(127\.0\.0\.1|localhost)(:\d+)?(/[^\s"\\]*)?', url)
 
 
@@ -88,7 +95,10 @@ def read_config(path=CONFIG):
     config = json.loads(path.read_text())
     require(isinstance(config, dict) and safe_url(str(config.get('url', ''))), CONFIG_HELP)
     # A senha fica em texto puro: recuse arquivo legível por outros usuários.
-    require(not config.get('senha') or path.stat().st_mode & 0o077 == 0, f'Proteja a senha: chmod 600 "{path}"')
+    if WINDOWS:
+        require(not config.get('senha'), 'Remova a senha em texto puro e conecte pela janela do Decupa.')
+    else:
+        require(not config.get('senha') or path.stat().st_mode & 0o077 == 0, f'Proteja a senha: chmod 600 "{path}"')
     return config
 
 
@@ -102,6 +112,8 @@ def write_private(path, data):
 
 def keychain_get(url):
     """Senha guardada nas Chaves do macOS para este endereço; None se não houver."""
+    if WINDOWS:
+        return win.password(CONFIG.parent, url)
     done = subprocess.run(['security', 'find-generic-password', '-s', 'Decupa', '-a', url, '-w'], capture_output=True, text=True)
     try:
         return bytes.fromhex(done.stdout.strip()).decode() if done.returncode == 0 else None
@@ -110,6 +122,9 @@ def keychain_get(url):
 
 
 def keychain_set(url, password):
+    if WINDOWS:
+        win.password(CONFIG.parent, url, password)
+        return
     # Em hexadecimal: o comando `security` devolve acentos de outro jeito e se perde com aspas (medido em 2026-11-25).
     # Pela entrada padrão, e não como argumento: argumentos de comando ficam visíveis a outros usuários do Mac.
     done = subprocess.run(['security', '-i'], input=f'add-generic-password -U -s Decupa -a "{url}" -w {password.encode().hex()}\n',
@@ -256,6 +271,12 @@ if not project then error('Decupa: abra um projeto no Resolve antes de aplicar.'
 local pool = project:GetMediaPool()
 
 local byName = {}
+local function path_key(path)
+  if plan.windows and path then
+    return (path:gsub('\\', '/'):gsub('^%a:', string.upper))
+  end
+  return path
+end
 local function scan(folder)
   for _, clip in ipairs(folder:GetClipList() or {}) do
     local name = clip:GetClipProperty('File Name')
@@ -275,7 +296,7 @@ for _, name in ipairs(plan.sources) do
     for path, clip in pairs(byName[alias] or {}) do
       found[#found + 1] = clip
       -- Com o arquivo exato informado, a mesma mídia importada duas vezes não é ambiguidade.
-      if plan.paths[name] and plan.paths[name][path] then exact = clip end
+      if plan.paths[name] and plan.paths[name][path_key(path)] then exact = clip end
     end
   end
   items[name] = exact or found[1]
@@ -340,7 +361,8 @@ print('Decupa: timeline "' .. plan.name .. '" criada: ' .. #plan.clips .. ' clip
 
 
 def lua_script(plan):
-    return LUA_TEMPLATE.replace('__PLAN__', lua(plan))
+    script = LUA_TEMPLATE.replace('__PLAN__', lua(plan))
+    return script.replace('\nlocal project =', '\n' + WIN_RESOLVE + 'local project =', 1) if WINDOWS else script
 
 
 def followed(config, projects):
@@ -365,7 +387,8 @@ def sync(config, call, folder):
             script = lua_script(build_plan(project))
             # Revisões anteriores do mesmo projeto saem do menu; só arquivos que o sidecar gerou.
             for old in folder.iterdir():
-                if old.name.startswith(stem + ' r') and re.fullmatch(r'\d+\.lua', old.name[len(stem) + 2:]):
+                if (old.name.startswith(stem + ' r') and re.fullmatch(r'\d+\.lua', old.name[len(stem) + 2:])
+                        and (not WINDOWS or win.owns(old, LUA_TEMPLATE.partition('\n')[0]))):
                     old.unlink()
             # Grava inteiro e renomeia: o Resolve nunca lista um script pela metade.
             partial = target.with_suffix('.tmp')
@@ -381,6 +404,7 @@ DECUPA_LUA = r'''-- Instalado pelo sidecar do Decupa. Abre a janela do Decupa co
 -- (sem seleção, as da pasta aberta) e fica à espera do pedido de aplicar os cortes.
 -- O Resolve gratuito não tem rede nem janela própria: os recados saem no nome de um CSV e entram por loadfile.
 -- Só cria timeline nova, e só quando a janela pede; nunca altera as existentes nem salva o projeto.
+__HOST__
 local project = resolve:GetProjectManager():GetCurrentProject()
 if not project then error('Decupa: abra um projeto no Resolve.', 0) end
 local pool = project:GetMediaPool()
@@ -397,22 +421,24 @@ if #clips == 0 then clips = media(pool:GetCurrentFolder():GetClipList()) end
 if #clips == 0 then error('Decupa: não há mídias na pasta aberta do Media Pool.', 0) end
 local name, session = project:GetName(), os.time()
 local base = __BRIDGE__ .. '/' .. session .. ' '
+local load_base = __LOAD_BRIDGE__ .. '/' .. session .. ' '
 local function say(text)
-  text = text:gsub('[%c/\\:]', '_')
+  text = text:gsub(__INVALID_NAME__, '_')
   -- Corta sem partir um caractere acentuado ao meio: o nome do arquivo precisa ser UTF-8 válido.
   if #text > 150 then text = text:sub(1, 150):gsub('[\192-\255][\128-\191]*$', '') end
   return pool:ExportMetadata(base .. text .. '.csv', clips)
 end
-if not say('abrir ' .. name) then error('Decupa: o Decupa não está rodando neste Mac. Abra-o e tente de novo.', 0) end
+if not say('abrir ' .. name) then error(__START_ERROR__, 0) end
 print('Decupa: janela aberta. Este script fica à espera dos cortes; pode continuar editando.')
 local started, turn = os.time(), 1
 -- shortcut: a espera dura 12 h; depois disso é preciso abrir o Decupa de novo pelo menu.
 while os.time() - started < 12 * 3600 do
   bmd.wait(1)
+__CHECK_HELPER__
   -- Um clique mais novo no menu assume a janela: esta espera termina.
-  local newest = loadfile(__BRIDGE__ .. '/atual.lua')
+  local newest = loadfile(__LOAD_BRIDGE__ .. '/atual.lua')
   if newest and newest() > session then break end
-  local apply = loadfile(base .. 'aplicar ' .. turn .. '.lua')
+  local apply = loadfile(load_base .. 'aplicar ' .. turn .. '.lua')
   if apply then
     say('recebido ' .. turn)
     local current = resolve:GetProjectManager():GetCurrentProject()
@@ -424,14 +450,42 @@ while os.time() - started < 12 * 3600 do
 end
 '''
 
+WIN_RESOLVE = """if (not resolve or type(resolve) == 'boolean') and type(Resolve) == 'function' then resolve = Resolve() end
+if not resolve or type(resolve) == 'boolean' then
+  error('Decupa: esta edição ou versão não oferece a API do Resolve neste menu. Use o Resolve Studio.', 0)
+end
+"""
+WIN_START_ERROR = 'Decupa: abra Decupa para Resolve pelo menu Iniciar. Se já estiver aberto, confira o registro do Decupa.'
+
+
+def menu_script(bridge):
+    root = lua(bridge.as_posix() if WINDOWS else str(bridge))
+    loader = win.lua_file_path(bridge) if WINDOWS else root
+    active = f"{loader} .. '/ativo.lua'"
+    host = WIN_RESOLVE + f"""if type(loadfile) ~= 'function' then
+  error('Decupa: esta edição ou versão não permite carregar os cortes com loadfile. Use o Resolve Studio.', 0)
+end
+local alive = loadfile({active})
+if not alive then error({lua(WIN_START_ERROR)}, 0) end
+local instance = alive()""" if WINDOWS else ''
+    check = f'  local active = loadfile({active})\n  if not active or active() ~= instance then break end' if WINDOWS else ''
+    parts = {
+        '__HOST__': host, '__BRIDGE__': root, '__LOAD_BRIDGE__': loader, '__CHECK_HELPER__': check,
+        '__INVALID_NAME__': lua(r'[%c/\:<>"|?*]' if WINDOWS else r'[%c/\:]'),
+        '__START_ERROR__': lua(WIN_START_ERROR if WINDOWS else
+                               'Decupa: o Decupa não está rodando neste Mac. Abra-o e tente de novo.'),
+    }
+    return re.sub(r'__[A-Z_]+__', lambda match: parts[match[0]], DECUPA_LUA)
+
 
 def requested_files(text):
     """Arquivos de mídia de um pedido (CSV de metadados do Resolve). Timelines vêm sem pasta e ficam de fora."""
     rows = csv.DictReader(io.StringIO(text))
     # O Resolve grava o mesmo caminho com os acentos em formas diferentes (NFC/NFD): uma forma só, para não repetir a mídia.
-    paths = [Path(unicodedata.normalize('NFC', r['Clip Directory'])) / unicodedata.normalize('NFC', r['File Name'])
+    paths = [str(Path(r['Clip Directory']) / r['File Name']) if WINDOWS else
+             str(Path(unicodedata.normalize('NFC', r['Clip Directory'])) / unicodedata.normalize('NFC', r['File Name']))
              for r in rows if r.get('Clip Directory') and r.get('File Name')]
-    files = [f for f in dict.fromkeys(paths) if f.suffix.lower() in MEDIA]
+    files = [p for p in map(Path, dict.fromkeys(paths)) if p.suffix.lower() in MEDIA]
     missing = [f.name for f in files if not f.is_file()]
     require(not missing, 'Não encontrei no disco: ' + ', '.join(missing) + '. O disco está conectado?')
     return files
@@ -472,14 +526,15 @@ def matching_paths(project, files, hashes):
         if name in local:
             return {}
         for path in files:
-            if path.name != name:
+            if unicodedata.normalize('NFC', path.name) != name:
                 continue
-            if path not in hashes:
+            key = str(path) if WINDOWS else path
+            if key not in hashes:
                 try:
-                    hashes[path] = sha256_of(path)
+                    hashes[key] = sha256_of(path)
                 except OSError:
-                    hashes[path] = None
-            original = hashes[path]
+                    hashes[key] = None
+            original = hashes[key]
             if original and (original == digest or sent.get(original) == digest):
                 local[name] = path
                 break
@@ -490,6 +545,9 @@ def matching_paths(project, files, hashes):
 
 def tool(name):
     # Iniciado fora do terminal, o sidecar não herda o PATH do Homebrew.
+    if WINDOWS:
+        return next((str(binary) for entry in os.get_exec_path() if Path(entry).is_absolute()
+                     and (binary := Path(entry) / (name + '.exe')).is_file()), None)
     return shutil.which(name) or shutil.which(name, path='/opt/homebrew/bin:/usr/local/bin')
 
 
@@ -497,7 +555,7 @@ def video_facts(path):
     """Resolução, taxa, quadros e duração do vídeo; None quando o arquivo não informa tudo isso."""
     out = subprocess.run([tool('ffprobe'), '-v', 'error', '-select_streams', 'v:0', '-show_entries',
                           'stream=width,height,r_frame_rate,nb_frames,duration', '-of', 'json', str(path)],
-                         capture_output=True, text=True).stdout
+                         capture_output=True, text=True, **TOOL_OPTIONS).stdout
     try:
         stream = json.loads(out)['streams'][0]
         return {'size': sorted((int(stream['width']), int(stream['height']))), 'rate': Fraction(stream['r_frame_rate']),
@@ -521,10 +579,11 @@ def light_copy(path, folder):
     if path.stat().st_size * 8 / facts['seconds'] < 2 * target:
         return None  # já é leve: recodificar não compensa
     light = folder / (path.stem + '.leve.mp4')
-    # shortcut: h264_videotoolbox é o codificador de hardware do macOS; trocar junto com SCRIPTS em outro sistema.
     done = subprocess.run([tool('ffmpeg'), '-nostdin', '-v', 'error', '-y', '-i', str(path), '-map', '0:v:0', '-map', '0:a?',
-                           '-c:v', 'h264_videotoolbox', '-b:v', str(target), '-pix_fmt', 'yuv420p', '-fps_mode', 'passthrough',
-                           '-c:a', 'aac', '-b:a', '128k', '-map_metadata', '0', '-movflags', '+faststart', str(light)])
+                           '-c:v', 'libx264' if WINDOWS else 'h264_videotoolbox', '-b:v', str(target),
+                           '-pix_fmt', 'yuv420p', '-fps_mode', 'passthrough',
+                           '-c:a', 'aac', '-b:a', '128k', '-map_metadata', '0', '-movflags', '+faststart', str(light)],
+                          **TOOL_OPTIONS)
     result = video_facts(light) if done.returncode == 0 else None
     # Qualquer diferença de quadros deslocaria os cortes no Resolve: nesse caso vai o original.
     if (not result or (result['size'], result['rate'], result['frames']) != (facts['size'], facts['rate'], facts['frames'])
@@ -587,7 +646,7 @@ def media_seconds(path):
     if not tool('ffprobe'):
         return None
     out = subprocess.run([tool('ffprobe'), '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', str(path)],
-                         capture_output=True, text=True).stdout
+                         capture_output=True, text=True, **TOOL_OPTIONS).stdout
     try:
         return float(out)
     except ValueError:
@@ -599,7 +658,8 @@ def thumbnail(path):
     if path.suffix.lower() in AUDIO or not tool('ffmpeg'):
         return None
     return subprocess.run([tool('ffmpeg'), '-nostdin', '-v', 'error', '-ss', '1', '-i', str(path), '-frames:v', '1',
-                           '-vf', 'scale=-2:120', '-f', 'image2pipe', '-c:v', 'mjpeg', '-'], capture_output=True).stdout or None
+                           '-vf', 'scale=-2:120', '-f', 'image2pipe', '-c:v', 'mjpeg', '-'],
+                          capture_output=True, **TOOL_OPTIONS).stdout or None
 
 
 def cut_view(project):
@@ -692,7 +752,7 @@ class Desk:
         """Um clique em Workspace > Scripts > Decupa: começa a sessão com as mídias que o Resolve listou."""
         session, _, name = request.stem.split(' ', 2)
         for old in self.bridge.iterdir():
-            if not old.name.startswith(session + ' '):
+            if not old.name.startswith(session + ' ') and (not WINDOWS or old.name not in ('ativo.lua', 'atual.lua')):
                 old.unlink()  # sobra de sessões anteriores
         # "abrindo" desde já: a janela não pode mostrar a lista antes de as mídias serem lidas.
         self.s = s = {'fase': 'abrindo', 'sessao': session, 'projeto': name, 'turno': 0, 'miniaturas': {}}
@@ -701,7 +761,10 @@ class Desk:
             # Avisa os scripts de cliques anteriores, ainda à espera no Resolve, de que podem encerrar.
             partial = self.bridge / 'atual.tmp'
             partial.write_text(f'return {int(session)}')
-            partial.replace(self.bridge / 'atual.lua')
+            if WINDOWS:
+                win.replace(partial, self.bridge / 'atual.lua')
+            else:
+                partial.replace(self.bridge / 'atual.lua')
             s['arquivos'] = requested_files(request.read_text(encoding='utf-16'))
             require(s['arquivos'], 'A pasta aberta no Media Pool não tem vídeo nem áudio. Selecione as mídias e abra o Decupa de novo.')
             s['midias'] = [{'nome': f.name, 'segundos': media_seconds(f)} for f in s['arquivos']]
@@ -798,12 +861,16 @@ class Desk:
         else:
             # Só as mídias enviadas nesta decupagem; nome repetido sem envio que desempate fica sem caminho e o Lua recusa.
             chosen = s.get('enviados') or s['arquivos']
-            local = {f.name: f for f in chosen if [g.name for g in chosen].count(f.name) == 1}
+            names = [unicodedata.normalize('NFC', f.name) for f in chosen]
+            local = {name: f for name, f in zip(names, chosen) if names.count(name) == 1}
         plan = build_plan(project)
-        if resumed:
+        if resumed or WINDOWS:
             plan['requirePaths'] = True
-        plan['paths'] = {name: {unicodedata.normalize(form, str(local[key])): True for form in ('NFC', 'NFD')}
-                         for name in plan['sources'] for key in [unicodedata.normalize('NFC', name)] if key in local}
+        if WINDOWS:
+            plan['windows'] = True
+        plan['paths'] = {name: {path: True for path in (
+            (win.path_key(local[key]),) if WINDOWS else tuple(unicodedata.normalize(form, str(local[key])) for form in ('NFC', 'NFD')))}
+            for name in plan['sources'] for key in [unicodedata.normalize('NFC', name)] if key in local}
         s['turno'] += 1
         target = self.bridge / f'{s["sessao"]} aplicar {s["turno"]}.lua'
         partial = target.with_suffix('.tmp')
@@ -845,7 +912,7 @@ class Desk:
 
 
 def window_server(desk, saved=WINDOW):
-    """Servidor local da janela. Só atende este Mac, e só quem conhece o token do endereço."""
+    """Servidor local da janela. Só atende neste computador, e só com o token do endereço."""
     port = 0
     try:
         address = json.loads(saved.read_text())
@@ -898,6 +965,12 @@ def window_server(desk, saved=WINDOW):
 
 
 def show_window(url):
+    if WINDOWS:
+        try:
+            os.startfile(url)
+        except OSError:
+            notify('Não consegui abrir o navegador padrão. Confira os aplicativos padrão do Windows.')
+        return
     # Janela própria, sem barra de navegador, quando há Chrome; senão, o navegador padrão.
     chrome = Path('/Applications/Google Chrome.app')
     subprocess.run(['open', '-na', str(chrome), '--args', f'--app={url}'] if chrome.exists() else ['open', url], check=False)
@@ -905,6 +978,8 @@ def show_window(url):
 
 def notify(message):
     print(message, flush=True)
+    if WINDOWS:
+        return
     try:
         subprocess.run(['osascript', '-e', 'on run a', '-e', 'display notification (item 1 of a) with title "Decupa"',
                         '-e', 'end run', message], check=False)
@@ -956,25 +1031,27 @@ def autostart(on):
     subprocess.run(['launchctl', 'bootstrap', domain, str(AGENT)], check=True)
 
 
-def main():
+def main(stopped=lambda: False):
     try:
         config = load_config()
-        # Duas cópias disputariam a mesma ponte com o Resolve: a segunda sai.
-        LOCK.parent.mkdir(parents=True, exist_ok=True)
-        lock = LOCK.open('a+')
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            print('O Decupa já está rodando neste Mac.')
-            return 0
-        lock.truncate(0)
-        lock.write(str(os.getpid()))
-        lock.flush()
-        require(SCRIPTS.parent.is_dir(), f'Pasta de scripts do Resolve não encontrada: {SCRIPTS.parent}')
-        SCRIPTS.mkdir(exist_ok=True)
-        (SCRIPTS.parent / 'Edit' / 'Decupa.lua').unlink(missing_ok=True)  # onde o item ficava antes: só aparecia na página Edit
-        BRIDGE.mkdir(parents=True, exist_ok=True)
-        (SCRIPTS / 'Decupa.lua').write_text(DECUPA_LUA.replace('__BRIDGE__', lua(str(BRIDGE))), encoding='utf-8')
+        if WINDOWS:
+            require((SCRIPTS / 'Decupa.lua').is_file(), 'Reinstale o Decupa para registrar o script no Resolve.')
+        else:
+            LOCK.parent.mkdir(parents=True, exist_ok=True)
+            lock = LOCK.open('a+')
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                print('O Decupa já está rodando neste Mac.')
+                return 0
+            lock.truncate(0)
+            lock.write(str(os.getpid()))
+            lock.flush()
+            require(SCRIPTS.parent.is_dir(), f'Pasta de scripts do Resolve não encontrada: {SCRIPTS.parent}')
+            SCRIPTS.mkdir(exist_ok=True)
+            (SCRIPTS.parent / 'Edit' / 'Decupa.lua').unlink(missing_ok=True)  # onde o item ficava antes: só aparecia na página Edit
+            BRIDGE.mkdir(parents=True, exist_ok=True)
+            (SCRIPTS / 'Decupa.lua').write_text(menu_script(BRIDGE), encoding='utf-8')
     except Exception as exc:
         print(exc, file=sys.stderr)
         return 1
@@ -985,9 +1062,13 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     last, polled, pinned = None, 0, ''
     print('Decupa pronto. No Resolve: Workspace > Scripts > Decupa. Ctrl+C encerra.', flush=True)
+    if WINDOWS:
+        active = BRIDGE / 'ativo.tmp'
+        active.write_text('return ' + lua(secrets.token_hex(16)), encoding='ascii')
+        win.replace(active, BRIDGE / 'ativo.lua')
     if not config:
         desk.show()  # primeira vez: a janela abre na tela de conexão
-    while True:
+    while not stopped():
         failure = ''
         try:
             desk.tick()
@@ -1004,10 +1085,35 @@ def main():
             print(status or 'Conexão normalizada.', file=sys.stderr, flush=True)
         last = status
         time.sleep(1)
+    server.shutdown()
+    server.server_close()
+    return 0
 
 
 if __name__ == '__main__':
     try:
+        if WINDOWS:
+            LOG.parent.mkdir(parents=True, exist_ok=True)
+            with LOG.open('a', encoding='utf-8', buffering=1) as log:
+                sys.stdout = sys.stderr = log
+                try:
+                    if sys.argv[1:2] in (['--instalar'], ['--remover']):
+                        install = sys.argv[1] == '--instalar'
+                        if install:
+                            BRIDGE.mkdir(parents=True, exist_ok=True)
+                        win.register(SCRIPTS, DECUPA_LUA.partition('\n')[0], LUA_TEMPLATE.partition('\n')[0],
+                                     (Path(sys.argv[2]), menu_script(BRIDGE)) if install else None)
+                    else:
+                        with win.session() as stopped:
+                            if stopped is not None:
+                                try:
+                                    sys.exit(main(stopped))
+                                finally:
+                                    win.replace(BRIDGE / 'ativo.lua')
+                except Exception as exc:
+                    print(exc)
+                    sys.exit(1)
+            sys.exit(0)
         if sys.argv[1:] in (['--instalar'], ['--remover']):
             autostart(sys.argv[1] == '--instalar')
             print(f'App instalado em {APP}: abre sozinho ao ligar o Mac. Registro em {LOG}.' if sys.argv[1] == '--instalar' else 'App do Decupa removido.')

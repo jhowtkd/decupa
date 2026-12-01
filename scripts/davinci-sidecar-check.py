@@ -436,7 +436,7 @@ class Checks(unittest.TestCase):
         self.assertIsNone(s.light_copy(self.folder / 'som.wav', self.folder))
 
     def test_decupa_script_has_the_bridge_path_as_a_lua_string(self):
-        script = s.DECUPA_LUA.replace('__BRIDGE__', s.lua('/Users/a "b"/ponte'))
+        script = s.menu_script(Path('/Users/a "b"/ponte'))
         self.assertIn('local base = "/Users/a \\"b\\"/ponte" .. \'/\' .. session', script)
         self.assertNotIn('__BRIDGE__', script)
 

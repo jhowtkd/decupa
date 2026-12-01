@@ -5,8 +5,10 @@ A cada PR e push em `main`, a suíte básica ([ci-suite.yml](../.github/workflow
 lint, typecheck, smoke, a suíte JavaScript/TypeScript completa e os testes
 Python com mocks) roda só em Linux, no [ci.yml](../.github/workflows/ci.yml):
 Ubuntu 24.04 no runner `boat` (Boat CI), mais o e2e no mesmo runner. Esse é o
-único workflow que verifica o código a cada commit. macOS e Windows não têm job
-de CI desde 03/11/2026 (ver [Verificação só em Linux](#verificação-só-em-linux-03112026)).
+único workflow que verifica o servidor a cada commit. A
+[integração Resolve para Windows](resolve-windows.md) tem um workflow separado
+para o instalador. Não há job de CI no macOS desde 03/11/2026
+(ver [Verificação só em Linux](#verificação-só-em-linux-03112026)).
 
 Os testes Python do render rodam no job Linux (dependem de `ps` e sinais
 POSIX). A certificação exige o job correspondente verde; configurar um job não
@@ -16,7 +18,7 @@ POSIX). A certificação exige o job correspondente verde; configurar um job nã
 | --- | --- | --- |
 | Linux / Ubuntu 24.04 | Alvo certificado do servidor VPS/Docker | Node 22 e FFmpeg do Ubuntu, mesma base do Dockerfile. A suíte ordinária inclui sincronismo AV, Drive/R2 e sidecars com mocks. Cada run registra as versões efetivas de Node, pnpm, Python, FFmpeg e ffprobe no log e no resumo do job. |
 | macOS | Sem verificação automática | Sem job de CI desde 03/11/2026: o Decupa roda em Linux. O aceite histórico do setup está no [guia](setup/GUIA.md#6-situação-por-plataforma). A fila de preparação falhou no SHA auditado; isso ficou sem diagnóstico de causa. |
-| Windows nativo | Não suportado | Fora do escopo desde 30/10/2026 e sem job de CI desde 03/11/2026. Para uso em máquina Windows, ver os limites no [guia de setup](setup/GUIA.md#6-situação-por-plataforma). |
+| Windows nativo | Servidor não suportado | O [CI do instalador Resolve](resolve-windows.md) não valida o servidor no Windows. Para o servidor, ver os limites no [guia de setup](setup/GUIA.md#6-situação-por-plataforma). |
 | WSL2 | Avaliação sem homologação própria | O job Linux não certifica integração de caminhos, Python ou Resolve com o host Windows. Ver os limites no [guia de setup](setup/GUIA.md#6-situação-por-plataforma). |
 
 O CI básico usa fixtures FFmpeg/lavfi e mocks de fala/visão, sem credenciais
