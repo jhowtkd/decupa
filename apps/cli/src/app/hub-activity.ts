@@ -2,6 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import { createFileCoordinator, type CoordinatorQueueEntry, type CoordinatorHolderEntry, type FileCoordinator } from "@decupa/coordinator";
+import { readCleanupArtifact } from "../condense/cleanup-artifacts.ts";
 import { activityView } from "./assembly/editor/progress.js";
 import { prepareNeedsConfirm } from "./assembly/editor/prepare-confirm.js";
 import { isPreparationActive } from "./assembly/preparation.ts";
@@ -76,7 +77,7 @@ export async function projectActivity(dir: string, id: string, kind: "assembly" 
   const heldStage = holder?.stage ? QUEUE_STAGES[holder.stage] ?? holder.stage : null;
   if (kind === "cleanup") {
     const source = JSON.parse(await readFile(join(dir, "source.json"), "utf8")) as { displayName?: string; path?: string };
-    const plan = await readFile(join(dir, "out", "condense_plan.json"), "utf8").then(raw => {
+    const plan = await readCleanupArtifact(join(dir, "out", "condense_plan.json"), path => readFile(path, "utf8")).then(raw => {
       const parsed = JSON.parse(raw) as { clips?: { start: number; end: number }[] };
       if (!parsed || !Array.isArray(parsed.clips)) throw new Error("plano de limpeza ilegível");
       return parsed.clips;
