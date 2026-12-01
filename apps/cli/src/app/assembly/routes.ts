@@ -82,6 +82,7 @@ export type AssemblyOperation = {
   sourceId?: string;
   progress?: string;
   error?: string;
+  failedPreviewRevision?: number;
 } | null;
 
 export type AssemblyDeps = FillerObserveDeps & {
@@ -1816,7 +1817,10 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
               });
             } catch (err) {
               if (stillCurrent(gen)) {
-                operation = { stage: "error", error: err instanceof Error ? err.message : String(err) };
+                operation = {
+                  stage: "error", failedPreviewRevision: baseRevision,
+                  error: err instanceof Error ? err.message : String(err),
+                };
               }
               throw err;
             }

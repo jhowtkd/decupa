@@ -1,7 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
 import { afterEach, expect, it, vi } from "vitest";
+import { refreshPreviewAction } from "./editor/contexto.js";
 import { installDom } from "./editor/fake-dom.test-helper.ts";
+import { activityView, mountActivity } from "./editor/progress.js";
+import type { AssemblyOperation } from "./routes.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -96,18 +99,105 @@ it("prévia agendada desiste quando a preparação passa a running", async () =>
 
 function callSandbox(currentRevision: number) {
   const sets: Array<[string, unknown]> = [];
-  let project: { revision: number } | undefined = { revision: currentRevision };
+  const values = new Map<string, unknown>([["project", { revision: currentRevision }]]);
   const state = {
-    get: (key: string) => key === "project" ? project : undefined,
+    get: (key: string) => values.get(key),
     set: (key: string, value: unknown) => {
       sets.push([key, value]);
-      if (key === "project") project = value as { revision: number };
+      values.set(key, value);
     },
   };
   const ui = { importing: false, busy: false, label: null as string | null, error: null as string | null, errorFromPoll: false, notice: null as string | null };
   const client = { call: vi.fn() };
   return { sets, state, ui, client };
 }
+
+async function previewSandbox() {
+  vi.useFakeTimers();
+  const document = installDom('<p id="status"></p>');
+  const box = callSandbox(2);
+  const activity = mountActivity({ statusEl: document.getElementById("status"), retry: vi.fn() });
+  const js = await pageJs();
+  const page = runInNewContext(
+    slice(js, "let previewTimer", "const OP_LABEL")
+    + slice(js, "function project()", "const client")
+    + slice(js, "async function call(", "const player")
+    + slice(js, "function maybeScheduleAutoPreview", "const poller")
+    + "\n;({ call, scheduleAutoPreview })",
+    { ...box, activityView, activity, setTimeout, clearTimeout },
+  ) as {
+    call: (path: string) => Promise<unknown>;
+    scheduleAutoPreview: () => void;
+  };
+  const failure = "mídia ausente: entrevista.mp4";
+  let project = {
+    revision: 2, previewRevision: 1, scenes: [{ id: "s" }],
+    blockedOutputRevisions: {} as Record<number, string>,
+  };
+  let operation: AssemblyOperation = { stage: "idle" };
+  const requests: number[] = [];
+  box.client.call.mockImplementation(async (path, opts) => {
+    if (path === "project") return { res: { ok: true, status: 200 }, body: { project, operation } };
+    expect(path).toBe("project/preview");
+    const { baseRevision } = JSON.parse(opts.body);
+    requests.push(baseRevision);
+    if (requests.length === 1) {
+      operation = { stage: "error", failedPreviewRevision: baseRevision, error: failure };
+      return { res: { ok: false, status: 500 }, body: { error: failure } };
+    }
+    project = { ...project, previewRevision: baseRevision };
+    operation = { stage: "ready" };
+    return { res: { ok: true, status: 200 }, body: { project, operation } };
+  });
+  box.state.set("project", project);
+  const retry = refreshPreviewAction({ state: box.state, api: page, onStale: page.scheduleAutoPreview });
+  return {
+    document, failure, page, requests, retry,
+    update: (changes: Partial<typeof project>) => { project = { ...project, ...changes }; },
+  };
+}
+
+it("mantém o erro da prévia e não repete o render em consultas da mesma revisão", async () => {
+  const { document, failure, page, requests } = await previewSandbox();
+  page.scheduleAutoPreview();
+  await vi.advanceTimersByTimeAsync(900);
+  for (let i = 0; i < 3; i += 1) {
+    await page.call("project");
+    expect(document.getElementById("status")?.dataset.tone).toBe("error");
+    expect(document.getElementById("activityError")?.textContent).toBe(failure);
+    await vi.advanceTimersByTimeAsync(900);
+    expect(requests).toEqual([2]);
+  }
+});
+
+it("permite uma nova tentativa manual da revisão que falhou", async () => {
+  const { document, page, requests, retry } = await previewSandbox();
+  page.scheduleAutoPreview();
+  await vi.advanceTimersByTimeAsync(900);
+  await retry();
+  await vi.advanceTimersByTimeAsync(900);
+  expect(requests).toEqual([2, 2]);
+  expect(document.getElementById("activityError")?.textContent).toBe("Nenhum erro informado");
+});
+
+it("agenda a prévia de uma revisão nova mesmo após a revisão anterior falhar", async () => {
+  const { document, page, requests, update } = await previewSandbox();
+  page.scheduleAutoPreview();
+  await vi.advanceTimersByTimeAsync(900);
+  update({ revision: 3 });
+  await page.call("project");
+  expect(document.getElementById("activityError")?.textContent).toBe("Nenhum erro informado");
+  await vi.advanceTimersByTimeAsync(900);
+  expect(requests).toEqual([2, 3]);
+});
+
+it("não agenda prévia de uma revisão que referencia apoio excluído", async () => {
+  const { page, requests, update } = await previewSandbox();
+  update({ blockedOutputRevisions: { 2: "apoio excluído na pista V2" } });
+  await page.call("project");
+  await vi.advanceTimersByTimeAsync(900);
+  expect(requests).toEqual([]);
+});
 
 it("resposta com revisão mais velha não sobrescreve o projeto", async () => {
   const js = await pageJs();

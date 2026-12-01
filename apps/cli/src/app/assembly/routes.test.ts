@@ -591,6 +591,24 @@ it("grava análise por arquivo e conserva a primeira se a segunda falha", async 
   expect(body.project.analyses[1]!.status).toBe("error");
 });
 
+it("a consulta do projeto conserva a falha de prévia com a revisão solicitada", async () => {
+  const { base } = await boot();
+  const { project } = await selectClip(base);
+  await unlink(project.assembly.sources[0]!.path);
+  const failed = await fetch(`${base}/project/preview`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ baseRevision: project.revision }),
+  });
+  expect(failed.status).toBe(500);
+  expect(await failed.json()).toMatchObject({ error: expect.stringContaining("mídia ausente") });
+  const snapshot = await fetch(`${base}/project`);
+  expect(await snapshot.json()).toMatchObject({
+    project: { revision: project.revision },
+    operation: { stage: "error", failedPreviewRevision: project.revision, error: expect.stringContaining("mídia ausente") },
+  });
+});
+
 it("duas prévias da mesma revisão usam pastas de trabalho distintas", async () => {
   const dir = await mkdtemp(join(tmpdir(), "assembly-routes-"));
   const clip = join(dir, "fala.mp4");

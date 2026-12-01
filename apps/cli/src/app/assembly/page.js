@@ -78,8 +78,12 @@ function project() {
 function renderStatus() {
   const previewBusy = previewInflight || previewPending;
   if (state.get("previewBusy") !== previewBusy) state.set("previewBusy", previewBusy);
+  const current = project();
+  const operation = state.get("operation");
   activity.render(activityView({
-    project: project(), operation: state.get("operation"), ui,
+    project: current, ui,
+    operation: operation?.failedPreviewRevision != null && operation.failedPreviewRevision !== current?.revision
+      ? null : operation,
     watched: state.get("watched"), coverage: state.get("watchCoverage"),
     previewInflight, previewPending,
   }));
@@ -273,7 +277,7 @@ function maybeScheduleAutoPreview(path) {
 
 function autoPreviewWanted(p, operation) {
   if (!p || !p.scenes.length || p.blockedOutputRevisions?.[p.revision]) return false;
-  if (p.previewRevision === p.revision) return false;
+  if (p.previewRevision === p.revision || operation?.failedPreviewRevision === p.revision) return false;
   if (p.preparation && p.preparation.status === "running") return false;
   return !(operation && (operation.stage === "preparing" || operation.stage === "rendering"));
 }
@@ -300,20 +304,15 @@ function scheduleAutoPreview() {
     const base = current.revision;
     previewInflight = true;
     renderStatus();
-    let ok = false;
     try {
       const result = await call("project/preview", {
         method: "POST",
         body: JSON.stringify({ baseRevision: base }),
-      });
-      ok = result.res.ok;
-    } catch {
+      }).catch(() => null);
+      if (!result?.res.ok) await call("project").catch(() => {});
     } finally {
       previewInflight = false;
       renderStatus();
-    }
-    if (!ok) {
-      await call("project").catch(() => {});
     }
     const latest = project();
     if (latest && latest.revision !== base
