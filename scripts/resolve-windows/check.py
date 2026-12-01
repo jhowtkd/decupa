@@ -2,6 +2,8 @@ import csv
 import hashlib
 import json
 import os
+import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,6 +29,7 @@ MENU = UTILITY / 'Decupa.lua'
 REVISION = UTILITY / 'Decupa - Teste r1.lua'
 UNRELATED = UTILITY / 'Decupa - Teste r2.lua'
 PROJECT = 'Entrevista São José'
+FIXTURE_PASSWORD = secrets.token_urlsafe(24) + ' ç'
 
 
 def run(path, *args, **kwargs):
@@ -62,10 +65,18 @@ class Server(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        assert self.path == '/login' and body['senha'] == 'Senha de teste ç'
-        self.reply({})
+        if self.path != '/login' or body.get('senha') != FIXTURE_PASSWORD:
+            self.send_error(401)
+            return
+        self.send_response(200)
+        self.send_header('Set-Cookie', 'sessao=fixture; Path=/')
+        self.end_headers()
+        self.wfile.write(b'{}')
 
     def do_GET(self):
+        if self.headers.get('Cookie') != 'sessao=fixture':
+            self.send_error(401)
+            return
         if self.path == '/api/projects':
             self.reply([{'id': 'p', 'nome': PROJECT, 'fluxo': 'montagem'}])
         elif self.path == '/projects/p/project':
@@ -223,16 +234,24 @@ def check(old, new, folder):
                 os.startfile(startup)
                 url = eventually(window, lambda candidate: api(candidate)['fase'] == 'configurar')
                 base = f'http://127.0.0.1:{fake_server.server_port}'
-                api(url, 'conectar', {'url': base, 'nome': 'Operador ç', 'senha': 'Senha de teste ç'})
+                account = {'url': base, 'nome': 'Operador ç', 'senha': FIXTURE_PASSWORD}
+                api(url, 'conectar', account)
                 config = (DATA / 'resolve.json').read_bytes()
                 assert b'senha' not in config and len(list(DATA.glob('*.dpapi'))) == 1
 
                 helper = APP / 'pythonw.exe'
                 check_profile(helper, folder)
+                assert run(APP / 'python.exe', '-c',
+                           'import ssl, urllib.request; assert urllib.request.HTTPSHandler and ssl.OPENSSL_VERSION') == 0
                 assert run(helper, '-B', str(APP / 'davinci-sidecar.py')) == 0
                 assert api(url)['conta']['nome'] == 'Operador ç'
                 exercise_menu(url, media, session=int(time.time()))
-                exercise_menu(url, media, wrong_path=True, session=int(time.time()) + 10)
+                locked = DATA / 'ponte' / '1 abrir pedido antigo.csv'
+                with locked.open('w') as pending:
+                    pending.write('fixture mantida aberta')
+                    pending.flush()
+                    exercise_menu(url, media, wrong_path=True, session=int(time.time()) + 10)
+                    assert locked.is_file()
                 media.write_bytes(b'outro arquivo com o mesmo nome')
                 try:
                     api(url, 'aplicar', {})
@@ -256,13 +275,22 @@ def check(old, new, folder):
                 assert (DATA / 'resolve.json').read_bytes() == config
                 os.startfile(startup)
                 url = eventually(window, lambda candidate: api(candidate)['conta']['nome'] == 'Operador ç')
+                media.write_bytes(b'fixture sem material real')
+                exercise_menu(url, media, session=int(time.time()) + 20)
+                assert run(new, *ARGS) == 0
+                next(DATA.glob('*.dpapi')).write_bytes(b'credencial de teste ilegivel')
+                shutil.rmtree(DATA / 'ponte')
+                os.startfile(startup)
+                url = eventually(window, lambda candidate: api(candidate)['fase'] == 'configurar')
+                eventually(lambda: (DATA / 'ponte' / 'ativo.lua').is_file(), bool)
+                api(url, 'conectar', account)
                 REVISION.write_bytes(b'-- Gerado pelo sidecar do Decupa. Cria uma timeline nova; nunca altera as existentes nem salva o projeto.\n')
                 assert run(next(APP.glob('unins*.exe')), *ARGS) == 0
                 eventually(APP.exists, lambda exists: not exists)
                 assert not MENU.exists() and not REVISION.exists() and UNRELATED.read_text() == '-- script alheio'
                 assert not list(PROGRAMS.rglob(SHORTCUT))
                 assert (DATA / 'resolve.json').read_bytes() == config
-                assert media.read_bytes() == b'outro arquivo com o mesmo nome'
+                assert media.read_bytes() == b'fixture sem material real'
             finally:
                 fake_server.shutdown()
     finally:

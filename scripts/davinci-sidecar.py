@@ -136,10 +136,14 @@ def load_config(path=CONFIG):
     """Configuração pronta para usar; None enquanto a pessoa não conectou pela janela."""
     try:
         config = read_config(path)
+        if not config.get('senha'):
+            config['senha'] = keychain_get(config['url'].rstrip('/'))
     except (RuntimeError, ValueError):
         return None
-    if not config.get('senha'):
-        config['senha'] = keychain_get(config['url'].rstrip('/'))
+    except OSError:
+        if not WINDOWS:
+            raise
+        return None
     return config
 
 
@@ -389,7 +393,7 @@ def sync(config, call, folder):
             for old in folder.iterdir():
                 if (old.name.startswith(stem + ' r') and re.fullmatch(r'\d+\.lua', old.name[len(stem) + 2:])
                         and (not WINDOWS or win.owns(old, LUA_TEMPLATE.partition('\n')[0]))):
-                    old.unlink()
+                    win.replace(old) if WINDOWS else old.unlink()
             # Grava inteiro e renomeia: o Resolve nunca lista um script pela metade.
             partial = target.with_suffix('.tmp')
             partial.write_text(script, encoding='utf-8')
@@ -706,6 +710,7 @@ class Desk:
         self.config, self.call, self.bridge, self.show, self.wait, self.dial = config, call, bridge, show, wait, dial
         self.token = secrets.token_urlsafe(16)
         self.seen = self.checked = 0
+        self.last_request = ''
         self.thumbs = threading.Lock()  # um ffmpeg por vez: a janela pede todas as miniaturas de uma vez
         self.s = {'fase': 'espera'}
 
@@ -753,7 +758,13 @@ class Desk:
         session, _, name = request.stem.split(' ', 2)
         for old in self.bridge.iterdir():
             if not old.name.startswith(session + ' ') and (not WINDOWS or old.name not in ('ativo.lua', 'atual.lua')):
-                old.unlink()  # sobra de sessões anteriores
+                if WINDOWS:
+                    try:
+                        old.unlink(missing_ok=True)
+                    except PermissionError:
+                        pass
+                else:
+                    old.unlink()  # sobra de sessões anteriores
         # "abrindo" desde já: a janela não pode mostrar a lista antes de as mídias serem lidas.
         self.s = s = {'fase': 'abrindo', 'sessao': session, 'projeto': name, 'turno': 0, 'miniaturas': {}}
         try:
@@ -776,7 +787,14 @@ class Desk:
         except Exception as exc:
             s.update(fase='erro', erro=str(exc), arquivos=[])
             print(f'Janela aberta para "{name}" com aviso: {exc}', flush=True)
-        request.unlink()
+        if WINDOWS:
+            self.last_request = request.name
+            try:
+                request.unlink(missing_ok=True)
+            except PermissionError:
+                pass
+        else:
+            request.unlink()
 
     def resume(self, s):
         """Cortes já prontos deste projeto do Resolve: a janela retoma, em vez de decupar (e pagar a análise) de novo."""
@@ -886,10 +904,12 @@ class Desk:
 
     def tick(self):
         """Uma passada: sessão nova pedida pelo Resolve, resposta do aplicar, cortes editados no navegador."""
-        requests = sorted(p for p in self.bridge.glob('* abrir *.csv') if time.time() - p.stat().st_mtime >= 1)
+        requests = sorted(p for p in self.bridge.glob('* abrir *.csv')
+                          if (not WINDOWS or p.name > self.last_request) and time.time() - p.stat().st_mtime >= 1)
         if requests:
-            for older in requests[:-1]:
-                older.unlink()
+            if not WINDOWS:
+                for older in requests[:-1]:
+                    older.unlink()
             self.open(requests[-1])
             # Com a janela já aberta (ela pede o estado a cada segundo), basta ela mostrar a sessão nova.
             if time.time() - self.seen > 5:
@@ -1036,6 +1056,7 @@ def main(stopped=lambda: False):
         config = load_config()
         if WINDOWS:
             require((SCRIPTS / 'Decupa.lua').is_file(), 'Reinstale o Decupa para registrar o script no Resolve.')
+            BRIDGE.mkdir(parents=True, exist_ok=True)
         else:
             LOCK.parent.mkdir(parents=True, exist_ok=True)
             lock = LOCK.open('a+')
