@@ -31,6 +31,7 @@ import tempfile
 import threading
 import time
 import unicodedata
+from collections import deque
 from fractions import Fraction
 from http.cookiejar import CookieJar
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -426,18 +427,15 @@ if #clips == 0 then error('Decupa: não há mídias na pasta aberta do Media Poo
 local name, session = project:GetName(), __SESSION__
 local base = __BRIDGE__ .. '/' .. session .. ' '
 local load_base = __LOAD_BRIDGE__ .. '/' .. session .. ' '
-local function message_path(text)
+local function say(text)
   text = text:gsub(__INVALID_NAME__, '_')
   -- Corta sem partir um caractere acentuado ao meio: o nome do arquivo precisa ser UTF-8 válido.
   if #text > 150 then text = text:sub(1, 150):gsub('[\192-\255][\128-\191]*$', '') end
-  return base .. text .. '.csv'
+  return pool:ExportMetadata(base .. text .. '.csv', clips)
 end
-local function say(text) return pool:ExportMetadata(message_path(text), clips) end
-local request = 'abrir ' .. name
-if not say(request) then error(__START_ERROR__, 0) end
+if not say('abrir ' .. name) then error(__START_ERROR__, 0) end
 print('Decupa: janela aberta. Este script fica à espera dos cortes; pode continuar editando.')
 local started, turn = os.time(), 1
-__WAIT_STATE__
 -- shortcut: a espera dura 12 h; depois disso é preciso abrir o Decupa de novo pelo menu.
 while os.time() - started < 12 * 3600 do
   bmd.wait(1)
@@ -469,28 +467,20 @@ def menu_script(bridge):
     root = lua(bridge.as_posix() if WINDOWS else str(bridge))
     loader = win.lua_file_path(bridge) if WINDOWS else root
     active = f"{loader} .. '/ativo.lua'"
-    host = WIN_RESOLVE + f"""if type(loadfile) ~= 'function' or not bmd or type(bmd.createuuid) ~= 'function' or type(bmd.fileexists) ~= 'function' then
+    host = WIN_RESOLVE + f"""if type(loadfile) ~= 'function' or not bmd or type(bmd.createuuid) ~= 'function' then
   error('Decupa: esta edição ou versão não oferece todas as funções Lua da ponte. Use o Resolve Studio.', 0)
 end
 local alive = loadfile({active})
 if not alive then error({lua(WIN_START_ERROR)}, 0) end
 local instance = alive()""" if WINDOWS else ''
     check = f'  local active = loadfile({active})\n  if not active or active() ~= instance then break end' if WINDOWS else ''
-    newest = f"""  local current = newest and newest()
-  if current == session then
-    claimed = true
-  elseif current and claimed then
-    break
-  elseif not claimed and not bmd.fileexists(message_path(request)) then
-    newest = loadfile({loader} .. '/atual.lua')
-    current = newest and newest()
-    if current ~= session then break end
-    claimed = true
-  end""" if WINDOWS else '  if newest and newest() > session then break end'
+    newest = """  local current, closed
+  if newest then current, closed = newest() end
+  if closed and closed[session] then break end""" if WINDOWS else '  if newest and newest() > session then break end'
     parts = {
         '__HOST__': host, '__BRIDGE__': root, '__LOAD_BRIDGE__': loader, '__CHECK_HELPER__': check,
         '__SESSION__': "bmd.createuuid():lower():gsub('[{}%-]', '')" if WINDOWS else 'os.time()',
-        '__WAIT_STATE__': 'local claimed = false' if WINDOWS else '', '__CHECK_NEWEST__': newest,
+        '__CHECK_NEWEST__': newest,
         '__CLAIM_REQUIRED__': 'current == session and ' if WINDOWS else '',
         '__INVALID_NAME__': lua(r'[%c/\:<>"|?*]' if WINDOWS else r'[%c/\:]'),
         '__START_ERROR__': lua(WIN_START_ERROR if WINDOWS else
@@ -728,6 +718,7 @@ class Desk:
         self.token = secrets.token_urlsafe(16)
         self.seen = self.checked = 0
         self.handled_requests = set()
+        self.closed_sessions = deque(maxlen=64)
         self.thumbs = threading.Lock()  # um ffmpeg por vez: a janela pede todas as miniaturas de uma vez
         self.s = {'fase': 'espera'}
 
@@ -773,6 +764,7 @@ class Desk:
     def open(self, request):
         """Um clique em Workspace > Scripts > Decupa: começa a sessão com as mídias que o Resolve listou."""
         session, _, name = request.stem.split(' ', 2)
+        previous = self.s.get('sessao')
         for old in self.bridge.iterdir():
             if not old.name.startswith(session + ' ') and (not WINDOWS or old.name not in ('ativo.lua', 'atual.lua')):
                 if WINDOWS:
@@ -787,7 +779,9 @@ class Desk:
             # Avisa os scripts de cliques anteriores, ainda à espera no Resolve, de que podem encerrar.
             partial = self.bridge / 'atual.tmp'
             if WINDOWS:
-                partial.write_text('return ' + lua(session), encoding='ascii')
+                if previous and previous != session:
+                    self.closed_sessions.append(previous)
+                partial.write_text(f'return {lua(session)}, {lua(dict.fromkeys(self.closed_sessions, True))}', encoding='ascii')
                 win.replace(partial, self.bridge / 'atual.lua')
             else:
                 partial.write_text(f'return {int(session)}')
@@ -926,7 +920,11 @@ class Desk:
             requests = sorted(p for p in self.bridge.glob('* abrir *.csv') if time.time() - p.stat().st_mtime >= 1)
         if requests:
             for older in requests[:-1]:
-                win.discard(older) if WINDOWS else older.unlink()
+                if WINDOWS:
+                    self.closed_sessions.append(older.name.partition(' ')[0])
+                    win.discard(older)
+                else:
+                    older.unlink()
             self.open(requests[-1])
             # Com a janela já aberta (ela pede o estado a cada segundo), basta ela mostrar a sessão nova.
             if time.time() - self.seen > 5:

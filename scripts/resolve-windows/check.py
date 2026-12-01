@@ -135,7 +135,6 @@ function Resolve() return owner end
 bmd = {
   wait = wait,
   createuuid = function() return createuuid() end,
-  fileexists = function(path) return fileexists(path) end,
 }
 os.time = function() return session_time() end
 '''
@@ -150,7 +149,7 @@ def exercise_menu(url, media, *, wrong_path=False, overlap=False, session):
 
     def selected(identity):
         try:
-            return pointer.read_text() == f'return "{identity.hex}"'
+            return pointer.read_text().startswith(f'return "{identity.hex}", ')
         except OSError:
             return False
 
@@ -186,8 +185,7 @@ def exercise_menu(url, media, *, wrong_path=False, overlap=False, session):
     actual = (media.parent / 'outro lote' / media.name) if wrong_path else media
     bindings = dict(project_name=PROJECT.encode(), media_name=media.name.encode(), resolve_path=(actual.drive.lower() + actual.as_posix()[2:]).encode(),
                     emit=emit, wait=wait, session_time=lambda: session_clock,
-                    createuuid=lambda: ('{' + str(request_id).upper() + '}').encode(),
-                    fileexists=lambda path: Path(path.decode()).is_file())
+                    createuuid=lambda: ('{' + str(request_id).upper() + '}').encode())
     for key, value in bindings.items():
         lua.globals()[key.encode()] = value
     lua.execute(RESOLVE)
@@ -203,7 +201,8 @@ def exercise_menu(url, media, *, wrong_path=False, overlap=False, session):
 
             state = eventually(pending_state, lambda value: value.get('fase') == 'cortes' and selected(request_id))
             assert state['retomado'] and state['midias'][0]['nome'] == media.name
-            assert not overlap or pending_seen >= 2
+            if overlap:
+                assert pending_seen >= 2 and f'["{pending_id.hex}"] = true' in pointer.read_text()
             api(url, 'aplicar', {})
             action.result(15)
             assert any(' aplicar ' in p.name for p in (DATA / 'ponte').glob('*.lua'))
@@ -225,7 +224,7 @@ def check_profile(helper, folder):
     bridge = local / 'Decupa Resolve' / 'ponte'
     (bridge / 'ativo.lua').write_text('return "instancia"', encoding='ascii')
     lua = LuaRuntime(encoding=None)
-    lua.execute(b'bmd = {createuuid = function() end, fileexists = function() end}; '
+    lua.execute(b'bmd = {createuuid = function() end}; '
                 b'resolve = {GetProjectManager = function() error("ponte-acessivel") end}')
     try:
         lua.execute(staged.read_bytes())
