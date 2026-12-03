@@ -58,25 +58,41 @@
   .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: var(--green); margin-right: 5px; }
   .legend i.out { background: var(--card-2); border: 1px solid var(--hairline); }
   .lines { list-style: none; margin: 0; padding: 0; }
-  .lines li { padding: 7px 0; border-top: 1px solid var(--hairline); }
-  .lines li.out { color: var(--faint); text-decoration: line-through; }
+  .lines li { padding: 7px 0; border-top: 1px solid var(--hairline); display: flex; gap: 8px; align-items: flex-start; }
+  .lines li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .lines li.out { color: var(--faint); }
+  .lines li.out > span { text-decoration: line-through; }
+  .lines button { min-height: 24px; padding: 0 6px; color: var(--faint); }
+  .lines button:hover { color: var(--accent); }
   .banner { border-radius: 12px; padding: 10px 12px; margin-bottom: 14px; background: var(--card); border: 1px solid var(--hairline); }
   .banner.bad { color: var(--red); } .banner.good { color: var(--green); }
   .field { display: grid; gap: 4px; margin-bottom: 12px; color: var(--muted); font-size: 13px; }
-  .field input { font: inherit; min-height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--hairline); background: var(--card); color: var(--ink); }
+  .field input, .field select, .field textarea { font: inherit; min-height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--hairline); background: var(--card); color: var(--ink); }
+  .field textarea { min-height: 150px; padding: 10px 12px; resize: vertical; }
+  .quote { display: grid; gap: 4px; overflow-wrap: anywhere; }
+  .quote small { color: var(--faint); font-size: 12px; }
+  .quote button { justify-self: start; padding: 0; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   @media (prefers-reduced-motion: reduce) { progress::-webkit-progress-value { transition: none; } }
 </style>
 </head>
 <body>
-<header><strong>Decupa</strong><span id="project"></span><button id="account" class="quiet" hidden>Conta</button></header>
+<header><strong>Decupa</strong><span id="project"></span><button id="report" class="quiet" hidden>Enviar feedback</button><button id="account" class="quiet" hidden>Conta</button></header>
 <main id="main"></main>
 <footer id="footer"></footer>
 <div id="live" class="sr" aria-live="polite"></div>
 <script>
 const STEPS = ['Preparando os vídeos', 'Ouvindo as falas', 'Olhando as imagens', 'Sugerindo os cortes', 'Montando a prévia'];
+const TYPES = [
+  ['corte', 'Corte errado: tirou ou deixou o que não devia'],
+  ['montagem', 'Composição ou montagem ruim: ordem, ritmo ou apoio'],
+  ['transcricao', 'Fala transcrita errada'],
+  ['timeline', 'A timeline criada no Resolve saiu diferente'],
+  ['interface', 'Problema nesta janela ou no site do Decupa'],
+  ['outro', 'Outro'],
+];
 const main = document.getElementById('main'), footer = document.getElementById('footer');
-let state = null, shown = '', chosen = null, listed = '', failure = '', editing = false, account = null;
+let state = null, shown = '', chosen = null, listed = '', failure = '', editing = false, account = null, report = null, sending = false, notice = '';
 
 // Cria elementos sem innerHTML: nomes de arquivo e falas são texto, nunca marcação.
 function h(tag, props, ...children) {
@@ -92,11 +108,11 @@ function clock(seconds) {
 }
 
 async function send(path, body) {
-  failure = '';
+  failure = notice = '';
   try {
     const response = await fetch(path, {method: 'POST', body: JSON.stringify(body || {})});
     if (!response.ok) failure = (await response.json()).error || 'Não deu certo. Tente de novo.';
-  } catch { failure = 'O Decupa parou de responder neste Mac.'; }
+  } catch { failure = 'O Decupa parou de responder neste computador.'; }
   shown = '';
   await refresh();
 }
@@ -144,6 +160,37 @@ function accountScreen() {
   footer.append(h('p', {className: 'note'}, 'A senha fica guardada nas Chaves do macOS, não em arquivo.'));
 }
 
+function openFeedback(line) {
+  const contexto = {tela: state.fase, projetoResolve: state.projeto, trabalho: state.trabalho, midias: state.midias?.slice(0, 100)};
+  report = {tipo: line ? 'corte' : '', texto: '', item: line, contexto};
+  failure = notice = '';
+  render();
+}
+
+function feedbackScreen() {
+  const form = h('form', {onsubmit: async event => {
+    event.preventDefault();
+    if (sending) return;
+    sending = true;
+    render();
+    await send('feedback', report);
+    sending = false;
+    if (!failure) { report = null; notice = 'Feedback enviado. A equipe do Decupa já recebeu o seu relato.'; }
+    render();
+  }},
+    h('h1', null, 'Enviar feedback'), h('p', null, 'Conte o que saiu errado ou ficou ruim. O relato vai para a equipe do Decupa.'),
+    report.item ? h('div', {className: 'banner quote'}, h('small', null, report.item.fica ? 'Sobre este trecho, que ficou:' : 'Sobre este trecho, que saiu:'), report.item.texto,
+      h('button', {className: 'quiet', type: 'button', disabled: sending, onclick: () => { report.item = null; render(); }}, 'Não é sobre este trecho')) : null,
+    h('label', {className: 'field'}, 'O que aconteceu?', h('select', {required: true, disabled: sending, onchange: event => { report.tipo = event.target.value; }},
+      h('option', {value: '', selected: !report.tipo}, 'Escolha…'), ...TYPES.map(([value, text]) => h('option', {value, selected: value === report.tipo}, text)))),
+    h('label', {className: 'field'}, 'Descreva o que aconteceu', h('textarea', {required: true, disabled: sending, maxLength: 4000, value: report.texto,
+      placeholder: 'O que você esperava e o que o Decupa fez?', oninput: event => { report.texto = event.target.value; }})),
+    h('button', {className: 'primary', type: 'submit', disabled: sending, style: 'width: 100%'}, sending ? 'Enviando…' : 'Enviar feedback'),
+    h('button', {className: 'quiet', type: 'button', disabled: sending, style: 'width: 100%', onclick: () => { report = null; failure = ''; render(); }}, 'Cancelar'));
+  main.append(form);
+  footer.append(h('p', {className: 'note'}, 'Vão junto as versões do plugin, do Resolve e do sistema, o projeto e a revisão dos cortes. Mídia e senha não são enviadas.'));
+}
+
 function workingScreen() {
   const step = state.etapa || 0;
   main.append(h('h1', null, STEPS[step] + '…'), h('p', null, state.detalhe ? `Mídia ${state.detalhe}` : 'Isso leva alguns minutos.'),
@@ -167,7 +214,8 @@ function cutsScreen() {
       ...cuts.faixa.map(part => h('i', {className: part.fica ? '' : 'out', style: `flex: ${part.peso} 0 0`}))),
     h('div', {className: 'legend'}, h('span', null, h('i'), 'fica'), h('span', null, h('i', {className: 'out'}), 'sai')),
     h('ul', {className: 'lines'}, ...cuts.falas.map(line => h('li', {className: line.fica ? '' : 'out'},
-      line.fica ? null : h('span', {className: 'sr'}, 'Sai: '), line.texto))));
+      h('span', null, line.fica ? null : h('span', {className: 'sr'}, 'Sai: '), line.texto),
+      h('button', {className: 'quiet', title: 'Enviar feedback sobre este trecho', ariaLabel: 'Enviar feedback sobre este trecho', onclick: () => openFeedback(line)}, '⚑')))));
   const applying = job.estado === 'aplicando';
   footer.append(
     h('button', {className: 'primary', disabled: applying, onclick: () => send('aplicar')},
@@ -181,10 +229,15 @@ function render() {
   document.getElementById('project').textContent = state.projeto || '';
   const problem = failure || (state.fase === 'erro' && state.erro);
   if (problem) main.append(h('div', {className: 'banner bad', role: 'alert'}, problem));
+  if (notice) main.append(h('div', {className: 'banner good', role: 'status'}, notice));
   const button = document.getElementById('account');
-  button.hidden = !state.conta || editing;
+  button.hidden = !state.conta || editing || Boolean(report);
   button.onclick = () => { editing = true; render(); };
+  const reporter = document.getElementById('report');
+  reporter.hidden = button.hidden;
+  reporter.onclick = () => openFeedback(null);
   if (state.fase === 'configurar' || editing) accountScreen();
+  else if (report) feedbackScreen();
   else if (state.fase === 'decupando') workingScreen();
   else if (state.fase === 'cortes') cutsScreen();
   else if (state.fase === 'abrindo') main.append(h('h1', null, 'Abrindo…'), h('p', null, 'Procurando cortes já prontos deste projeto.'));
@@ -200,7 +253,7 @@ async function refresh() {
     const text = await (await fetch('estado')).text();
     if (text === shown) return;
     shown = text; state = JSON.parse(text);
-    if (editing) return;  // não redesenha o formulário enquanto a pessoa digita
+    if (editing || report) return;
   } catch {
     if (shown === 'fora') return;
     shown = 'fora'; state = {fase: 'erro', erro: 'O Decupa foi fechado neste Mac. Abra-o de novo.'};
