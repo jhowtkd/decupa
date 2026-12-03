@@ -49,9 +49,9 @@ def eventually(action, check):
     raise AssertionError('A resposta esperada do helper não chegou.')
 
 
-def api(url, route='estado', body=None):
+def api(url, route='estado', body=None, timeout=2):
     data = None if body is None else json.dumps(body).encode()
-    with urlopen(Request(url + route, data=data, headers={'Content-Type': 'application/json'}), timeout=2) as response:
+    with urlopen(Request(url + route, data=data, headers={'Content-Type': 'application/json'}), timeout=timeout) as response:
         return json.load(response)
 
 
@@ -61,11 +61,17 @@ def window():
 
 
 class Server(BaseHTTPRequestHandler):
+    feedback = []
+
     def log_message(self, *args):
         pass
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        if self.path == '/api/feedback' and self.headers.get('Cookie') == 'sessao=fixture':
+            self.feedback.append(body)
+            self.reply({'id': 'fixture'})
+            return
         if self.path != '/login' or body.get('senha') != FIXTURE_PASSWORD:
             self.send_error(401)
             return
@@ -131,6 +137,8 @@ function project:GetName() return project_name end
 function owner:GetProjectManager() return owner end
 function owner:GetCurrentProject() return project end
 function owner:OpenPage(page) assert(page == 'edit') end
+function owner:GetProductName() return 'DaVinci Resolve Studio' end
+function owner:GetVersionString() return '21.2.0' end
 function Resolve() return owner end
 bmd = {
   wait = wait,
@@ -203,6 +211,12 @@ def exercise_menu(url, media, *, wrong_path=False, overlap=False, session):
             assert state['retomado'] and state['midias'][0]['nome'] == media.name
             if overlap:
                 assert pending_seen >= 2 and f'["{pending_id.hex}"] = true' in pointer.read_text()
+            api(url, 'feedback', {'tipo': 'interface', 'texto': 'Relato de teste ç'}, timeout=30)
+            report = Server.feedback.pop()
+            versions = report['contexto']['versoes']
+            assert (report['tipo'], report['texto'], report['contexto']['trabalho']) == ('interface', 'Relato de teste ç', {'id': 'p', 'revisao': 1})
+            assert versions['resolve'] == 'DaVinci Resolve Studio 21.2.0' and versions['sistema'].startswith('Windows')
+            assert versions['plugin'].startswith('helper ') and FIXTURE_PASSWORD not in json.dumps(report)
             api(url, 'aplicar', {})
             action.result(15)
             assert any(' aplicar ' in p.name for p in (DATA / 'ponte').glob('*.lua'))

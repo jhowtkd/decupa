@@ -19,6 +19,7 @@ import io
 import json
 import math
 import os
+import platform
 import plistlib
 import re
 import secrets
@@ -33,6 +34,7 @@ import time
 import unicodedata
 from collections import deque
 from fractions import Fraction
+from functools import lru_cache
 from http.cookiejar import CookieJar
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -80,6 +82,14 @@ SENT = CONFIG.parent / 'enviados.json'
 def require(ok, message):
     if not ok:
         raise RuntimeError(message)
+
+
+@lru_cache(maxsize=1)
+def plugin_version():
+    def blob(path):
+        data = path.read_bytes()
+        return hashlib.sha1(b'blob %d\0' % len(data) + data, usedforsecurity=False).hexdigest()[:12]
+    return f'helper {blob(Path(__file__))}, janela {blob(PAGE)}'
 
 
 def rate(value):
@@ -434,6 +444,8 @@ local function say(text)
   return pool:ExportMetadata(base .. text .. '.csv', clips)
 end
 if not say('abrir ' .. name) then error(__START_ERROR__, 0) end
+local known, product = pcall(function() return resolve:GetProductName() .. ' ' .. resolve:GetVersionString() end)
+if known then pcall(say, 'resolve ' .. product) end
 print('Decupa: janela aberta. Este script fica à espera dos cortes; pode continuar editando.')
 local started, turn = os.time(), 1
 -- shortcut: a espera dura 12 h; depois disso é preciso abrir o Decupa de novo pelo menu.
@@ -699,13 +711,16 @@ def cut_view(project):
         strip += parts + [[False, source['durationSeconds'] - at]]
     spans = [span for analysis in project.get('analyses') or [] for span in analysis.get('speech') or [] if span['sourceId'] in kept]
     order = [s['id'] for s in assembly['sources']]
+    hashes = {s['id']: s.get('sha256') for s in assembly['sources']}
     spans.sort(key=lambda span: (order.index(span['sourceId']), span['start']))
     return {
         'nome': assembly['name'], 'revisao': project['revision'], 'cortes': len(clips),
         'antes': before, 'depois': sum(c['durationFrames'] for c in clips) / fps,
         'faixa': [{'fica': fica, 'peso': round(seconds, 3)} for fica, seconds in strip if seconds > 0],
         # Uma fala fica quando o meio dela está num trecho mantido.
-        'falas': [{'texto': span['text'], 'fica': any(a <= (span['start'] + span['end']) / 2 < b for a, b in kept[span['sourceId']])}
+        'falas': [{'texto': span['text'], 'fica': any(a <= (span['start'] + span['end']) / 2 < b for a, b in kept[span['sourceId']]),
+                   'id': span.get('id'), 'fonte': span['sourceId'], 'sha256': hashes[span['sourceId']],
+                   'inicio': span['start'], 'fim': span['end']}
                   for span in spans],
     }
 
@@ -717,6 +732,7 @@ class Desk:
         self.config, self.call, self.bridge, self.show, self.wait, self.dial = config, call, bridge, show, wait, dial
         self.token = secrets.token_urlsafe(16)
         self.seen = self.checked = 0
+        self.resolve = None
         self.handled_requests = set()
         self.closed_sessions = deque(maxlen=64)
         self.thumbs = threading.Lock()  # um ffmpeg por vez: a janela pede todas as miniaturas de uma vez
@@ -737,7 +753,11 @@ class Desk:
         if not self.config:
             return {'fase': 'configurar'}
         shown = ('fase', 'projeto', 'midias', 'etapa', 'detalhe', 'erro', 'cortes', 'aviso', 'endereco', 'aplicar', 'retomado')
-        return {**{key: self.s[key] for key in shown if key in self.s}, 'conta': {'url': self.config['url'], 'nome': self.config.get('nome') or ''}}
+        s = self.s
+        view = {**{key: s[key] for key in shown if key in s}, 'conta': {'url': self.config['url'], 'nome': self.config.get('nome') or ''}}
+        if s.get('id'):
+            view['trabalho'] = {'id': s['id'], 'revisao': (s.get('cortes') or {}).get('revisao')}
+        return view
 
     def connect(self, url, name, password):
         """Tela de conexão: confere o acesso no servidor antes de guardar qualquer coisa."""
@@ -902,6 +922,22 @@ class Desk:
         partial.replace(target)
         s.update(cortes=cut_view(project), aplicar={'estado': 'aplicando', 'desde': time.time(), 'timeline': plan['name']})
 
+    def feedback(self, kind, text, item=None, context=None):
+        require(self.config, 'Conecte ao Decupa primeiro.')
+        if not isinstance(context, dict):
+            view = self.view()
+            context = {'tela': view['fase'], 'projetoResolve': view.get('projeto'), 'trabalho': view.get('trabalho'), 'midias': view.get('midias')}
+        body = {'tipo': kind, 'texto': text, 'item': item, 'contexto': {
+            **{key: context.get(key) for key in ('tela', 'projetoResolve', 'trabalho', 'midias')},
+            'versoes': {'plugin': plugin_version(), 'resolve': self.resolve, 'sistema': platform.platform()},
+        }}
+        try:
+            self.api('/api/feedback', body)
+        except PermissionError:
+            raise
+        except OSError:
+            raise RuntimeError('Não consegui falar com o Decupa agora. Seu texto continua aqui: tente enviar de novo.') from None
+
     def said(self, word):
         """O que o Lua respondeu ao pedido de aplicar em curso (texto depois de "<sessão> <palavra> <turno>")."""
         prefix = f'{self.s["sessao"]} {word} {self.s["turno"]}'
@@ -910,6 +946,11 @@ class Desk:
 
     def tick(self):
         """Uma passada: sessão nova pedida pelo Resolve, resposta do aplicar, cortes editados no navegador."""
+        for told in self.bridge.glob('* resolve *.csv'):
+            version = re.fullmatch(r'[0-9a-f]+ resolve (.+)\.csv', told.name)
+            if version:
+                self.resolve = version[1]
+                win.discard(told) if WINDOWS else told.unlink(missing_ok=True)
         if WINDOWS:
             available = {(p.stat().st_mtime_ns, p) for p in self.bridge.glob('* abrir *.csv') if win.request_name(p.name)}
             self.handled_requests.intersection_update(available)
@@ -979,12 +1020,13 @@ def window_server(desk, saved=WINDOW):
                 if self.command == 'GET' and path.startswith('miniatura/'):
                     image = desk.thumbnail(int(path.partition('/')[2]))
                     return self.reply(200, image, 'image/jpeg') if image else self.reply(404, b'')
-                if self.command == 'POST' and path in ('decupar', 'aplicar', 'recomecar', 'conectar'):
+                if self.command == 'POST' and path in ('decupar', 'aplicar', 'recomecar', 'conectar', 'feedback'):
                     size = int(self.headers.get('content-length') or 0)
-                    require(size <= 65536, 'pedido grande demais')
+                    require(0 <= size <= (256 * 1024 if path == 'feedback' else 65536), 'pedido grande demais')
                     body = json.loads(self.rfile.read(size) or b'{}')
                     {'decupar': lambda: desk.start(body.get('indices') or []), 'aplicar': desk.apply, 'recomecar': desk.restart,
-                     'conectar': lambda: desk.connect(str(body.get('url') or ''), str(body.get('nome') or ''), str(body.get('senha') or ''))}[path]()
+                     'conectar': lambda: desk.connect(str(body.get('url') or ''), str(body.get('nome') or ''), str(body.get('senha') or '')),
+                     'feedback': lambda: desk.feedback(body.get('tipo'), body.get('texto'), body.get('item'), body.get('contexto'))}[path]()
                     return self.reply(200, b'{}')
                 self.reply(404, b'')
             except Exception as exc:

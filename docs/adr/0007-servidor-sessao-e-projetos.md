@@ -525,3 +525,12 @@ Cada seção abaixo é uma decisão independente, agrupada por área. **Onde** a
 - **Contexto:** Dois pedidos de triagem devem reaproveitar a resposta só quando as entradas forem iguais.
 - **Decisão:** `triageRequestKey` combina fonte, índice, provedor resolvido e o passe (só estrutura, sem orçamento, no app).
 - **Consequências:** Omitir uma entrada serve resposta velha; acrescentar entradas voláteis anula o cache.
+
+## feedback
+
+### 0007.64 Relatos do Resolve pertencem à raiz de projetos
+
+- **Onde:** `apps/cli/src/app/feedback/routes.ts`, `scripts/davinci-sidecar.py`, `scripts/davinci-janela.html`.
+- **Contexto:** A equipe precisa revisar relatos mesmo depois de limpar o projeto. A revisão que a pessoa viu no Resolve pode mudar enquanto ela escreve.
+- **Decisão:** O formulário mantém a referência da tela em que abriu. O servidor usa a sessão existente e grava um JSON atômico por relato em `<raiz de projetos>/.decupa/feedback`. O plano vem de campos explícitos do manifesto e só é anexado se for da revisão apontada ou se nenhuma revisão tiver sido informada. Se ela mudou, o trecho apontado ainda carrega o identificador da fala, os tempos e o SHA-256 que o helper leu quando exibiu o resultado. O servidor informa a versão do pacote mais uma impressão do código HTTP e dos pacotes TypeScript instalados, sem exigir `.git` na imagem.
+- **Consequências:** A lista e os downloads usam a mesma autenticação do hub. O JSON não anexa mídia, caminhos de disco ou dados da conta; o texto livre é salvo como foi relatado. Sem um projeto identificado, o relato continua disponível, mas não contém um plano nem hashes de mídia confirmados.

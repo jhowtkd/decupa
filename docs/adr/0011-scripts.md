@@ -291,9 +291,9 @@ Cada seção abaixo é uma decisão independente, agrupada por área. **Onde** a
 
 ## davinci-sidecar
 
-### 0011.38 Teste do sidecar do Resolve roda só a lógica, com servidor falso
+### 0011.38 Testes simulam o Resolve e preservam as provas do instalador
 
 - **Onde:** `scripts/davinci-sidecar.test.ts`
-- **Contexto:** O sidecar roda no Mac ao lado do Resolve gratuito e fala com o servidor do Decupa; o CI não tem nenhum dos dois.
-- **Decisão:** scripts/davinci-sidecar.test.ts: chama scripts/davinci-sidecar-check.py, que usa servidor falso e pula no Linux o que depende do macOS (applet e ffmpeg com videotoolbox).
-- **Consequências:** A integração com o Resolve e com o servidor real só é conferida à mão, no Mac.
+- **Contexto:** O helper fala com o Resolve por uma ponte Lua e com o servidor do Decupa por HTTP. O CI não tem Resolve instalado.
+- **Decisão:** `scripts/davinci-sidecar.test.ts` chama `scripts/davinci-sidecar-check.py`, que usa servidor falso e pula no Linux os testes do applet e do ffmpeg com VideoToolbox. `scripts/davinci-sidecar-e2e.py` simula a ponte contra um servidor Decupa. O workflow `resolve-windows` exercita o Lua com Resolve simulado e o helper do instalador.
+- **Consequências:** O envio de feedback e a integração via instalador são verificáveis no CI sem material real. A homologação no Resolve real continua separada.
