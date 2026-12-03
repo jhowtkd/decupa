@@ -90,6 +90,10 @@ export async function silencesForCuts(
 ) {
   const reference = await voiceReferenceAudio(workDir);
   if (!reference) return detect(opts);
+  const useOriginal = async (reason: "local-failure" | "missing-speech") => {
+    await recordVoiceReference(workDir, { status: "unused", reason });
+    return detect(opts);
+  };
   const silences = await detect({ ...opts, input: reference, audioTrack: undefined });
   let index = 0;
   let originalQuiet: Interval[] | undefined;
@@ -100,16 +104,17 @@ export async function silencesForCuts(
     if (!pause) break;
     if (word.endMs <= word.startMs || word.startMs < pause.startMs || pause.endMs < word.endMs) continue;
     if (word.confidence === null) {
-      originalQuiet ??= await detect({ ...opts, thresholdDb: SILENT_FLOOR_DB, minDurationMs: 10 }).catch(error => {
+      try {
+        originalQuiet ??= await detect({ ...opts, thresholdDb: SILENT_FLOOR_DB, minDurationMs: 10 });
+      } catch (error) {
         if (isCancelledError(error)) throw error;
-        return [];
-      });
+        return useOriginal("local-failure");
+      }
       while (originalIndex < originalQuiet.length && originalQuiet[originalIndex]!.endMs <= word.startMs) originalIndex++;
       const common = originalQuiet[originalIndex];
       if (common && common.startMs <= word.startMs && word.endMs <= common.endMs) continue;
     }
-    await recordVoiceReference(workDir, { status: "unused", reason: "missing-speech" });
-    return detect(opts);
+    return useOriginal("missing-speech");
   }
   return silences;
 }

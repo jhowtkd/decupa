@@ -79,6 +79,30 @@ describe("prepareVoiceReference", () => {
     expect(await readVoiceReference(dir)).toBeNull();
   });
 
+  it.each([false, true])("falha da medição a −50 dBFS não é fala apagada (cancelado: %s)", async (cancelled) => {
+    const work = await mkdtemp(join(root, "falha-do-detector-"));
+    const marker = { status: "used", mechanism: VOICE_REFERENCE_MECHANISM, sha256: "a".repeat(64) };
+    await writeFile(join(work, "voice-reference.json"), JSON.stringify(marker));
+    const failure = cancelled ? new CancelledError() : new Error("medição interrompida");
+    const inputs: string[] = [];
+    const result = silencesForCuts(work, { input: mix, thresholdDb: -35, minDurationMs: 150 }, {
+      language: "pt", tokens: [{ id: "w_0", text: "oi", sentenceIndex: 0, startMs: 150, endMs: 300, confidence: null }],
+    }, async o => {
+      inputs.push(o.input);
+      if (o.thresholdDb === -50) throw failure;
+      return o.input === mix ? [] : [{ startMs: 0, endMs: 500 }];
+    });
+    if (cancelled) {
+      await expect(result).rejects.toBe(failure);
+      expect(await readVoiceReference(work)).toEqual(marker);
+      expect(inputs).toEqual([voiceReferencePath(work), mix]);
+    } else {
+      expect(await result).toEqual([]);
+      expect(await readVoiceReference(work)).toEqual({ status: "unused", reason: "local-failure" });
+      expect(inputs).toEqual([voiceReferencePath(work), mix, mix]);
+    }
+  });
+
   it.each([
     ["tempo interpolado no silêncio comum", 60, 300, null, "used"],
     ["tempo interpolado sobre fala baixa apagada", 480, 960, null, "unused"],
