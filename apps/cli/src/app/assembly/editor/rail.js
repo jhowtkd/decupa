@@ -5,6 +5,7 @@ import { ICON } from "./icons.js";
 import { montageDuration, retainedDuration } from "./montage.js";
 import { singleFlight } from "./sequencia.js";
 import { projectPath } from "../project-path.js";
+import { voiceReferenceLabel } from "./voz-isolada.js";
 
 const ROLES = { speech: "Fala", support: "Apoio", both: "Fala + apoio" };
 const ROLE_META = { speech: "fala", support: "apoio", both: "fala + apoio" };
@@ -38,6 +39,21 @@ export function sourceProgress(project, source) {
   if (analysis?.status === "error") return { tone: "error", label: "Falha na análise", detail: analysis.error || "" };
   if (analysis) return { tone: "pending", label: "Transcrição disponível", detail: "" };
   return { tone: "pending", label: "Aguardando preparação", detail: "" };
+}
+
+export function voiceReferenceMeta(project, source) {
+  const analysis = project.analyses.find((item) => item.sourceId === source.id);
+  if (!source.hasAudio || analysis?.status !== "ready") return null;
+  return {
+    label: analysis.voiceReference?.status === "used" ? "voz isolada" : "sem voz isolada",
+    detail: voiceReferenceLabel(analysis.voiceReference),
+  };
+}
+
+function paintSourceMeta(meta, project, source) {
+  const voice = voiceReferenceMeta(project, source);
+  meta.textContent = clock(source.durationSeconds) + " · " + (ROLE_META[source.role] || "sem papel") + (voice ? " · " + voice.label : "");
+  meta.title = voice ? voice.detail : "";
 }
 
 export function sourceStatusText(progress) {
@@ -642,7 +658,7 @@ export function mountRail({ state, api, player, ui = "legacy", confirm: confirmA
       name.textContent = source.name;
       const meta = document.createElement("span");
       meta.className = "m-meta mono";
-      meta.textContent = clock(source.durationSeconds) + " · " + (ROLE_META[source.role] || "sem papel");
+      paintSourceMeta(meta, project, source);
       const status = document.createElement("span");
       status.className = "source-status";
       status.setAttribute("role", "status");
@@ -726,6 +742,7 @@ export function mountRail({ state, api, player, ui = "legacy", confirm: confirmA
       const label = node.querySelector(".source-status");
       label.textContent = sourceStatusText(status);
       label.title = status.detail;
+      paintSourceMeta(node.querySelector(".m-meta"), project, source);
     }
     preparation.hidden = !prep || prep.status === "ready";
     if (!prep) return;

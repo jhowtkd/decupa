@@ -18,7 +18,7 @@ small{display:block;color:var(--muted)}@media(max-width:600px){header,main{paddi
 </style></head><body>
 <header><a href="/">← Voltar ao Decupa</a><strong>decupa / configurações</strong><a href="/settings" aria-label="Configurações" title="Configurações">⚙</a></header>
 <main><h1>Configurações</h1><p>As chaves ficam protegidas no arquivo de credenciais deste usuário, neste computador. Elas nunca são mostradas aqui.</p>
-<nav aria-label="Seções das configurações"><a href="#openai">OpenAI</a><a href="#jev">Jev</a></nav>
+<nav aria-label="Seções das configurações"><a href="#openai">OpenAI</a><a href="#jev">Jev</a><a href="#elevenlabs">ElevenLabs</a></nav>
 <section id="openai" aria-labelledby="openaiTitle"><h2 id="openaiTitle">OpenAI · Luna e Sol</h2>
 <p>Uma chave só serve a análise de texto da Limpeza, a análise de imagem e a Montagem. O modelo é o GPT-6 Luna; o Sol só entra no texto da Montagem, se você escolher abaixo.</p>
 <p>Uso cobrado pela OpenAI, com <code>store: false</code>. A triagem envia o texto e fotogramas reduzidos do vídeo, nunca o arquivo inteiro.</p>
@@ -37,14 +37,23 @@ small{display:block;color:var(--muted)}@media(max-width:600px){header,main{paddi
 <p>Em branco, mantém a chave salva. O modo de decisão continua sendo o configurado no projeto.</p><label><input id="noJev" type="checkbox">Não usar o Jev</label>
 <div class="actions"><button type="submit">Salvar decisões automáticas</button><button id="removeJev" type="button">Remover chave</button><button id="testJev" type="button" disabled aria-describedby="jevTestHelp">Testar chave</button></div>
 <p id="jevTestHelp">Este provedor não oferece teste sem custo</p><p id="jevMessage" class="message" role="status" aria-live="polite"></p></form></section>
-<p>Salvar não chama a IA. A mudança vale na próxima operação; uma operação em andamento conserva sua configuração. Processamento pago continua dependendo da autorização de cada operação.</p>
+<section id="elevenlabs" aria-labelledby="elevenlabsTitle"><h2 id="elevenlabsTitle">ElevenLabs · Voz isolada</h2>
+<p>Com a autorização abaixo, a transcrição envia o áudio de cada mídia nova ao Voice Isolator da ElevenLabs e usa a voz isolada só como referência para decidir os cortes. A prévia, o render e a entrega continuam com o áudio original.</p>
+<p>Uso cobrado na conta da ElevenLabs: 1.000 créditos por minuto de áudio, uma vez por mídia. O limite é de 1 hora e 500 MB por arquivo. Acima disso, ou se a ElevenLabs falhar, os cortes seguem pelo áudio original e a tela avisa.</p>
+<p id="elevenlabsState" class="state" role="status"></p><form id="elevenlabsForm"><label for="elevenlabsKey">Chave da ElevenLabs</label><input id="elevenlabsKey" type="password" autocomplete="off" spellcheck="false">
+<p>Em branco, mantém a chave salva. Uma chave definida no ambiente tem prioridade.</p><label><input id="voiceIsolation" type="checkbox">Autorizo enviar o áudio à ElevenLabs para isolar a voz</label>
+<div class="actions"><button type="submit">Salvar voz isolada</button><button id="removeElevenlabs" type="button">Remover chave</button></div>
+<p id="elevenlabsMessage" class="message" role="status" aria-live="polite"></p></form></section>
+<p>Salvar não chama a IA. A mudança vale na próxima operação; uma operação em andamento conserva sua configuração. Processamento pago de IA continua dependendo da autorização de cada operação; a voz isolada segue a autorização marcada nesta tela.</p>
 </main>
 <script>
 const el=id=>document.getElementById(id);
 const originLabel=source=>({environment:'ambiente',user:'configuração deste computador',project:'configuração do projeto',credentials:'credenciais',default:'padrão',fallback:'alternativa sem chave',input:'chave digitada'}[source]||source);
 let assemblyTextLoaded='text';
-const sectionFields={openai:['assemblyText','openaiKey'],jev:['noJev','jevKey']};
-const fieldProperty=id=>id==='noJev'?'checked':'value';
+const sectionFields={openai:['assemblyText','openaiKey'],jev:['noJev','jevKey'],elevenlabs:['voiceIsolation','elevenlabsKey']};
+const sectionMessage={openai:'message',jev:'jevMessage',elevenlabs:'elevenlabsMessage'};
+const sectionKey={openai:'openaiKey',jev:'jevKey',elevenlabs:'elevenlabsKey'};
+const fieldProperty=id=>id==='noJev'||id==='voiceIsolation'?'checked':'value';
 const snapshotFields=section=>Object.fromEntries((section?sectionFields[section]:Object.values(sectionFields).flat()).map(id=>[id,el(id)[fieldProperty(id)]]));
 function updateField(id,value,submitted){const prop=fieldProperty(id);if(!submitted||el(id)[prop]===submitted[id])el(id)[prop]=value;}
 async function showState(){
@@ -61,12 +70,14 @@ function applyState(body,section,submitted){
  el('assemblyTextState').textContent='Origem: '+originLabel(text.source)+'. '+(text.provider==='openai'?(text.configured?'GPT-6.1 Sol, raciocínio médio configurado.':'A chave OpenAI está ausente.'):'GPT-6 Luna (padrão).');
  if(!section||section==='jev')updateField('noJev',!body.jev.enabled&&!body.jev.notice,submitted);
  el('jevState').textContent='Origem: '+originLabel(body.jev.source)+'. '+(body.jev.notice||(body.jev.enabled?'Jev configurado.':'Jev desligado por escolha.'));
+ const voice=body.voiceIsolation;if(!section||section==='elevenlabs')updateField('voiceIsolation',voice.authorized,submitted);
+ el('elevenlabsState').textContent='Origem: '+originLabel(voice.source)+'. '+(voice.enabled?'Envio autorizado: os cortes de mídias novas usam a voz isolada.':voice.configured?'Chave salva, envio não autorizado: os cortes usam o áudio original.':'Sem chave: os cortes usam o áudio original.');
 }
 async function saveSection(section,button,fields){
  const submitted=snapshotFields(section);
- button.disabled=true;const message=el(section==='openai'?'message':'jevMessage');message.textContent='';
+ button.disabled=true;const message=el(sectionMessage[section]);message.textContent='';
  try{const response=await fetch('/settings',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({section,...fields})});const body=await response.json();if(!response.ok)throw Error(body.error);
- updateField(section==='openai'?'openaiKey':'jevKey','',submitted);applyState(body,section,submitted);message.textContent=fields.removeKey?'Chave removida deste computador. Confira a origem efetiva acima.':'Configuração salva. Vale na próxima operação quando este computador é a origem efetiva.';
+ updateField(sectionKey[section],'',submitted);applyState(body,section,submitted);message.textContent=fields.removeKey?'Chave removida deste computador. Confira a origem efetiva acima.':'Configuração salva. Vale na próxima operação quando este computador é a origem efetiva.';
  }catch(error){message.textContent=error.message||'Não foi possível conectar ao Decupa.';}finally{button.disabled=false;}
 }
 // A escolha conservada do Sol não é reenviada depois de remover a chave.
@@ -74,6 +85,8 @@ for(const section of ['openai','jev']){
  el(section==='jev'?'jevForm':'visual').onsubmit=event=>{event.preventDefault();const fields=section==='openai'?{openaiApiKey:el('openaiKey').value,...(el('assemblyText').value!==assemblyTextLoaded?{assemblyTextProvider:el('assemblyText').value}:{})}:{typesafeApiKey:el('jevKey').value,typesafe:!el('noJev').checked};return saveSection(section,event.target.querySelector('button'),fields);};
  const remove=el(section==='openai'?'removeVisual':'removeJev');remove.onclick=()=>saveSection(section,remove,{removeKey:true});
 }
+el('elevenlabsForm').onsubmit=event=>{event.preventDefault();return saveSection('elevenlabs',event.target.querySelector('button'),{elevenlabsApiKey:el('elevenlabsKey').value,voiceIsolation:el('voiceIsolation').checked});};
+el('removeElevenlabs').onclick=()=>saveSection('elevenlabs',el('removeElevenlabs'),{removeKey:true});
 el('testVisual').onclick=async()=>{const button=el('testVisual');button.disabled=true;el('message').textContent='Consultando acesso aos modelos…';
  try{const response=await fetch('/settings/test',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({section:'openai',...(el('openaiKey').value.trim()?{key:el('openaiKey').value}:{})})});const body=await response.json();if(!response.ok)throw Error(body.error);el('message').textContent=body.message;el('visualTestSource').textContent='Teste com origem: '+originLabel(body.source)+'.';}
  catch{el('message').textContent='Não foi possível conectar';}finally{button.disabled=false;}

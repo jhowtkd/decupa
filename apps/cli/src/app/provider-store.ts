@@ -3,7 +3,7 @@ import { readCredentials, writeCredentials, type Credentials } from "@decupa/tri
 const saves = new Map<string, Promise<void>>();
 
 export async function saveProviderFields(dir: string, fields: Partial<Credentials>,
-  removeKeys: ("openaiApiKey" | "typesafeApiKey")[] | undefined,
+  removeKeys: ("openaiApiKey" | "typesafeApiKey" | "elevenlabsApiKey")[] | undefined,
   invalidate: (dir: string) => void, check?: (previous: Credentials) => Promise<void>): Promise<void> {
   const task = (saves.get(dir) ?? Promise.resolve()).catch(() => undefined).then(async () => {
     const previous = await readCredentials(dir) ?? {};

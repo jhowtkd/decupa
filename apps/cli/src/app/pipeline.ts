@@ -15,6 +15,7 @@ import { enginePython, killTreeNow, terminateTree, terminateTreeAndWait } from "
 import { parseSourceTimecode, sourceMediaStartSeconds } from "./assembly/timecode.ts";
 import type { FillerSpan } from "../condense/fillers.ts";
 import { runHeavy } from "./heavy-work.ts";
+import { prepareVoiceReference, voiceReferenceAudio, type VoiceReferenceDeps } from "./voice-reference.ts";
 
 export interface ExecResult {
   code: number;
@@ -98,6 +99,7 @@ export type IngestSpeech = {
   coordinator?: FileCoordinator;
   extract?: TranscribeDeps["extract"];
   detectSilence?: typeof detectSilence;
+  voice?: VoiceReferenceDeps;
 };
 
 export const STDERR_TAIL_LIMIT = 2 * 1024 * 1024;
@@ -209,6 +211,11 @@ export class FakeExecutor implements Executor {
 
 function envFor(job: PipelineJob): Record<string, string> {
   return { CLAUDE_PROJECT_DIR: job.workDir, DECUPA_CONDENSE_FIRST_AUDIO: job.multipleAudioTracks ? "1" : "" };
+}
+
+async function cutAnalysisEnvFor(job: PipelineJob): Promise<Record<string, string>> {
+  const reference = await voiceReferenceAudio(job.workDir);
+  return { ...envFor(job), ...(reference ? { DECUPA_CONDENSE_VOICE_REFERENCE: reference } : {}) };
 }
 
 async function must(exec: Executor, call: ExecCall, what: string): Promise<ExecResult> {
@@ -343,7 +350,18 @@ export async function runIngest(
   const audioTrack = job.multipleAudioTracks ? "first" : undefined;
   throwIfAborted(abort);
   const hasTranscript = await access(transcriptPath(job)).then(() => true, () => false);
+  if (!hasTranscript && speech?.voice) {
+    const voice = speech.voice;
+    onStage("transcribing");
+    onLine?.("isolando a voz para a referência dos cortes");
+    await activeTracer.run("voice-reference", () => prepareVoiceReference({
+      input: job.videoPath, workDir: job.workDir, audioTrack, signal: abort, coordinator,
+      onQueued: () => onStage("queued"), onStarted: () => onStage("transcribing"),
+    }, voice));
+    throwIfAborted(abort);
+  }
   if (!hasTranscript) {
+    const reference = await voiceReferenceAudio(job.workDir);
     await activeTracer.run("transcribing", async () => {
       await runHeavy(coordinator, {
         stage: "transcribing", signal: abort,
@@ -372,7 +390,9 @@ export async function runIngest(
                     : worker,
                   extract: speech.extract,
                 }),
-                detectSilence: speech.detectSilence ?? detectSilence,
+                detectSilence: (o) => (speech.detectSilence ?? detectSilence)(
+                  reference ? { ...o, input: reference, audioTrack: undefined } : o,
+                ),
               },
             );
             return;
@@ -408,13 +428,14 @@ export async function runIngest(
       await writeEmptySpeechIndex(job);
       return true;
     }
+    const env = await cutAnalysisEnvFor(job);
     await runHeavy(coordinator, {
       stage: "indexing", signal: abort,
       onQueued: () => onStage("queued"), onStarted: () => onStage("indexing"),
       build: () => must(exec, {
         command: "python3",
         args: [CONDENSE, "index", job.videoPath, transcriptPath(job), "--no-visual-survey"],
-        env: envFor(job),
+        env,
         signal: abort,
         onLine,
       }, "a medição do índice"),
@@ -531,6 +552,7 @@ export async function runPlan(
     await writeFile(path, `${JSON.stringify(fillers.spans)}\n`, "utf8");
     dropArgs.splice(0, dropArgs.length, "--drop-filler-spans", path);
   }
+  const env = await cutAnalysisEnvFor(job);
   await tracer.run("planning", async () => {
     await must(exec, {
       command: "python3",
@@ -539,7 +561,7 @@ export async function runPlan(
         "--keep", ...ranges,
         ...dropArgs,
       ],
-      env: { ...envFor(job), ...(fillers?.engine ? { VE_PLUGIN_ROOT: fillers.engine } : {}) },
+      env: { ...env, ...(fillers?.engine ? { VE_PLUGIN_ROOT: fillers.engine } : {}) },
       signal: job.signal,
     }, "o plano");
   });

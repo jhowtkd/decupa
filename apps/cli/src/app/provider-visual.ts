@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { OPENAI_ASSEMBLY_TEXT_EFFORT, OPENAI_ASSEMBLY_TEXT_MODEL, OPENAI_TEXT_MODEL, resolveAssemblyTextProvider, resolveOpenAi, resolveTypeSafe, type Credentials } from "@decupa/triage";
+import { OPENAI_ASSEMBLY_TEXT_EFFORT, OPENAI_ASSEMBLY_TEXT_MODEL, OPENAI_TEXT_MODEL, resolveAssemblyTextProvider, resolveOpenAi, resolveTypeSafe, resolveVoiceIsolation, type Credentials } from "@decupa/triage";
 import { readProviderBody } from "./provider-body.ts";
 import { optionalProviderKey } from "./provider-validation.ts";
 import { saveProviderFields } from "./provider-store.ts";
@@ -31,11 +31,26 @@ export function validateJevProvider(value: unknown): Pick<Credentials, "typesafe
   return { typesafe: v.typesafe, ...(typesafeApiKey ? { typesafeApiKey } : {}) };
 }
 
+export function validateVoiceIsolationProvider(value: unknown): Pick<Credentials, "elevenlabsApiKey" | "voiceIsolation"> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Configuração inválida.");
+  const v = value as Record<string, unknown>;
+  if (typeof v.voiceIsolation !== "boolean") throw new Error("Configuração inválida.");
+  const elevenlabsApiKey = optionalProviderKey(v.elevenlabsApiKey);
+  return { voiceIsolation: v.voiceIsolation, ...(elevenlabsApiKey ? { elevenlabsApiKey } : {}) };
+}
+
+const SECTIONS = {
+  openai: { key: "openaiApiKey", fields: ["openaiApiKey", "assemblyTextProvider"], validate: validateOpenAiProvider, removed: {} },
+  jev: { key: "typesafeApiKey", fields: ["typesafeApiKey", "typesafe"], validate: validateJevProvider, removed: { typesafe: false } },
+  elevenlabs: { key: "elevenlabsApiKey", fields: ["elevenlabsApiKey", "voiceIsolation"], validate: validateVoiceIsolationProvider, removed: { voiceIsolation: false } },
+} as const;
+
 export function keyProviderState(env: Record<string, string | undefined>, stored: Credentials | null) {
   const openai = resolveOpenAi(env, stored), jev = resolveTypeSafe(env, stored);
   const assemblyText = assemblyTextProviderState(env, stored);
   const combined = jev.configured ? `${openai.notice} ${jev.notice}` : "Chaves de IA pendentes: OpenAI, Jev →";
-  return { openai, jev, assemblyText, notice: openai.notice && jev.notice ? combined : openai.notice ?? jev.notice };
+  return { openai, jev, assemblyText, voiceIsolation: resolveVoiceIsolation(env, stored),
+    notice: openai.notice && jev.notice ? combined : openai.notice ?? jev.notice };
 }
 
 export function assemblyTextProviderState(env: Record<string, string | undefined>, stored: Credentials | null) {
@@ -104,10 +119,12 @@ export async function providerVisual(req: IncomingMessage, res: ServerResponse, 
       if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("Configuração inválida.");
       const section = body.section;
       const removing = body.removeKey === true;
-      const allowed = removing ? ["section", "removeKey"] : section === "openai" ? ["section", "openaiApiKey", "assemblyTextProvider"] : ["section", "typesafeApiKey", "typesafe"];
-      if (!["openai", "jev"].includes(String(section)) || Object.keys(body).some(key => !allowed.includes(key))) throw new Error("Configuração inválida.");
-      const fields = removing ? section === "jev" ? { typesafe: false } : {} : section === "openai" ? validateOpenAiProvider(body) : validateJevProvider(body);
-      await saveProviderFields(opts.dir, fields, removing ? [section === "openai" ? "openaiApiKey" : "typesafeApiKey"] : undefined, opts.invalidateStored, async previous => {
+      if (typeof section !== "string" || !Object.hasOwn(SECTIONS, section)) throw new Error("Configuração inválida.");
+      const config = SECTIONS[section as keyof typeof SECTIONS];
+      const allowed: string[] = removing ? ["section", "removeKey"] : ["section", ...config.fields];
+      if (Object.keys(body).some(key => !allowed.includes(key))) throw new Error("Configuração inválida.");
+      const fields: Partial<Credentials> = removing ? { ...config.removed } : config.validate(body);
+      await saveProviderFields(opts.dir, fields, removing ? [config.key] : undefined, opts.invalidateStored, async previous => {
         if ("assemblyTextProvider" in fields && fields.assemblyTextProvider === previous.assemblyTextProvider) delete fields.assemblyTextProvider;
         if ("assemblyTextProvider" in fields && fields.assemblyTextProvider === "openai"
           && !(opts.env.OPENAI_API_KEY?.trim() || fields.openaiApiKey || previous.openaiApiKey || (await opts.loadStored())?.openaiApiKey)) throw new Error("Chave OpenAI ausente.");

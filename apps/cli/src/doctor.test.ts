@@ -48,6 +48,20 @@ it("doctor mostra o texto da Montagem: Luna sem a opção, Sol ativo com origem,
   expect(invalid.find(l => l.name === "texto da Montagem")).toMatchObject({ ok: false, detail: expect.stringContaining("DECUPA_ASSEMBLY_TEXT_PROVIDER") });
 });
 
+it("doctor mostra se a voz isolada está sem chave, com chave sem autorização ou autorizada, sem exibir a chave", async () => {
+  const line = async (stored: Parameters<typeof writeCredentials>[1], env: Record<string, string> = {}) => {
+    const home = await emptyHome();
+    await writeCredentials(home, { openaiApiKey: "user-luna", ...stored });
+    const lines = await runDoctor({ run: fakeRun, home, projectDir: await emptyHome(), env });
+    expect(JSON.stringify(lines)).not.toMatch(/eleven-secret|env-eleven/);
+    return lines.find(l => l.name === "voz isolada (ElevenLabs)");
+  };
+  expect(await line({})).toEqual({ ok: true, name: "voz isolada (ElevenLabs)", detail: "sem chave · origem: padrão" });
+  expect((await line({ elevenlabsApiKey: "eleven-secret" }))?.detail).toBe("chave presente, envio não autorizado · origem: usuário (tela)");
+  expect((await line({ elevenlabsApiKey: "eleven-secret", voiceIsolation: true }))?.detail).toBe("envio autorizado · origem: usuário (tela)");
+  expect((await line({}, { ELEVENLABS_API_KEY: "env-eleven", DECUPA_VOICE_ISOLATION: "1" }))?.detail).toBe("envio autorizado · origem: ambiente");
+});
+
 it("doctor mostra Jev desligado com flag true, igual ao estado da tela e ao cliente", async () => {
   const home = await emptyHome(), projectDir = await emptyHome();
   await writeCredentials(home, { openaiApiKey: "text", typesafe: true, typesafeApiKey: "stored-key" });

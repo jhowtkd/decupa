@@ -14,6 +14,8 @@ import {
   runRender, transcriptPath, type Executor, type PipelineJob,
 } from "../pipeline.ts";
 import { sourceMismatch } from "../session.ts";
+import { readVoiceReference } from "../voice-reference.ts";
+import { voiceReferenceLabel } from "../assembly/editor/voz-isolada.js";
 import { projectUrl } from "../project-url.ts";
 import { parseSourceTimecode } from "../assembly/timecode.ts";
 import { buildSrt, type SrtWord } from "../srt.ts";
@@ -201,6 +203,7 @@ export function createCleanupRuntime(opts: CleanupRuntimeDeps): CleanupRuntime {
           generation: current.review?.generation ?? 0, desiredGeneration: cleanup.generation(), fillerNotes: current.fillerNotes,
           source: opts.displayName ?? basename(input),
           audio: opts.audioReady(),
+          voiceReference: current.review ? voiceReferenceLabel(await readVoiceReference(pipelineJob.workDir)) : undefined,
         });
         return true;
       }

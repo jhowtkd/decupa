@@ -14,6 +14,8 @@ export default defineConfig({
       DECUPA_COMPANY_OPENAI_API_KEY: "",
       DECUPA_COMPANY_TYPESAFE_API_KEY: "",
       DECUPA_TYPESAFE: "",
+      ELEVENLABS_API_KEY: "",
+      DECUPA_VOICE_ISOLATION: "",
       DECUPA_R2_ACCOUNT_ID: "",
       DECUPA_R2_BUCKET: "",
       DECUPA_R2_ACCESS_KEY_ID: "",

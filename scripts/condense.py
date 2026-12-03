@@ -49,7 +49,28 @@ def _print_result(result) -> int:
     return 2 if result.text.lstrip().startswith("[ERROR]") else 0
 
 
+def _use_voice_reference() -> str | None:
+    reference = os.environ.get("DECUPA_CONDENSE_VOICE_REFERENCE")
+    if not reference:
+        return None
+    path = Path(reference)
+    if not path.is_file():
+        return (
+            f"[ERROR] a voz isolada que guiou esta análise sumiu de {path}. "
+            "Apague a pasta de trabalho deste vídeo para refazer a análise."
+        )
+    from ve_tools import condense as engine
+
+    measure_loudness, detect_pauses = engine.measure_loudness, engine.detect_pauses
+    engine.measure_loudness = lambda _video: measure_loudness(path)
+    engine.detect_pauses = lambda _video, **options: detect_pauses(path, **options)
+    return None
+
+
 def cmd_index(args: argparse.Namespace) -> int:
+    if error := _use_voice_reference():
+        print(error)
+        return 2
     ctx = RunContext(session_kind="cli")
     result = condense_index({
         "video_path": args.video,
@@ -72,6 +93,9 @@ class StagedPlanContext(RunContext):
 
 
 def cmd_plan(args: argparse.Namespace) -> int:
+    if error := _use_voice_reference():
+        print(error)
+        return 2
     ctx = RunContext(session_kind="cli")
     plan_args: dict = {"video_path": args.video, "keep": args.keep}
     if output_dir := os.environ.get("DECUPA_CONDENSE_PLAN_OUT"):

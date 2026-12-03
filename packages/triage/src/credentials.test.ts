@@ -107,6 +107,18 @@ describe("credentials", () => {
     expect(await readCredentials(dir)).toEqual({ openaiApiKey: "outra", typesafeApiKey: "jev-secret", typesafe: true });
   });
 
+  it("grava a chave da ElevenLabs e a autorização da voz isolada, conserva as duas ao regravar outro campo e remove só a chave", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "decupa-cred-elevenlabs-"));
+    const path = await writeCredentials(dir, { openaiApiKey: "openai", elevenlabsApiKey: "  eleven-secret ", voiceIsolation: true });
+    await expectPrivate(path);
+    await writeCredentials(dir, { typesafe: false });
+    expect(await readCredentials(dir)).toEqual({ openaiApiKey: "openai", typesafe: false, elevenlabsApiKey: "eleven-secret", voiceIsolation: true });
+    await writeCredentials(dir, { voiceIsolation: false }, { removeKeys: ["elevenlabsApiKey"] });
+    expect(await readCredentials(dir)).toEqual({ openaiApiKey: "openai", typesafe: false, voiceIsolation: false });
+    await writeFile(credentialsPath(dir), JSON.stringify({ elevenlabsApiKey: 7, voiceIsolation: "true" }));
+    expect(await readCredentials(dir)).toEqual({});
+  });
+
   it("remove só a chave pedida", async () => {
     const dir = await mkdtemp(join(tmpdir(), "decupa-cred-remove-"));
     await writeCredentials(dir, { openaiApiKey: "openai", typesafeApiKey: "jev", typesafe: true });

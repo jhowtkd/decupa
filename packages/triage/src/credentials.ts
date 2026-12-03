@@ -12,6 +12,8 @@ export type Credentials = {
   typesafe?: boolean;
   openaiApiKey?: string;
   assemblyTextProvider?: AssemblyTextProvider;
+  elevenlabsApiKey?: string;
+  voiceIsolation?: boolean;
   legacyProvider?: true;
 };
 
@@ -110,11 +112,13 @@ export async function readCredentials(dir: string): Promise<Credentials | null> 
   if (typeof rec.typesafe === "boolean") out.typesafe = rec.typesafe;
   if (typeof rec.openaiApiKey === "string" && rec.openaiApiKey.trim()) out.openaiApiKey = rec.openaiApiKey.trim();
   if (rec.assemblyTextProvider === "openai" || rec.assemblyTextProvider === "text") out.assemblyTextProvider = rec.assemblyTextProvider;
+  if (typeof rec.elevenlabsApiKey === "string" && rec.elevenlabsApiKey.trim()) out.elevenlabsApiKey = rec.elevenlabsApiKey.trim();
+  if (typeof rec.voiceIsolation === "boolean") out.voiceIsolation = rec.voiceIsolation;
   return out;
 }
 
 export async function writeCredentials(dir: string, creds: Credentials,
-  opts: { removeKeys?: ("openaiApiKey" | "typesafeApiKey")[] } = {}): Promise<string> {
+  opts: { removeKeys?: ("openaiApiKey" | "typesafeApiKey" | "elevenlabsApiKey")[] } = {}): Promise<string> {
   const path = credentialsPath(dir);
   await mkdir(join(resolve(dir), ".decupa"), { recursive: true });
   const previous = await readCredentials(dir).catch(() => null);
@@ -127,6 +131,10 @@ export async function writeCredentials(dir: string, creds: Credentials,
   if (openaiApiKey) body.openaiApiKey = openaiApiKey;
   const assemblyTextProvider = creds.assemblyTextProvider ?? previous?.assemblyTextProvider;
   if (assemblyTextProvider) body.assemblyTextProvider = assemblyTextProvider;
+  const elevenlabsApiKey = opts.removeKeys?.includes("elevenlabsApiKey") ? undefined : creds.elevenlabsApiKey ?? previous?.elevenlabsApiKey;
+  if (elevenlabsApiKey) body.elevenlabsApiKey = elevenlabsApiKey;
+  const voiceIsolation = creds.voiceIsolation ?? previous?.voiceIsolation;
+  if (voiceIsolation !== undefined) body.voiceIsolation = voiceIsolation;
   const text = `${JSON.stringify(body, null, 2)}\n`;
   if (process.platform !== "win32") {
     await publishAtomic(path, text, { durable: true, mode: 0o600 });

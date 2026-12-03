@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
-import { briefingSummary, countsFor, deliveryChecklist, deliveryFormats, exportView, formatLabel, formatOrigin, paintSceneCurrent, preparationSteps, preparationView, primaryAction, sameSceneNav, sceneNavItems, sourceProgress, sourceStatusText, stageLabel, verifyView } from "./rail.js";
+import { briefingSummary, countsFor, deliveryChecklist, deliveryFormats, exportView, formatLabel, formatOrigin, paintSceneCurrent, preparationSteps, preparationView, primaryAction, sameSceneNav, sceneNavItems, sourceProgress, sourceStatusText, stageLabel, verifyView, voiceReferenceMeta } from "./rail.js";
 
 function project(over: Record<string, unknown> = {}) {
   return {
@@ -427,4 +427,17 @@ describe("entrega", () => {
     });
     expect(verifyView(aprovado, { revision: 15, status: "confirmada" })).toMatchObject({ state: "done", showConfirm: false });
   });
+});
+
+it("a fonte analisada diz se os cortes vieram da voz isolada e, quando não, o motivo", () => {
+  const source = { id: "a", name: "fala.mp4", included: true, hasAudio: true };
+  const meta = (analysis: Record<string, unknown>, item = source) => voiceReferenceMeta({ analyses: [{ sourceId: "a", status: "ready", ...analysis }] }, item);
+  expect(meta({ voiceReference: { status: "used", mechanism: "elevenlabs-voice-isolator.r1", sha256: "f".repeat(64) } }))
+    .toEqual({ label: "voz isolada", detail: "Cortes guiados pela voz isolada. A prévia e a exportação usam o áudio original." });
+  expect(meta({ voiceReference: { status: "unused", reason: "quota" } }))
+    .toEqual({ label: "sem voz isolada", detail: "Voz isolada não usada: a conta da ElevenLabs está sem créditos ou no limite de uso. Os cortes vêm do áudio original." });
+  expect(meta({})).toEqual({ label: "sem voz isolada", detail: "Voz isolada não usada: esta análise foi feita sem ela. Os cortes vêm do áudio original." });
+  expect(meta({ status: "error" })).toBeNull();
+  expect(meta({}, { ...source, hasAudio: false })).toBeNull();
+  expect(voiceReferenceMeta({ analyses: [] }, source)).toBeNull();
 });

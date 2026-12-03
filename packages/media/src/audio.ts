@@ -12,6 +12,7 @@ export function extractAudioArgs(opts: {
   startSeconds?: number;
   durationSeconds?: number;
   audioTrack?: "first";
+  codec?: "flac";
 }): string[] {
   const sampleRate = opts.sampleRate ?? DEFAULT_SAMPLE_RATE;
   const args = ["-v", "error", "-y", "-i", opts.input];
@@ -22,7 +23,7 @@ export function extractAudioArgs(opts: {
     "-vn",
     "-ar", String(sampleRate),
     "-ac", "1",
-    "-c:a", "pcm_s16le",
+    "-c:a", opts.codec ?? "pcm_s16le",
     opts.output,
   );
   return args;
@@ -35,6 +36,7 @@ export async function extractAudio(opts: {
   startSeconds?: number;
   durationSeconds?: number;
   audioTrack?: "first";
+  codec?: "flac";
 }): Promise<void> {
   try {
     await run("ffmpeg", extractAudioArgs(opts));

@@ -4,6 +4,7 @@ import { pruneFillerExceptions, validateFillerCuts } from "./filler-store.ts";
 import { approvedSnapshot, validateTemplateReport } from "../templates/store.ts";
 import { validateAnimationNotes } from "./handoff.ts";
 import { validateDecisionReport } from "./assembly-decisions.ts";
+import { parseVoiceReference } from "../voice-reference.ts";
 import { open, readFile, unlink } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { access } from "node:fs/promises";
@@ -356,6 +357,7 @@ function validateAnalysis(value: unknown, sources: Map<string, Source>, seen: Se
   if (wordsStatus !== "ready" && wordsStatus !== "missing") {
     throw new Error(`análise ${sourceId} com wordsStatus inválido`);
   }
+  const voiceReference = parseVoiceReference(value.voiceReference);
   return {
     sourceId,
     key: nonEmptyString(value.key, `análise ${sourceId}.key`),
@@ -366,6 +368,7 @@ function validateAnalysis(value: unknown, sources: Map<string, Source>, seen: Se
     words,
     wordsStatus: wordsStatus as Analysis["wordsStatus"],
     visualCoverage: validateCoverage(value.visualCoverage, `análise ${sourceId}.visualCoverage`),
+    ...(voiceReference ? { voiceReference } : {}),
   };
 }
 

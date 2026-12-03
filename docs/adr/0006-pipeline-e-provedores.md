@@ -551,3 +551,54 @@ Cada seção abaixo é uma decisão independente, agrupada por área. **Onde** a
 - **Contexto:** O aviso inicial vem do servidor e continua válido se o refresh falhar.
 - **Decisão:** `refreshVisualNotice` (apps/cli/src/app/visual-notice.js) ignora erro de rede e mantém o banner atual.
 - **Consequências:** Limpar o banner em erro esconde o aviso durante desconexões.
+
+## voice-reference
+
+### 0006.64 Voz isolada é referência de análise, nunca saída
+
+- **Onde:** `apps/cli/src/app/pipeline.ts`, `scripts/condense.py`
+- **Contexto:** Ruído e música escondem as pausas: o motor não acha silêncio, fecha cortes por aritmética e o fim das palavras não é aparado. A voz isolada resolve a leitura, mas é áudio processado e não pode chegar ao que a pessoa ouve.
+- **Decisão:** `runIngest` (pipeline.ts) prepara a referência antes da transcrição e só três leituras a usam: o `detectSilence` que apara o fim das palavras e, no motor, `measure_loudness` e `detect_pauses` de `index` e `plan`, redirecionados por `_use_voice_reference` (condense.py) quando `cutAnalysisEnvFor` passa `DECUPA_CONDENSE_VOICE_REFERENCE`. ASR, alinhamento, snaps da Montagem, prévia, render e pacote leem a mídia original.
+- **Consequências:** Entregar a referência a outro leitor põe áudio processado na saída. Redirecionar por patch do motor cria mais um patch para manter; o wrapper já é o ponto versionado. Sem o arquivo da referência, o wrapper para com erro em vez de medir o original, porque misturar as duas leituras no mesmo trabalho desloca os cortes.
+
+### 0006.65 Envio do áudio exige autorização do usuário, além da chave
+
+- **Onde:** `packages/triage/src/company-credentials.ts`, `packages/triage/src/analysis-credentials.ts`
+- **Contexto:** A etapa roda dentro da transcrição automática, sem um clique por operação onde pedir confirmação. O envio manda o áudio inteiro a um terceiro e cobra por minuto.
+- **Decisão:** `resolveVoiceIsolation` (company-credentials.ts) só habilita com chave e com `voiceIsolation: true` salvo ou `DECUPA_VOICE_ISOLATION` exatamente `1`; outro valor definido nega. `readAnalysisCredentials` (analysis-credentials.ts) aceita do projeto apenas `voiceIsolation: false`.
+- **Consequências:** Habilitar pela presença da chave envia áudio sem consentimento. Aceitar `true` do projeto deixa uma pasta recebida mandar o áudio do usuário para fora e gastar a conta dele.
+
+### 0006.66 Referência guardada pelo conteúdo do áudio enviado
+
+- **Onde:** `apps/cli/src/app/voice-reference.ts`
+- **Contexto:** Limpeza e Montagem processam a mesma mídia em pastas diferentes, e cada chamada custa créditos.
+- **Decisão:** `prepareVoiceReference` (voice-reference.ts) guarda o FLAC em `<config>/.decupa/voice-reference/<sha256 do WAV enviado>.<VOICE_REFERENCE_MECHANISM>`, liga o arquivo na pasta de trabalho (hard link, com cópia como alternativa) e grava `voice-reference.json` com o resultado. Pedidos simultâneos da mesma entrada dividem uma chamada. Falha do provedor não é guardada; referência desalinhada é guardada como recusada. Entradas sem uso há 30 dias saem.
+- **Consequências:** Chavear por caminho ou nome paga de novo a mesma mídia. Guardar falha transitória impede nova tentativa; não guardar a recusa paga de novo por um resultado que será descartado. Mudar como a referência é produzida exige trocar `VOICE_REFERENCE_MECHANISM`.
+
+### 0006.67 Linha do tempo conferida antes do uso
+
+- **Onde:** `apps/cli/src/app/voice-reference.ts`, `packages/acoustics/src/offset.ts`
+- **Contexto:** O provedor devolve MP3; o codec e o serviço podem deslocar ou encurtar o áudio, e uma referência deslocada desloca todos os cortes.
+- **Decisão:** `sharesTimeline` (voice-reference.ts) exige diferença de duração de até 100 ms e, pela correlação dos envelopes de energia (`envelopeOffset`), atraso de até 20 ms no arquivo inteiro e em cada janela de 60 s com sinal; correlação global abaixo de 0,5 recusa. Recusada, a análise segue pelo original com o motivo `timeline`.
+- **Consequências:** Conferir só o total deixa passar desalinhamento no meio de uma mídia longa. Compensar o atraso em vez de recusar desloca cortes quando a medida erra.
+
+### 0006.68 Mídia inteira numa chamada, dentro dos limites documentados
+
+- **Onde:** `apps/cli/src/app/voice-isolator.ts`, `apps/cli/src/app/voice-reference.ts`
+- **Contexto:** A API aceita até 1 hora e 500 MB por arquivo. Dividir a mídia cria emendas que precisariam ser realinhadas.
+- **Decisão:** O envio é WAV mono de 16 kHz (uma hora ocupa cerca de 115 MB). Acima de `VOICE_ISOLATOR_MAX_SECONDS` ou `VOICE_ISOLATOR_MAX_BYTES` nada é enviado e o motivo fica registrado (`too-long`, `too-large`).
+- **Consequências:** Dividir em partes reabre o risco de desalinhamento entre elas; enviar a mídia original pode passar de 500 MB.
+
+### 0006.69 Espera da rede fora da vaga de trabalho pesado
+
+- **Onde:** `apps/cli/src/app/voice-reference.ts`
+- **Contexto:** A fila global (0005.3) limita o trabalho pesado local, e a chamada ao provedor pode levar minutos.
+- **Decisão:** Só a extração com hash e a decodificação com conferência rodam em `runHeavy`, na etapa `voice-reference`. `isolateVoice` espera fora da vaga, com tempo limite proporcional à duração (mínimo de 2 minutos, 250 ms por segundo de áudio).
+- **Consequências:** Esperar a rede dentro da vaga trava transcrições e renders de outros Projetos.
+
+### 0006.70 Falha do provedor vira motivo fixo, sem a resposta dele
+
+- **Onde:** `apps/cli/src/app/voice-isolator.ts`, `apps/cli/src/app/assembly/editor/voz-isolada.js`
+- **Contexto:** O corpo de um erro pode ecoar o que foi enviado, e um redirecionamento levaria a chave a outro host.
+- **Decisão:** `isolateVoice` (voice-isolator.ts) traduz o status em um motivo fixo, não lê o corpo do erro e recusa redirecionamento. `voiceReferenceLabel` (voz-isolada.js) monta o aviso da Limpeza e da Montagem só com textos fixos, e o trabalho termina pelo áudio original.
+- **Consequências:** Propagar a mensagem do provedor pode levar a chave ao log ou à tela; tratar a falha como erro derruba um trabalho que o áudio original resolve.

@@ -69,7 +69,9 @@ inclua `docker-compose.gpu.yml` antes do override de TLS externo. Configurar
 Os volumes nomeados são:
 
 - `decupa-cache`: `HF_HOME` e `TORCH_HOME`, incluindo modelos;
-- `decupa-config`: `~/.decupa`, credenciais, segredo de sessão e fila;
+- `decupa-config`: `~/.decupa`, credenciais, segredo de sessão, fila e a voz
+  isolada guardada por até 30 dias (`voice-reference`, só com a ElevenLabs
+  autorizada nas Configurações);
 - `decupa-projects`: `/data/projects`;
 - `decupa-media`: `/data/media`;
 - `caddy-data` e `caddy-config`: certificados e estado do proxy;
