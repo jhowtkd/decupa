@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { detectSilence, energyEnvelope, envelopeOffset, smoothEnvelope } from "@decupa/acoustics";
 import { inspectArtifact, publishAtomic } from "@decupa/cache";
 import type { FileCoordinator } from "@decupa/coordinator";
+import type { Interval } from "@decupa/core";
 import { extractAudio, hashFile, readPcm } from "@decupa/media";
 import { CancelledError, isCancelledError } from "@decupa/queue";
 import type { Transcript } from "@decupa/transcript";
@@ -29,7 +30,8 @@ const FINE_HOP_MS = 1;
 const FINE_SMOOTHING_MS = 10;
 const FINE_SEARCH_MS = 2 * MAX_LAG_MS;
 const LAG_UNCERTAINTY_MS = 0.25;
-const SILENT_FRAME_RMS = 10 ** (-50 / 20);
+const SILENT_FLOOR_DB = -50;
+const SILENT_FRAME_RMS = 10 ** (SILENT_FLOOR_DB / 20);
 
 export type VoiceReferenceReason =
   | "no-key" | "not-authorized" | "too-long" | "too-large" | "local-failure" | "timeline" | "missing-speech" | VoiceIsolatorFailure;
@@ -90,14 +92,24 @@ export async function silencesForCuts(
   if (!reference) return detect(opts);
   const silences = await detect({ ...opts, input: reference, audioTrack: undefined });
   let index = 0;
+  let originalQuiet: Interval[] | undefined;
+  let originalIndex = 0;
   for (const word of transcript.tokens.toSorted((a, b) => a.startMs - b.startMs)) {
     while (index < silences.length && silences[index]!.endMs <= word.startMs) index++;
     const pause = silences[index];
     if (!pause) break;
-    if (word.endMs > word.startMs && pause.startMs <= word.startMs && word.endMs <= pause.endMs) {
-      await recordVoiceReference(workDir, { status: "unused", reason: "missing-speech" });
-      return detect(opts);
+    if (word.endMs <= word.startMs || word.startMs < pause.startMs || pause.endMs < word.endMs) continue;
+    if (word.confidence === null) {
+      originalQuiet ??= await detect({ ...opts, thresholdDb: SILENT_FLOOR_DB, minDurationMs: 10 }).catch(error => {
+        if (isCancelledError(error)) throw error;
+        return [];
+      });
+      while (originalIndex < originalQuiet.length && originalQuiet[originalIndex]!.endMs <= word.startMs) originalIndex++;
+      const common = originalQuiet[originalIndex];
+      if (common && common.startMs <= word.startMs && word.endMs <= common.endMs) continue;
     }
+    await recordVoiceReference(workDir, { status: "unused", reason: "missing-speech" });
+    return detect(opts);
   }
   return silences;
 }

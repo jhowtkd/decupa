@@ -12,7 +12,7 @@ import { CancelledError } from "@decupa/queue";
 import { FIXTURES } from "../../../../tests/fixtures/global-setup.ts";
 import { VOICE_ISOLATOR_MAX_BYTES, VOICE_ISOLATOR_MAX_SECONDS } from "./voice-isolator.ts";
 import {
-  prepareVoiceReference, readVoiceReference, sharesTimeline, VOICE_REFERENCE_MECHANISM, VOICE_REFERENCE_STORE_TTL_MS,
+  prepareVoiceReference, readVoiceReference, sharesTimeline, silencesForCuts, VOICE_REFERENCE_MECHANISM, VOICE_REFERENCE_STORE_TTL_MS,
   voiceReferenceAudio, voiceReferenceOutdated, voiceReferencePath, type VoiceReferenceDeps,
 } from "./voice-reference.ts";
 
@@ -77,6 +77,31 @@ describe("prepareVoiceReference", () => {
     const dir = await mkdtemp(join(root, "marcador-"));
     await writeFile(join(dir, "voice-reference.json"), JSON.stringify({ status: "unused", reason: "constructor" }));
     expect(await readVoiceReference(dir)).toBeNull();
+  });
+
+  it.each([
+    ["tempo interpolado no silêncio comum", 60, 300, null, "used"],
+    ["tempo interpolado sobre fala baixa apagada", 480, 960, null, "unused"],
+    ["tempo com score zero, não nulo", 60, 300, 0, "unused"],
+  ] as const)("%s: só mantém a referência quando o silêncio explica a estimativa", async (name, startMs, endMs, confidence, status) => {
+    const dir = await mkdtemp(join(root, "palavra-baixa-"));
+    const input = join(dir, "original.wav");
+    const answer = join(dir, "isolada.mp3");
+    await ff(["-i", voice, "-af", "volume=0.025:enable='lt(t,1.15)'", input]);
+    await ff(["-i", voice, "-af", "volume=0:enable='lt(t,1.15)'", "-ar", "44100", answer]);
+    const fake = provider(answer);
+    const ctx = await scenario(fake.fetchImpl);
+    const work = await ctx.workDir();
+    expect((await prepareVoiceReference({ input, workDir: work }, ctx.deps)).status).toBe("used");
+    const opts = { input, thresholdDb: -35, minDurationMs: 150 };
+    const coversWord = (p: { startMs: number; endMs: number }) => p.startMs <= startMs && endMs <= p.endMs;
+    expect((await detectSilence(opts)).some(coversWord)).toBe(true);
+    expect((await detectSilence({ ...opts, thresholdDb: -50 })).some(coversWord)).toBe(startMs < 400);
+    await silencesForCuts(work, opts, {
+      language: "pt", tokens: [{ id: "w_0", text: name, sentenceIndex: 0, startMs, endMs, confidence }],
+    });
+    expect((await readVoiceReference(work))?.status).toBe(status);
+    expect(fake.requests).toHaveLength(1);
   });
 
   it("guarda a voz isolada e ela mostra as pausas que o áudio bruto esconde", async () => {
