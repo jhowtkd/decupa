@@ -2,11 +2,12 @@ import { randomUUID } from "node:crypto";
 import { access, chmod, constants, copyFile, link, mkdir, mkdtemp, readdir, rename, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { energyEnvelope, envelopeOffset, smoothEnvelope } from "@decupa/acoustics";
+import { detectSilence, energyEnvelope, envelopeOffset, smoothEnvelope } from "@decupa/acoustics";
 import { inspectArtifact, publishAtomic } from "@decupa/cache";
 import type { FileCoordinator } from "@decupa/coordinator";
 import { extractAudio, hashFile, readPcm } from "@decupa/media";
 import { CancelledError, isCancelledError } from "@decupa/queue";
+import type { Transcript } from "@decupa/transcript";
 import { voiceIsolationAccess, type Credentials } from "@decupa/triage";
 import { VOICE_REFERENCE_REASONS } from "./assembly/editor/voz-isolada.js";
 import { runHeavy } from "./heavy-work.ts";
@@ -31,7 +32,7 @@ const LAG_UNCERTAINTY_MS = 0.25;
 const SILENT_FRAME_RMS = 10 ** (-50 / 20);
 
 export type VoiceReferenceReason =
-  | "no-key" | "not-authorized" | "too-long" | "too-large" | "local-failure" | "timeline" | VoiceIsolatorFailure;
+  | "no-key" | "not-authorized" | "too-long" | "too-large" | "local-failure" | "timeline" | "missing-speech" | VoiceIsolatorFailure;
 
 export type VoiceReference =
   | { status: "used"; mechanism: string; sha256: string }
@@ -80,6 +81,25 @@ export async function readVoiceReference(workDir: string): Promise<VoiceReferenc
 
 export async function voiceReferenceAudio(workDir: string): Promise<string | undefined> {
   return (await readVoiceReference(workDir))?.status === "used" ? voiceReferencePath(workDir) : undefined;
+}
+
+export async function silencesForCuts(
+  workDir: string, opts: Parameters<typeof detectSilence>[0], transcript: Transcript, detect = detectSilence,
+) {
+  const reference = await voiceReferenceAudio(workDir);
+  if (!reference) return detect(opts);
+  const silences = await detect({ ...opts, input: reference, audioTrack: undefined });
+  let index = 0;
+  for (const word of transcript.tokens.toSorted((a, b) => a.startMs - b.startMs)) {
+    while (index < silences.length && silences[index]!.endMs <= word.startMs) index++;
+    const pause = silences[index];
+    if (!pause) break;
+    if (word.endMs > word.startMs && pause.startMs <= word.startMs && word.endMs <= pause.endMs) {
+      await recordVoiceReference(workDir, { status: "unused", reason: "missing-speech" });
+      return detect(opts);
+    }
+  }
+  return silences;
 }
 
 export async function voiceReferenceOutdated(
@@ -253,10 +273,14 @@ async function buildVoiceReference(opts: PrepareOptions, deps: VoiceReferenceDep
   }
 }
 
+async function recordVoiceReference(workDir: string, reference: VoiceReference): Promise<VoiceReference> {
+  await publishAtomic(markerPath(workDir), `${JSON.stringify(reference)}\n`, { mode: 0o600 });
+  if (reference.status === "unused") await rm(voiceReferencePath(workDir), { force: true });
+  return reference;
+}
+
 export async function prepareVoiceReference(opts: PrepareOptions, deps: VoiceReferenceDeps): Promise<VoiceReference> {
   const reference = await buildVoiceReference(opts, deps);
   if (opts.signal?.aborted) throw new CancelledError();
-  if (reference.status === "unused") await rm(voiceReferencePath(opts.workDir), { force: true });
-  await publishAtomic(markerPath(opts.workDir), `${JSON.stringify(reference)}\n`, { mode: 0o600 });
-  return reference;
+  return recordVoiceReference(opts.workDir, reference);
 }

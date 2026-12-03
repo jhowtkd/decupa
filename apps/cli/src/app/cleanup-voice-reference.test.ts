@@ -62,14 +62,14 @@ async function hiss(path: string): Promise<number> {
   return await rms("agudos.wav", ["-af", "highpass=f=2000"]) / await rms("tudo.wav", []);
 }
 
-function provider(status = 200) {
+function provider(status = 200, audio = join(FIXTURES, "noisy-speech-voice.mp3")) {
   const requests: string[] = [];
   const fetchImpl: typeof fetch = async (url, init) => {
     requests.push(String(url));
     expect(String(url)).toBe("https://api.elevenlabs.io/v1/audio-isolation");
     expect((init!.headers as Record<string, string>)["xi-api-key"]).toBe(KEY);
     if (status !== 200) return new Response(JSON.stringify({ detail: { message: KEY } }), { status });
-    return new Response(await readFile(join(FIXTURES, "noisy-speech-voice.mp3")), { headers: { "content-type": "audio/mpeg" } });
+    return new Response(await readFile(audio), { headers: { "content-type": "audio/mpeg" } });
   };
   return { requests, fetchImpl };
 }
@@ -173,6 +173,23 @@ it("com o provedor simulado, os limites dos cortes vêm da voz isolada e a prév
   expect(reopened.heard).toEqual([]);
   expect(again.ends).toEqual(isolated.ends);
   expect(again.clips).toEqual(isolated.clips);
+});
+
+it("descarta a voz isolada que apagou só a primeira palavra de uma fala alinhada", async () => {
+  const response = join(root, "sem-primeira-palavra.mp3");
+  await run("ffmpeg", ["-v", "error", "-i", join(FIXTURES, "noisy-speech-voice.wav"), "-af", "volume=0:enable='lt(t,1.15)'", "-ar", "44100", response]);
+  const fake = provider(200, response);
+  const before = await raw();
+  const result = await limpeza("palavra-apagada", AUTHORIZED, fake.fetchImpl, "config-palavra-apagada");
+  try {
+    expect(result.heard).toHaveLength(1);
+    expect(fake.requests).toHaveLength(1);
+    expect(notice(result)).toContain("a voz isolada não preservou a fala transcrita no original");
+    expect(result.ends).toEqual(before.ends);
+    expect(result.pauses).toBe(before.pauses);
+    expect(result.clips).toEqual(before.clips);
+    await expect(readFile(voiceReferencePath(result.workDir))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally { await result.app.close(); }
 });
 
 it.each([

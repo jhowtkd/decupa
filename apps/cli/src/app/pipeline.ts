@@ -15,7 +15,7 @@ import { enginePython, killTreeNow, terminateTree, terminateTreeAndWait } from "
 import { parseSourceTimecode, sourceMediaStartSeconds } from "./assembly/timecode.ts";
 import type { FillerSpan } from "../condense/fillers.ts";
 import { runHeavy } from "./heavy-work.ts";
-import { prepareVoiceReference, voiceReferenceAudio, type VoiceReferenceDeps } from "./voice-reference.ts";
+import { prepareVoiceReference, silencesForCuts, voiceReferenceAudio, type VoiceReferenceDeps } from "./voice-reference.ts";
 
 export interface ExecResult {
   code: number;
@@ -361,7 +361,6 @@ export async function runIngest(
     throwIfAborted(abort);
   }
   if (!hasTranscript) {
-    const reference = await voiceReferenceAudio(job.workDir);
     await activeTracer.run("transcribing", async () => {
       await runHeavy(coordinator, {
         stage: "transcribing", signal: abort,
@@ -390,9 +389,7 @@ export async function runIngest(
                     : worker,
                   extract: speech.extract,
                 }),
-                detectSilence: (o) => (speech.detectSilence ?? detectSilence)(
-                  reference ? { ...o, input: reference, audioTrack: undefined } : o,
-                ),
+                detectSilence: (o, transcript) => silencesForCuts(job.workDir, o, transcript, speech.detectSilence),
               },
             );
             return;

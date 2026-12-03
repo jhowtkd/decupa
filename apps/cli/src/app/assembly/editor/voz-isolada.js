@@ -5,6 +5,7 @@ export const VOICE_REFERENCE_REASONS = {
   "too-large": "o áudio passa de 500 MB, o limite do Voice Isolator",
   "local-failure": "não consegui preparar o áudio neste computador",
   "timeline": "a voz isolada não conferiu com a linha do tempo do original",
+  "missing-speech": "a voz isolada não preservou a fala transcrita no original",
   "key-rejected": "a ElevenLabs recusou a chave",
   "quota": "a conta da ElevenLabs está sem créditos ou no limite de uso",
   "file-rejected": "a ElevenLabs recusou o arquivo",

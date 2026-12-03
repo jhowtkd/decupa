@@ -1,10 +1,11 @@
+import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { isolateVoice, VOICE_ISOLATOR_URL, VoiceIsolatorError } from "./voice-isolator.ts";
 
-const KEY = "sk_chave_de_teste_elevenlabs_0001";
+const KEY = randomUUID();
 let dir: string;
 let audioPath: string;
 
