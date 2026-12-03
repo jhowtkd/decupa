@@ -173,7 +173,7 @@ export DECUPA_VOICE_ISOLATION=1
 
 **Limites.** A ElevenLabs aceita até 1 hora e 500 MB por arquivo. O Decupa envia a mídia inteira numa chamada só, sem dividir, para as partes não desalinharem. Acima de 1 hora, nada é enviado e os cortes seguem pelo áudio original.
 
-**Quando a voz isolada não é usada.** Sem chave, sem autorização, com a chave recusada, sem créditos, com a ElevenLabs fora do ar ou lenta, com arquivo acima do limite, ou quando a voz isolada volta com duração ou posição diferente do original, o trabalho termina como sempre, pelo áudio original, e a tela diz o motivo. Na Limpeza o aviso fica abaixo do nome da fonte ("Voz isolada não usada: …"); na Montagem, cada material mostra "voz isolada" ou "sem voz isolada", com o motivo ao passar o mouse. Uma referência desalinhada é descartada, nunca corrigida deslocando os cortes.
+**Quando a voz isolada não é usada.** Sem chave ou autorização, se a ElevenLabs falhar, se o arquivo exceder os limites ou se não for possível confirmar o alinhamento, os cortes usam o áudio original. Isso também vale se a ElevenLabs devolver um trecho mudo que tem som no original: o Decupa não presume que o som era só ruído. A Limpeza mostra o motivo abaixo do nome da fonte; na Montagem, passe o mouse sobre “sem voz isolada” no material. O Decupa nunca desloca os cortes para compensar uma referência desalinhada.
 
 **Mídia analisada antes.** Uma sessão da Limpeza já transcrita mantém os cortes que tem. Na Montagem, a análise guardada antes de ligar a voz isolada é refeita na próxima vez que aquela mídia for preparada, o que transcreve de novo e consome os créditos dela. Desligar a autorização não refaz nada.
 

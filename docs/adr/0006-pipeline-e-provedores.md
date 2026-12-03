@@ -578,9 +578,9 @@ Cada seção abaixo é uma decisão independente, agrupada por área. **Onde** a
 ### 0006.67 Linha do tempo conferida antes do uso
 
 - **Onde:** `apps/cli/src/app/voice-reference.ts`, `packages/acoustics/src/offset.ts`
-- **Contexto:** O provedor devolve MP3; o codec e o serviço podem deslocar ou encurtar o áudio, e uma referência deslocada desloca todos os cortes.
-- **Decisão:** `sharesTimeline` (voice-reference.ts) exige diferença de duração de até 100 ms e, pela correlação dos envelopes de energia (`envelopeOffset`), atraso de até 20 ms no arquivo inteiro e em cada janela de 60 s; correlação global abaixo de 0,5 recusa. Uma janela sem correspondência comprovada só passa quando a voz isolada quase não tem energia nela (menos de 5% da média do arquivo), que é o caso de um trecho sem fala. Recusada, a análise segue pelo original com o motivo `timeline`.
-- **Consequências:** Conferir só o total deixa passar desalinhamento no meio de uma mídia longa. Aceitar toda janela sem correspondência deixa passar um trecho com voz deslocado além da busca de 500 ms. Compensar o atraso em vez de recusar desloca cortes quando a medida erra.
+- **Contexto:** Um MP3 sem informações de atraso do codificador pode voltar deslocado: no ensaio com fala sintética, 25 ms reais apareciam como 20 ms com quadros de 10 ms.
+- **Decisão:** A duração pode diferir até 100 ms. No arquivo inteiro e em janelas de 60 s, conferimos a correlação dos envelopes de energia (mínimo de 0,5) e o atraso, primeiro em quadros de 10 ms numa busca de ±500 ms. Perto do limite, suavizamos o envelope de 1 ms com uma janela de Hann de 10 ms e interpolamos o pico de correlação na busca de ±40 ms. A estimativa, mais uma margem conservadora de 0,25 ms, deve caber nos 20 ms. Não deslocamos os cortes para compensar o atraso.
+- **Consequências:** Sem correspondência global, a referência é descartada. Uma janela sem correspondência local só passa se **cada quadro de 10 ms dos dois sinais** ficar em até −50 dBFS de RMS. A média da janela esconderia uma frase curta ou baixa apagada pelo provedor. Um minuto só com ruído no original pode causar a mesma recusa: antes do ASR não temos como distingui-lo de fala. Nesse caso preferimos o áudio original e mostramos o motivo `timeline`.
 
 ### 0006.68 Mídia inteira numa chamada, dentro dos limites documentados
 

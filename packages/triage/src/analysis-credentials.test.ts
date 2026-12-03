@@ -63,8 +63,9 @@ it("a autorização da voz isolada só vale quando é do usuário: projeto receb
   expect(resolveVoiceIsolation({}, forced)).toMatchObject({ configured: true, authorized: false, enabled: false });
 
   const chosen = await merged({ voiceIsolation: true }, { elevenlabsApiKey: "project-eleven", voiceIsolation: false });
-  expect(chosen).toMatchObject({ elevenlabsApiKeySource: "project", voiceIsolation: true, voiceIsolationSource: "user" });
-  expect(resolveVoiceIsolation({}, chosen)).toMatchObject({ enabled: true, source: "user" });
+  expect(chosen).toMatchObject({ voiceIsolation: true, voiceIsolationSource: "user" });
+  expect(chosen).not.toHaveProperty("elevenlabsApiKey");
+  expect(resolveVoiceIsolation({ DECUPA_VOICE_ISOLATION: "1" }, chosen)).toMatchObject({ configured: false, enabled: false });
 
   const off = await merged({ elevenlabsApiKey: "user-eleven" }, { voiceIsolation: false });
   expect(off).toMatchObject({ voiceIsolation: false, voiceIsolationSource: "project" });

@@ -4,7 +4,7 @@ export const VOICE_REFERENCE_REASONS = {
   "too-long": "a mídia passa de 1 hora, o limite do Voice Isolator",
   "too-large": "o áudio passa de 500 MB, o limite do Voice Isolator",
   "local-failure": "não consegui preparar o áudio neste computador",
-  "timeline": "a voz isolada voltou fora da linha do tempo do original",
+  "timeline": "a voz isolada não conferiu com a linha do tempo do original",
   "key-rejected": "a ElevenLabs recusou a chave",
   "quota": "a conta da ElevenLabs está sem créditos ou no limite de uso",
   "file-rejected": "a ElevenLabs recusou o arquivo",
@@ -16,6 +16,6 @@ export function voiceReferenceLabel(reference) {
   if (reference?.status === "used") {
     return "Cortes guiados pela voz isolada. A prévia e a exportação usam o áudio original.";
   }
-  const reason = VOICE_REFERENCE_REASONS[reference?.reason] ?? "esta análise foi feita sem ela";
+  const reason = Object.hasOwn(VOICE_REFERENCE_REASONS, reference?.reason) ? VOICE_REFERENCE_REASONS[reference.reason] : "esta análise foi feita sem ela";
   return "Voz isolada não usada: " + reason + ". Os cortes vêm do áudio original.";
 }

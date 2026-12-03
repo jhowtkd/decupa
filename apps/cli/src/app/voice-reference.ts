@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { access, constants, copyFile, link, mkdir, mkdtemp, readdir, rename, rm, stat, utimes } from "node:fs/promises";
+import { access, chmod, constants, copyFile, link, mkdir, mkdtemp, readdir, rename, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { energyEnvelope, envelopeOffset } from "@decupa/acoustics";
+import { energyEnvelope, envelopeOffset, smoothEnvelope } from "@decupa/acoustics";
 import { inspectArtifact, publishAtomic } from "@decupa/cache";
 import type { FileCoordinator } from "@decupa/coordinator";
 import { extractAudio, hashFile, readPcm } from "@decupa/media";
@@ -24,7 +24,11 @@ const CHECK_WINDOW_FRAMES = 6_000;
 const MAX_DURATION_DELTA_MS = 100;
 const MAX_LAG_MS = 20;
 const MIN_CORRELATION = 0.5;
-const WINDOW_SIGNAL_SHARE = 0.05;
+const FINE_HOP_MS = 1;
+const FINE_SMOOTHING_MS = 10;
+const FINE_SEARCH_MS = 2 * MAX_LAG_MS;
+const LAG_UNCERTAINTY_MS = 0.25;
+const SILENT_FRAME_RMS = 10 ** (-50 / 20);
 
 export type VoiceReferenceReason =
   | "no-key" | "not-authorized" | "too-long" | "too-large" | "local-failure" | "timeline" | VoiceIsolatorFailure;
@@ -64,7 +68,7 @@ export function parseVoiceReference(raw: unknown): VoiceReference | null {
   if (rec.status === "used" && typeof rec.mechanism === "string" && typeof rec.sha256 === "string") {
     return { status: "used", mechanism: rec.mechanism, sha256: rec.sha256 };
   }
-  if (rec.status === "unused" && typeof rec.reason === "string" && rec.reason in REASONS) {
+  if (rec.status === "unused" && typeof rec.reason === "string" && Object.hasOwn(REASONS, rec.reason)) {
     return { status: "unused", reason: rec.reason as VoiceReferenceReason };
   }
   return null;
@@ -89,28 +93,37 @@ export async function voiceReferenceOutdated(
     : reference.reason === "no-key" || reference.reason === "not-authorized";
 }
 
-function meanPower(rms: Float32Array, from: number, to: number): number {
-  let sum = 0;
-  for (let i = from; i < to; i++) sum += rms[i]! * rms[i]!;
-  return to > from ? sum / (to - from) : 0;
+function silent(rms: Float32Array, from: number, to: number): boolean {
+  for (let i = from; i < to; i++) if (rms[i]! > SILENT_FRAME_RMS) return false;
+  return true;
 }
 
 export function sharesTimeline(original: Int16Array, isolated: Int16Array, sampleRate: number): boolean {
   if (Math.abs(original.length - isolated.length) * 1000 / sampleRate > MAX_DURATION_DELTA_MS) return false;
   const reference = energyEnvelope(original, { sampleRate });
   const candidate = energyEnvelope(isolated, { sampleRate });
+  const whole = envelopeOffset({ original: reference, candidate });
+  if (!whole || whole.correlation < MIN_CORRELATION || Math.abs(whole.lagMs) >= FINE_SEARCH_MS) return false;
+
+  const fineReference = smoothEnvelope(energyEnvelope(original, { sampleRate, hopMs: FINE_HOP_MS }), FINE_SMOOTHING_MS);
+  const fineCandidate = smoothEnvelope(energyEnvelope(isolated, { sampleRate, hopMs: FINE_HOP_MS }), FINE_SMOOTHING_MS);
+  const scale = reference.hopMs / FINE_HOP_MS;
   const frames = Math.min(reference.rms.length, candidate.rms.length);
-  const aligned = (startFrame: number, endFrame: number): boolean | null => {
-    const offset = envelopeOffset({ original: reference, candidate, startFrame, endFrame });
-    if (!offset || offset.correlation < MIN_CORRELATION) return null;
-    return Math.abs(offset.lagMs) <= MAX_LAG_MS;
+  const fineMatch = (start: number, end: number): boolean => {
+    const exact = envelopeOffset({
+      original: fineReference, candidate: fineCandidate, interpolate: true,
+      startFrame: start * scale, endFrame: end * scale, maxLagMs: FINE_SEARCH_MS,
+    });
+    return exact !== null && exact.correlation >= MIN_CORRELATION && Math.abs(exact.lagMs) + LAG_UNCERTAINTY_MS <= MAX_LAG_MS;
   };
-  if (aligned(0, frames) !== true) return false;
-  const voiced = meanPower(candidate.rms, 0, frames) * WINDOW_SIGNAL_SHARE;
+  if (!fineMatch(0, frames)) return false;
   for (let start = 0; start < frames; start += CHECK_WINDOW_FRAMES) {
     const end = frames - start < CHECK_WINDOW_FRAMES * 1.5 ? frames : start + CHECK_WINDOW_FRAMES;
-    const verdict = aligned(start, end);
-    if (verdict === false || (verdict === null && meanPower(candidate.rms, start, end) > voiced)) return false;
+    if (start === 0 && end === frames) break;
+    const rough = envelopeOffset({ original: reference, candidate, startFrame: start, endFrame: end });
+    if (!rough || rough.correlation < MIN_CORRELATION) {
+      if (!silent(candidate.rms, start, end) || !silent(reference.rms, start, end)) return false;
+    } else if (Math.abs(rough.lagMs) >= FINE_SEARCH_MS || !fineMatch(start, end)) return false;
     if (end === frames) break;
   }
   return true;
@@ -152,7 +165,7 @@ async function storeEntry(
     return meta.status === "ready" ? { status: "ready" } : { status: "unused", reason: "timeline" };
   }
 
-  await mkdir(deps.storeDir, { recursive: true });
+  await mkdir(deps.storeDir, { recursive: true, mode: 0o700 });
   await access(deps.storeDir, constants.W_OK);
   const mp3 = join(dir, "isolated.mp3");
   try {
@@ -188,6 +201,7 @@ async function storeEntry(
   if (aligned) {
     const partial = `${base}.${process.pid}.${randomUUID()}.partial`;
     try {
+      await chmod(flac, 0o600);
       await copyFile(flac, partial);
       await rename(partial, `${base}.flac`);
     } catch (error) {
@@ -195,7 +209,7 @@ async function storeEntry(
       throw error;
     }
   }
-  await publishAtomic(`${base}.json`, `${JSON.stringify({ status: aligned ? "ready" : "rejected", createdAt })}\n`);
+  await publishAtomic(`${base}.json`, `${JSON.stringify({ status: aligned ? "ready" : "rejected", createdAt })}\n`, { mode: 0o600 });
   await pruneStore(deps.storeDir, createdAt);
   return aligned ? { status: "ready" } : { status: "unused", reason: "timeline" };
 }
@@ -243,6 +257,6 @@ export async function prepareVoiceReference(opts: PrepareOptions, deps: VoiceRef
   const reference = await buildVoiceReference(opts, deps);
   if (opts.signal?.aborted) throw new CancelledError();
   if (reference.status === "unused") await rm(voiceReferencePath(opts.workDir), { force: true });
-  await publishAtomic(markerPath(opts.workDir), `${JSON.stringify(reference)}\n`);
+  await publishAtomic(markerPath(opts.workDir), `${JSON.stringify(reference)}\n`, { mode: 0o600 });
   return reference;
 }

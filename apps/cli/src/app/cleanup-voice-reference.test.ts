@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +13,7 @@ import { startApp } from "./server.ts";
 import { voiceReferencePath } from "./voice-reference.ts";
 
 const run = promisify(execFile);
-const KEY = "sk_chave_de_teste_elevenlabs_0001";
+const KEY = randomUUID();
 const input = join(FIXTURES, "noisy-speech.mov");
 const WORDS = [
   ["Bom", 400, 1200, 0], ["dia.", 1220, 2550, 0], ["Vamos", 2600, 3400, 1], ["começar.", 3420, 4950, 1],

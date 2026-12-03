@@ -1,4 +1,5 @@
-import { open, readFile } from "node:fs/promises";
+import { openAsBlob } from "node:fs";
+import { open } from "node:fs/promises";
 
 export const VOICE_ISOLATOR_URL = "https://api.elevenlabs.io/v1/audio-isolation";
 export const VOICE_ISOLATOR_MAX_SECONDS = 3600;
@@ -35,7 +36,7 @@ export async function isolateVoice(opts: {
   const timeout = AbortSignal.timeout(opts.timeoutMs);
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
   const body = new FormData();
-  body.append("audio", new Blob([await readFile(opts.audioPath)], { type: "audio/wav" }), "audio.wav");
+  body.append("audio", await openAsBlob(opts.audioPath, { type: "audio/wav" }), "audio.wav");
   try {
     const response = await (opts.fetchImpl ?? fetch)(VOICE_ISOLATOR_URL, {
       method: "POST", headers: { "xi-api-key": opts.apiKey }, body, signal, redirect: "error",

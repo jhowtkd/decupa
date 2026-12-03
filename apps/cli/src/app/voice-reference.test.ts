@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,7 +18,7 @@ import {
 
 const run = promisify(execFile);
 const ff = (args: string[]) => run("ffmpeg", ["-v", "error", "-y", ...args]);
-const KEY = "sk_chave_de_teste_elevenlabs_0001";
+const KEY = randomUUID();
 const mix = join(FIXTURES, "noisy-speech.wav");
 const voice = join(FIXTURES, "noisy-speech-voice.wav");
 const voiceMp3 = join(FIXTURES, "noisy-speech-voice.mp3");
@@ -55,9 +56,9 @@ async function scenario(fetchImpl: typeof fetch, access: VoiceReferenceDeps["acc
   return { dir, deps, workDir };
 }
 
-async function variant(name: string, filter: string): Promise<string> {
+async function variant(name: string, filter: string, muxer: string[] = []): Promise<string> {
   const out = join(root, name);
-  await ff(["-i", voice, "-af", filter, "-c:a", "libmp3lame", "-b:a", "128k", "-ar", "44100", out]);
+  await ff(["-i", voice, "-af", filter, "-c:a", "libmp3lame", "-b:a", "128k", "-ar", "44100", ...muxer, out]);
   return out;
 }
 
@@ -72,6 +73,12 @@ async function filesContaining(dir: string, text: string): Promise<string[]> {
 }
 
 describe("prepareVoiceReference", () => {
+  it("ignora um motivo herdado do protótipo ao reler o marcador", async () => {
+    const dir = await mkdtemp(join(root, "marcador-"));
+    await writeFile(join(dir, "voice-reference.json"), JSON.stringify({ status: "unused", reason: "constructor" }));
+    expect(await readVoiceReference(dir)).toBeNull();
+  });
+
   it("guarda a voz isolada e ela mostra as pausas que o áudio bruto esconde", async () => {
     const fake = provider(voiceMp3);
     const { dir, deps, workDir } = await scenario(fake.fetchImpl);
@@ -81,6 +88,7 @@ describe("prepareVoiceReference", () => {
     expect(reference).toEqual({ status: "used", mechanism: VOICE_REFERENCE_MECHANISM, sha256: expect.stringMatching(/^[0-9a-f]{64}$/) });
     expect(await readVoiceReference(work)).toEqual(reference);
     expect(await voiceReferenceAudio(work)).toBe(voiceReferencePath(work));
+    if (process.platform !== "win32") expect((await stat(voiceReferencePath(work))).mode & 0o777).toBe(0o600);
     expect(fake.requests).toEqual([{ url: "https://api.elevenlabs.io/v1/audio-isolation", key: KEY, bytes: (await stat(mix)).size }]);
 
     const raw = await detectSilence({ input: mix, thresholdDb: -35, minDurationMs: 150 });
@@ -155,8 +163,9 @@ describe("prepareVoiceReference", () => {
     ["adiantada em 250 ms", "atrim=0.25:9,apad=whole_dur=9"],
     ["mais curta", "atrim=0:8"],
     ["sem fala", "volume=0"],
-  ])("descarta a referência %s e não paga outra vez por ela", async (label, filter) => {
-    const fake = provider(await variant(`${label.replaceAll(" ", "-")}.mp3`, filter));
+    ["atrasada em 25 ms por um MP3 sem cabeçalho de atraso", "anull", ["-write_xing", "0"]],
+  ])("descarta a referência %s e não paga outra vez por ela", async (label, filter, muxer = []) => {
+    const fake = provider(await variant(`${label.replaceAll(" ", "-")}.mp3`, filter, muxer));
     const { deps, workDir } = await scenario(fake.fetchImpl);
     const work = await workDir();
     expect(await prepareVoiceReference({ input: mix, workDir: work }, deps)).toEqual({ status: "unused", reason: "timeline" });
@@ -267,13 +276,41 @@ describe("sharesTimeline", () => {
     expect(sharesTimeline(original, new Int16Array(isolated.length), 8000)).toBe(false);
   });
 
-  it("recusa um trecho com voz deslocado além da busca, mesmo com o resto alinhado, e aceita um trecho longo sem fala", async () => {
-    const loop = (pcm: Int16Array, times: number): Int16Array => {
-      const out = new Int16Array(pcm.length * times);
-      for (let i = 0; i < times; i++) out.set(pcm, i * pcm.length);
-      return out;
-    };
-    const join2 = (a: Int16Array, b: Int16Array): Int16Array => { const out = new Int16Array(a.length + b.length); out.set(a); out.set(b, a.length); return out; };
+  const delayed = (pcm: Int16Array, samples: number): Int16Array => {
+    const out = new Int16Array(pcm.length);
+    if (samples > 0) out.set(pcm.subarray(0, pcm.length - samples), samples);
+    else out.set(pcm.subarray(-samples));
+    return out;
+  };
+
+  it.each([[19.5, true], [-19.5, true], [20.5, false], [-20.5, false], [25, false], [-25, false]])(
+    "mede o atraso abaixo de 1 ms: %s ms dá %s", async (lagMs, accepted) => {
+      const original = await readPcm({ input: mix, sampleRate: 8000 });
+      const isolated = await readPcm({ input: voice, sampleRate: 8000 });
+      expect(sharesTimeline(original, delayed(isolated, lagMs * 8), 8000)).toBe(accepted);
+    });
+
+  it("aceita até 19,5 ms e recusa cada amostra acima de 20 ms na vizinhança do limite, nos dois sentidos", async () => {
+    const original = await readPcm({ input: mix, sampleRate: 8000 });
+    const isolated = await readPcm({ input: voice, sampleRate: 8000 });
+    const wrong: number[] = [];
+    for (let samples = 144; samples <= 208; samples++) {
+      if (samples / 8 > 19.5 && samples / 8 <= 20) continue;
+      for (const signed of [samples, -samples]) {
+        if (sharesTimeline(original, delayed(isolated, signed), 8000) !== (samples / 8 < 20)) wrong.push(signed / 8);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  const loop = (pcm: Int16Array, times: number): Int16Array => {
+    const out = new Int16Array(pcm.length * times);
+    for (let i = 0; i < times; i++) out.set(pcm, i * pcm.length);
+    return out;
+  };
+  const join2 = (a: Int16Array, b: Int16Array): Int16Array => { const out = new Int16Array(a.length + b.length); out.set(a); out.set(b, a.length); return out; };
+
+  it("recusa um minuto de voz deslocado além da busca ou devolvido mudo, mesmo com o resto alinhado", async () => {
     const original = await readPcm({ input: mix, sampleRate: 8000 });
     const isolated = await readPcm({ input: voice, sampleRate: 8000 });
     const minute = 60 * 8000;
@@ -285,8 +322,32 @@ describe("sharesTimeline", () => {
     expect(sharesTimeline(loop(original, 20), loop(isolated, 20), 8000)).toBe(true);
     expect(sharesTimeline(loop(original, 20), displaced, 8000)).toBe(false);
 
+    const dropped = loop(isolated, 20);
+    dropped.fill(0, minute, 2 * minute);
+    expect(sharesTimeline(loop(original, 20), dropped, 8000)).toBe(false);
+  });
+
+  it("num minuto sem correspondência comprovada, só passa o silêncio dos dois lados", async () => {
+    const original = await readPcm({ input: mix, sampleRate: 8000 });
+    const isolated = await readPcm({ input: voice, sampleRate: 8000 });
     const noise = await readPcm({ input: join(FIXTURES, "noisy-speech-noise.wav"), sampleRate: 8000 });
-    expect(sharesTimeline(join2(loop(noise, 8), loop(original, 12)), join2(new Int16Array(noise.length * 8), loop(isolated, 12)), 8000)).toBe(true);
+    const roomTone = loop(noise.map((sample) => Math.round(sample * 0.005)), 8);
+    const mute = new Int16Array(roomTone.length);
+    const rest = loop(original, 12);
+    const voiced = join2(mute, loop(isolated, 12));
+
+    expect(sharesTimeline(join2(mute, rest), voiced, 8000)).toBe(true);
+    expect(sharesTimeline(join2(roomTone, rest), voiced, 8000)).toBe(true);
+
+    expect(sharesTimeline(join2(loop(noise, 8), rest), voiced, 8000)).toBe(false);
+
+    const faintPhrase = roomTone.slice();
+    faintPhrase.set(isolated.subarray(3200, 9600).map((sample) => Math.round(sample * 0.1)), 20 * 8000);
+    expect(sharesTimeline(join2(faintPhrase, rest), voiced, 8000)).toBe(false);
+
+    const residue = mute.slice();
+    residue.set(isolated.subarray(3200, 9600).map((sample) => Math.round(sample * 0.1)), 20 * 8000);
+    expect(sharesTimeline(join2(roomTone, rest), join2(residue, loop(isolated, 12)), 8000)).toBe(false);
   });
 });
 
