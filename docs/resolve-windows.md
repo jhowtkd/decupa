@@ -31,6 +31,17 @@ O servidor e a entrega nativa OTIO/DRP do Studio não fazem parte do pacote.
    scripts alheios e a conta não são apagados. Os dados da conta (com a senha
    protegida pelo Windows) e o log ficam em `%LOCALAPPDATA%\Decupa Resolve`.
 
+## Enviar feedback
+
+No macOS ou Windows, com a janela conectada ao servidor, clique em **Enviar
+feedback** ou na bandeira ao lado de uma fala para apontar o trecho. Escolha o
+tipo e descreva o que esperava e o que aconteceu. Se o envio falhar, mantenha
+a janela aberta: o texto fica no formulário para você tentar de novo.
+
+No servidor, abra **Projetos → Feedback** para ler, marcar como tratado ou
+baixar o relato em JSON. O Decupa anexa contexto técnico quando está disponível,
+mas não envia o arquivo de mídia nem a senha. Não cole segredos no relato.
+
 ## Cobertura e limites
 
 | Ambiente | O que sabemos |

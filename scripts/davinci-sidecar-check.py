@@ -381,17 +381,65 @@ class Checks(unittest.TestCase):
         cut = project()
         cut['assembly']['tracks'][0]['clips'].append(
             {'id': 'c3', 'sceneId': 's1', 'sourceId': 'a', 'sourceStartSeconds': 12, 'startFrame': 72, 'durationFrames': 24})
-        cut['analyses'] = [{'speech': [{'sourceId': 'a', 'start': 10.5, 'end': 11.5, 'text': 'fica'}, {'sourceId': 'a', 'start': 0, 'end': 4, 'text': 'sai'},
+        cut['analyses'] = [{'speech': [{'id': 'a:s2', 'sourceId': 'a', 'start': 10.5, 'end': 11.5, 'text': 'fica'}, {'sourceId': 'a', 'start': 0, 'end': 4, 'text': 'sai'},
                                        {'sourceId': 'unused', 'start': 0, 'end': 1, 'text': 'fonte fora da montagem'}]}]
         view = s.cut_view(cut)
         self.assertEqual((view['antes'], view['depois'], view['cortes'], view['revisao']), (30, 4, 3, 3))
         # Fonte a: 10–12 s e 12–13 s colados viram um trecho só; fonte b: 2,5–3,5 s.
         self.assertEqual([(part['fica'], part['peso']) for part in view['faixa']],
                          [(False, 10), (True, 3), (False, 7), (False, 2.5), (True, 1), (False, 6.5)])
-        self.assertEqual(view['falas'], [{'texto': 'sai', 'fica': False}, {'texto': 'fica', 'fica': True}])
+        self.assertEqual(view['falas'], [{'texto': 'sai', 'fica': False, 'id': None, 'fonte': 'a', 'sha256': None, 'inicio': 0, 'fim': 4},
+                                         {'texto': 'fica', 'fica': True, 'id': 'a:s2', 'fonte': 'a', 'sha256': None, 'inicio': 10.5, 'fim': 11.5}])
         tracks = cut['assembly']['tracks']
         tracks[2]['clips'], tracks[0]['clips'] = tracks[0]['clips'], []
         self.assertEqual({k: s.cut_view(cut)[k] for k in ('antes', 'depois', 'cortes', 'faixa')}, {k: view[k] for k in ('antes', 'depois', 'cortes', 'faixa')})
+
+    def test_feedback_goes_with_the_session_context_and_the_text_survives_a_failed_send(self):
+        (self.folder / 'a.mp4').write_bytes(b'aaaa'); (self.folder / 'b.mp4').write_bytes(b'bbbb')
+        bridge = self.folder / 'ponte'; bridge.mkdir()
+        ready = {'project': {**project(), 'preparation': {'status': 'ready'},
+                             'analyses': [{'speech': [{'id': 'a:s1', 'sourceId': 'a', 'start': 0, 'end': 4, 'text': 'sai'}]}]}}
+        for source in ready['project']['assembly']['sources'][:2]:
+            source['sha256'] = s.sha256_of(self.folder / source['name'])
+        failures, logins, sent = [OSError('rede fora'), PermissionError('sessão expirada')], [], []
+        def call(path, body=None, **_):
+            if path == '/api/feedback':
+                if failures:
+                    raise failures.pop(0)
+                sent.append(body)
+            if path == '/login':
+                logins.append(body)
+            return json.dumps([{'id': 'velho', 'nome': 'Aula resolve 2', 'fluxo': 'montagem'}] if path == '/api/projects' else ready)
+        desk = s.Desk({'url': 'https://decupa.exemplo', 'nome': 'Ana', 'senha': 'segredo da Ana'}, call, bridge)
+        with self.assertRaisesRegex(RuntimeError, 'Conecte ao Decupa primeiro'):
+            s.Desk(None, call, bridge).feedback('outro', 'sem conta')
+        self.request(bridge, '1795 abrir Aula resolve 2.csv', [('a.mp4', self.folder), ('b.mp4', self.folder)])
+        self.request(bridge, '1795 resolve DaVinci Resolve Studio 21.2.0.csv', [], age=0)
+        desk.tick(); self.settle()
+        self.assertEqual((desk.resolve, desk.view()['projeto'], [p.name for p in bridge.iterdir()]),
+                         ('DaVinci Resolve Studio 21.2.0', 'Aula resolve 2', ['atual.lua']))
+        server = s.window_server(desk, self.folder / 'janela.json')
+        s.threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close); self.addCleanup(server.shutdown)
+        line = desk.view()['cortes']['falas'][0]
+        report = {'tipo': 'corte', 'texto': 'Esse trecho devia ter ficado.', 'item': line}
+        def post():
+            return s.urlopen(s.Request(f'http://127.0.0.1:{server.server_port}/{desk.token}/feedback', data=json.dumps(report).encode(), method='POST'))
+        with self.assertRaises(s.HTTPError) as away:
+            post()
+        self.assertEqual((away.exception.code, json.load(away.exception)['error'], sent),
+                         (400, 'Não consegui falar com o Decupa agora. Seu texto continua aqui: tente enviar de novo.', []))
+        post()
+        self.assertEqual(logins, [{'senha': 'segredo da Ana', 'nome': 'Ana'}])
+        self.assertRegex(s.plugin_version(), r'^helper [0-9a-f]{12}, janela [0-9a-f]{12}$')
+        self.assertEqual(sent, [{**report, 'contexto': {
+            'versoes': {'plugin': s.plugin_version(), 'resolve': 'DaVinci Resolve Studio 21.2.0', 'sistema': s.platform.platform()},
+            'tela': 'cortes', 'projetoResolve': 'Aula resolve 2', 'trabalho': {'id': 'velho', 'revisao': 3},
+            'midias': [{'nome': 'a.mp4', 'segundos': None}, {'nome': 'b.mp4', 'segundos': None}]}}])
+        self.assertEqual(line, {'texto': 'sai', 'fica': False, 'id': 'a:s1', 'fonte': 'a',
+                                'sha256': s.sha256_of(self.folder / 'a.mp4'), 'inicio': 0, 'fim': 4})
+        for private in ('segredo da Ana', desk.token, str(self.folder)):
+            self.assertNotIn(private, json.dumps(sent))
 
     def test_window_only_answers_whoever_has_the_token(self):
         desk = s.Desk({'url': 'https://decupa.exemplo'}, None, self.folder)

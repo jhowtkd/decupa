@@ -3,6 +3,7 @@ import { coordinatorForProject } from "@decupa/coordinator";
 import { hasMultipleAudioTracks } from "@decupa/media";
 import { reconcileProjectCleanups } from "./project-cleanup.ts";
 import { createProjectCleanupRoutes } from "./hub/cleanup-routes.ts";
+import { createFeedbackRoutes } from "./feedback/routes.ts";
 import { initializeResourceLedger, safeSyncProject, CleanedResourceError, type ResourceLedger } from "./resource-ledger.ts";
 import { createTemplateRuntime } from "./templates/routes.ts";
 import { homedir } from "node:os";
@@ -431,6 +432,7 @@ async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: strin
     await binding;
   } : undefined;
   const projectCleanup = createProjectCleanupRoutes({ ledger, projectsRoot, now: opts.now, env, editorUi });
+  const feedback = createFeedbackRoutes({ projectsRoot, now: opts.now });
   const registry = createProjectRuntimeRegistry({
     projectsRoot,
     now: opts.now,
@@ -527,6 +529,7 @@ async function startProjectRootApp(opts: StartAppOptions & { projectsRoot: strin
         return;
       }
       if (await projectCleanup.handle(req, res, url)) return;
+      if (await feedback.handle(req, res, url)) return;
       if (url.pathname === "/api/projects") {
         if (req.method !== "GET") {
           sendJson(res, { error: "método inválido" }, 405);

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Feedback · Decupa</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/settings/tokens.css">
+<style>
+*{box-sizing:border-box}body{margin:0;background:var(--ground);color:var(--ink);font:15px/1.5 var(--sans-ui)}
+header,main{max-width:920px;margin:auto;padding:24px}header{display:flex;align-items:center;justify-content:space-between;gap:16px}
+a{color:var(--accent)}h1{font-size:28px;line-height:1.2;margin:0 0 8px}p{color:var(--muted);margin:8px 0}
+article{padding:20px 24px;margin:16px 0;background:var(--card);border:1px solid var(--line);border-radius:var(--radius-card)}
+article.done{border-style:dashed}article.done .text{color:var(--muted)}
+.meta{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;margin:0;font-size:13px}.meta strong{color:var(--accent)}.meta .state{color:var(--green)}
+.text{color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0}
+blockquote{margin:12px 0;padding:8px 14px;border-left:3px solid var(--line-strong);color:var(--muted);overflow-wrap:anywhere}
+dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:2px 14px;margin:12px 0 0;font-size:13px;color:var(--muted)}dt{color:var(--faint)}dd{margin:0;overflow-wrap:anywhere}
+.actions{display:flex;gap:16px;flex-wrap:wrap;align-items:center;margin-top:16px}
+button{font:inherit;padding:8px 14px;border:1px solid var(--line-strong);border-radius:6px;background:var(--panel2);color:var(--ink);cursor:pointer}button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+@media(max-width:600px){header,main{padding:16px}article{padding:16px}dl{grid-template-columns:1fr}}
+</style></head>
+<body>
+<header><a href="/">← Voltar aos Projetos</a><strong>decupa / feedback</strong></header>
+<main>
+<h1>Feedback dos editores</h1>
+<p>Relatos enviados pela janela do Decupa no DaVinci Resolve. O JSON de cada relato traz as versões, a revisão, o plano de cortes e o sha256 das mídias, para reproduzir o caso.</p>
+<p id="status" role="status" aria-live="polite">Carregando…</p>
+<section id="list" aria-label="Relatos"></section>
+<nav class="actions" aria-label="Páginas dos relatos">
+  <a id="recent" href="/feedback" hidden>Voltar aos mais recentes</a>
+  <a id="older" hidden>Ver relatos anteriores</a>
+</nav>
+</main><script type="module" src="/feedback/page.js"></script>
+</body></html>
