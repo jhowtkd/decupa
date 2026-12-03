@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { copyFile, link, mkdir, mkdtemp, readdir, rename, rm, stat, utimes } from "node:fs/promises";
+import { access, constants, copyFile, link, mkdir, mkdtemp, readdir, rename, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { energyEnvelope, envelopeOffset } from "@decupa/acoustics";
 import { inspectArtifact, publishAtomic } from "@decupa/cache";
 import type { FileCoordinator } from "@decupa/coordinator";
 import { extractAudio, hashFile, readPcm } from "@decupa/media";
-import { CancelledError } from "@decupa/queue";
+import { CancelledError, isCancelledError } from "@decupa/queue";
 import { voiceIsolationAccess, type Credentials } from "@decupa/triage";
 import { VOICE_REFERENCE_REASONS } from "./assembly/editor/voz-isolada.js";
 import { runHeavy } from "./heavy-work.ts";
@@ -24,6 +24,7 @@ const CHECK_WINDOW_FRAMES = 6_000;
 const MAX_DURATION_DELTA_MS = 100;
 const MAX_LAG_MS = 20;
 const MIN_CORRELATION = 0.5;
+const WINDOW_SIGNAL_SHARE = 0.05;
 
 export type VoiceReferenceReason =
   | "no-key" | "not-authorized" | "too-long" | "too-large" | "local-failure" | "timeline" | VoiceIsolatorFailure;
@@ -88,18 +89,29 @@ export async function voiceReferenceOutdated(
     : reference.reason === "no-key" || reference.reason === "not-authorized";
 }
 
+function meanPower(rms: Float32Array, from: number, to: number): number {
+  let sum = 0;
+  for (let i = from; i < to; i++) sum += rms[i]! * rms[i]!;
+  return to > from ? sum / (to - from) : 0;
+}
+
 export function sharesTimeline(original: Int16Array, isolated: Int16Array, sampleRate: number): boolean {
   if (Math.abs(original.length - isolated.length) * 1000 / sampleRate > MAX_DURATION_DELTA_MS) return false;
   const reference = energyEnvelope(original, { sampleRate });
   const candidate = energyEnvelope(isolated, { sampleRate });
-  const aligned = (startFrame?: number, endFrame?: number): boolean | null => {
+  const frames = Math.min(reference.rms.length, candidate.rms.length);
+  const aligned = (startFrame: number, endFrame: number): boolean | null => {
     const offset = envelopeOffset({ original: reference, candidate, startFrame, endFrame });
     if (!offset || offset.correlation < MIN_CORRELATION) return null;
     return Math.abs(offset.lagMs) <= MAX_LAG_MS;
   };
-  if (aligned() !== true) return false;
-  for (let start = 0; start < reference.rms.length; start += CHECK_WINDOW_FRAMES) {
-    if (aligned(start, start + CHECK_WINDOW_FRAMES) === false) return false;
+  if (aligned(0, frames) !== true) return false;
+  const voiced = meanPower(candidate.rms, 0, frames) * WINDOW_SIGNAL_SHARE;
+  for (let start = 0; start < frames; start += CHECK_WINDOW_FRAMES) {
+    const end = frames - start < CHECK_WINDOW_FRAMES * 1.5 ? frames : start + CHECK_WINDOW_FRAMES;
+    const verdict = aligned(start, end);
+    if (verdict === false || (verdict === null && meanPower(candidate.rms, start, end) > voiced)) return false;
+    if (end === frames) break;
   }
   return true;
 }
@@ -140,6 +152,8 @@ async function storeEntry(
     return meta.status === "ready" ? { status: "ready" } : { status: "unused", reason: "timeline" };
   }
 
+  await mkdir(deps.storeDir, { recursive: true });
+  await access(deps.storeDir, constants.W_OK);
   const mp3 = join(dir, "isolated.mp3");
   try {
     await isolateVoice({
@@ -171,7 +185,6 @@ async function storeEntry(
   }
 
   const createdAt = (deps.now ?? Date.now)();
-  await mkdir(deps.storeDir, { recursive: true });
   if (aligned) {
     const partial = `${base}.${process.pid}.${randomUUID()}.partial`;
     try {
@@ -190,23 +203,17 @@ async function storeEntry(
 async function buildVoiceReference(opts: PrepareOptions, deps: VoiceReferenceDeps): Promise<VoiceReference> {
   const access = await deps.access();
   if ("reason" in access) return { status: "unused", reason: access.reason };
-  const dir = await mkdtemp(join(tmpdir(), "decupa-voice-"));
+  let dir: string | undefined;
   try {
-    const wav = join(dir, "audio.wav");
-    let sha256: string;
-    let bytes: number;
-    try {
-      ({ sha256, bytes } = await runHeavy(opts.coordinator, {
-        stage: "voice-reference", signal: opts.signal, onQueued: opts.onQueued, onStarted: opts.onStarted,
-        build: async () => {
-          await extractAudio({ input: opts.input, output: wav, ...(opts.audioTrack ? { audioTrack: opts.audioTrack } : {}) });
-          return { sha256: await hashFile(wav), bytes: (await stat(wav)).size };
-        },
-      }));
-    } catch {
-      if (opts.signal?.aborted) throw new CancelledError();
-      return { status: "unused", reason: "local-failure" };
-    }
+    const scratch = dir = await mkdtemp(join(tmpdir(), "decupa-voice-"));
+    const wav = join(scratch, "audio.wav");
+    const { sha256, bytes } = await runHeavy(opts.coordinator, {
+      stage: "voice-reference", signal: opts.signal, onQueued: opts.onQueued, onStarted: opts.onStarted,
+      build: async () => {
+        await extractAudio({ input: opts.input, output: wav, ...(opts.audioTrack ? { audioTrack: opts.audioTrack } : {}) });
+        return { sha256: await hashFile(wav), bytes: (await stat(wav)).size };
+      },
+    });
     const seconds = Math.max(0, bytes - UPLOAD_HEADER_BYTES) / UPLOAD_BYTES_PER_SECOND;
     if (seconds > VOICE_ISOLATOR_MAX_SECONDS) return { status: "unused", reason: "too-long" };
     if (bytes > VOICE_ISOLATOR_MAX_BYTES) return { status: "unused", reason: "too-large" };
@@ -214,7 +221,7 @@ async function buildVoiceReference(opts: PrepareOptions, deps: VoiceReferenceDep
     const base = join(deps.storeDir, `${sha256}.${VOICE_REFERENCE_MECHANISM}`);
     let entry = await flights.get(base)?.catch(() => undefined);
     if (!entry) {
-      const flight = storeEntry(base, wav, seconds, access.apiKey, dir, opts, deps);
+      const flight = storeEntry(base, wav, seconds, access.apiKey, scratch, opts, deps);
       flights.set(base, flight);
       entry = await flight.finally(() => { if (flights.get(base) === flight) flights.delete(base); });
     }
@@ -224,8 +231,11 @@ async function buildVoiceReference(opts: PrepareOptions, deps: VoiceReferenceDep
     await rm(target, { force: true });
     await link(`${base}.flac`, target).catch(() => copyFile(`${base}.flac`, target));
     return { status: "used", mechanism: VOICE_REFERENCE_MECHANISM, sha256 };
+  } catch (error) {
+    if (opts.signal?.aborted || isCancelledError(error)) throw new CancelledError();
+    return { status: "unused", reason: "local-failure" };
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    if (dir) await rm(dir, { recursive: true, force: true });
   }
 }
 

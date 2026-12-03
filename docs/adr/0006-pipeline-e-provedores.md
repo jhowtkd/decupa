@@ -565,22 +565,22 @@ Cada seção abaixo é uma decisão independente, agrupada por área. **Onde** a
 
 - **Onde:** `packages/triage/src/company-credentials.ts`, `packages/triage/src/analysis-credentials.ts`
 - **Contexto:** A etapa roda dentro da transcrição automática, sem um clique por operação onde pedir confirmação. O envio manda o áudio inteiro a um terceiro e cobra por minuto.
-- **Decisão:** `resolveVoiceIsolation` (company-credentials.ts) só habilita com chave e com `voiceIsolation: true` salvo ou `DECUPA_VOICE_ISOLATION` exatamente `1`; outro valor definido nega. `readAnalysisCredentials` (analysis-credentials.ts) aceita do projeto apenas `voiceIsolation: false`.
+- **Decisão:** `resolveVoiceIsolation` (company-credentials.ts) só habilita com chave e com `voiceIsolation: true` salvo ou `DECUPA_VOICE_ISOLATION` exatamente `1`; outro valor não vazio nega. Variável vazia conta como ausente, como em `resolveTypeSafe`, porque o Compose e a suíte passam variáveis não definidas como vazias, e aí vale a escolha salva pelo usuário. `readAnalysisCredentials` (analysis-credentials.ts) aceita do projeto apenas `voiceIsolation: false`.
 - **Consequências:** Habilitar pela presença da chave envia áudio sem consentimento. Aceitar `true` do projeto deixa uma pasta recebida mandar o áudio do usuário para fora e gastar a conta dele.
 
 ### 0006.66 Referência guardada pelo conteúdo do áudio enviado
 
 - **Onde:** `apps/cli/src/app/voice-reference.ts`
 - **Contexto:** Limpeza e Montagem processam a mesma mídia em pastas diferentes, e cada chamada custa créditos.
-- **Decisão:** `prepareVoiceReference` (voice-reference.ts) guarda o FLAC em `<config>/.decupa/voice-reference/<sha256 do WAV enviado>.<VOICE_REFERENCE_MECHANISM>`, liga o arquivo na pasta de trabalho (hard link, com cópia como alternativa) e grava `voice-reference.json` com o resultado. Pedidos simultâneos da mesma entrada dividem uma chamada. Falha do provedor não é guardada; referência desalinhada é guardada como recusada. Entradas sem uso há 30 dias saem.
-- **Consequências:** Chavear por caminho ou nome paga de novo a mesma mídia. Guardar falha transitória impede nova tentativa; não guardar a recusa paga de novo por um resultado que será descartado. Mudar como a referência é produzida exige trocar `VOICE_REFERENCE_MECHANISM`.
+- **Decisão:** `prepareVoiceReference` (voice-reference.ts) guarda o FLAC em `<config>/.decupa/voice-reference/<sha256 do WAV enviado>.<VOICE_REFERENCE_MECHANISM>`, liga o arquivo na pasta de trabalho (hard link, com cópia como alternativa) e grava `voice-reference.json` com o resultado. Pedidos simultâneos da mesma entrada dividem uma chamada. Falha do provedor não é guardada; referência desalinhada é guardada como recusada. Entradas sem uso há 30 dias saem. A pasta do cache é criada e conferida antes da chamada paga, e qualquer falha local vira o motivo `local-failure`.
+- **Consequências:** Chavear por caminho ou nome paga de novo a mesma mídia. Guardar falha transitória impede nova tentativa; não guardar a recusa paga de novo por um resultado que será descartado. Propagar a falha do cache derruba uma transcrição que o áudio original resolve, e conferir a pasta só depois da chamada paga por um resultado que não dá para guardar. Mudar como a referência é produzida exige trocar `VOICE_REFERENCE_MECHANISM`.
 
 ### 0006.67 Linha do tempo conferida antes do uso
 
 - **Onde:** `apps/cli/src/app/voice-reference.ts`, `packages/acoustics/src/offset.ts`
 - **Contexto:** O provedor devolve MP3; o codec e o serviço podem deslocar ou encurtar o áudio, e uma referência deslocada desloca todos os cortes.
-- **Decisão:** `sharesTimeline` (voice-reference.ts) exige diferença de duração de até 100 ms e, pela correlação dos envelopes de energia (`envelopeOffset`), atraso de até 20 ms no arquivo inteiro e em cada janela de 60 s com sinal; correlação global abaixo de 0,5 recusa. Recusada, a análise segue pelo original com o motivo `timeline`.
-- **Consequências:** Conferir só o total deixa passar desalinhamento no meio de uma mídia longa. Compensar o atraso em vez de recusar desloca cortes quando a medida erra.
+- **Decisão:** `sharesTimeline` (voice-reference.ts) exige diferença de duração de até 100 ms e, pela correlação dos envelopes de energia (`envelopeOffset`), atraso de até 20 ms no arquivo inteiro e em cada janela de 60 s; correlação global abaixo de 0,5 recusa. Uma janela sem correspondência comprovada só passa quando a voz isolada quase não tem energia nela (menos de 5% da média do arquivo), que é o caso de um trecho sem fala. Recusada, a análise segue pelo original com o motivo `timeline`.
+- **Consequências:** Conferir só o total deixa passar desalinhamento no meio de uma mídia longa. Aceitar toda janela sem correspondência deixa passar um trecho com voz deslocado além da busca de 500 ms. Compensar o atraso em vez de recusar desloca cortes quando a medida erra.
 
 ### 0006.68 Mídia inteira numa chamada, dentro dos limites documentados
 

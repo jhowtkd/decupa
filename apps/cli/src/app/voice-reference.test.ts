@@ -229,6 +229,18 @@ describe("prepareVoiceReference", () => {
     expect(await readdir(work)).toEqual([]);
   });
 
+  it("cache que não aceita gravação não paga a chamada nem derruba o trabalho: segue pelo áudio original", async () => {
+    const fake = provider(voiceMp3);
+    const { dir, deps, workDir } = await scenario(fake.fetchImpl);
+    await writeFile(join(dir, "bloqueio"), "x");
+    const work = await workDir();
+    const blocked = { ...deps, storeDir: join(dir, "bloqueio", "store") };
+    expect(await prepareVoiceReference({ input: mix, workDir: work }, blocked)).toEqual({ status: "unused", reason: "local-failure" });
+    expect(fake.requests).toEqual([]);
+    expect(await readVoiceReference(work)).toEqual({ status: "unused", reason: "local-failure" });
+    expect(await voiceReferenceAudio(work)).toBeUndefined();
+  });
+
   it("apaga do cache o que ficou sem uso além do prazo", async () => {
     const fake = provider(voiceMp3);
     const { deps, workDir } = await scenario(fake.fetchImpl);
@@ -253,6 +265,28 @@ describe("sharesTimeline", () => {
     expect(sharesTimeline(original, delayed, 8000)).toBe(false);
     expect(sharesTimeline(original, isolated.subarray(0, isolated.length - 4000), 8000)).toBe(false);
     expect(sharesTimeline(original, new Int16Array(isolated.length), 8000)).toBe(false);
+  });
+
+  it("recusa um trecho com voz deslocado além da busca, mesmo com o resto alinhado, e aceita um trecho longo sem fala", async () => {
+    const loop = (pcm: Int16Array, times: number): Int16Array => {
+      const out = new Int16Array(pcm.length * times);
+      for (let i = 0; i < times; i++) out.set(pcm, i * pcm.length);
+      return out;
+    };
+    const join2 = (a: Int16Array, b: Int16Array): Int16Array => { const out = new Int16Array(a.length + b.length); out.set(a); out.set(b, a.length); return out; };
+    const original = await readPcm({ input: mix, sampleRate: 8000 });
+    const isolated = await readPcm({ input: voice, sampleRate: 8000 });
+    const minute = 60 * 8000;
+
+    const displaced = loop(isolated, 20);
+    const middle = displaced.slice(minute, 2 * minute);
+    displaced.set(middle.subarray(minute - 16_000), minute);
+    displaced.set(middle.subarray(0, minute - 16_000), minute + 16_000);
+    expect(sharesTimeline(loop(original, 20), loop(isolated, 20), 8000)).toBe(true);
+    expect(sharesTimeline(loop(original, 20), displaced, 8000)).toBe(false);
+
+    const noise = await readPcm({ input: join(FIXTURES, "noisy-speech-noise.wav"), sampleRate: 8000 });
+    expect(sharesTimeline(join2(loop(noise, 8), loop(original, 12)), join2(new Int16Array(noise.length * 8), loop(isolated, 12)), 8000)).toBe(true);
   });
 });
 

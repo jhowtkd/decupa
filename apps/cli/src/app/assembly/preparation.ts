@@ -537,6 +537,7 @@ async function runPreparationOperation(
                 words: previous?.words ?? [],
                 wordsStatus: previous?.wordsStatus ?? "ready",
                 visualCoverage: coverage,
+                ...(previous?.voiceReference ? { voiceReference: previous.voiceReference } : {}),
               }]);
               return {
                 ...p,

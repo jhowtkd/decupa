@@ -176,6 +176,13 @@ describe("resolveVoiceIsolation", () => {
       .toMatchObject({ enabled: true, source: "environment" });
   });
 
+  it.each(["", "   "])("flag vazia %j conta como ausente: vale a escolha salva pelo usuário", flag => {
+    const env = { DECUPA_VOICE_ISOLATION: flag };
+    expect(resolveVoiceIsolation(env, { elevenlabsApiKey: "stored-key", voiceIsolation: true })).toEqual({ configured: true, authorized: true, enabled: true, source: "credentials" });
+    expect(resolveVoiceIsolation(env, { elevenlabsApiKey: "stored-key", voiceIsolation: false })).toMatchObject({ authorized: false, enabled: false });
+    expect(voiceIsolationAccess(env, { elevenlabsApiKey: "stored-key" })).toEqual({ reason: "not-authorized" });
+  });
+
   it.each(["0", "true", "2", " 1 "])("flag %j nega o envio mesmo com a autorização salva", flag => {
     const stored = { elevenlabsApiKey: "stored-key", voiceIsolation: true };
     expect(resolveVoiceIsolation({ DECUPA_VOICE_ISOLATION: flag }, stored)).toMatchObject({ authorized: false, enabled: false, source: "environment" });
