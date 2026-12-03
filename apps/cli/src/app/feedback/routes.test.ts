@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { blankProject } from "../assembly/routes.ts";
 import { compileScenes, validateProposal } from "../assembly/scenes.ts";
 import { createProject } from "../assembly/store.ts";
@@ -16,8 +16,8 @@ import { FEEDBACK_TYPES } from "./routes.ts";
 const run = promisify(execFile);
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "../../../../..");
-const PASSWORD = "senha de teste do feedback";
-const SECRET = "segredo de sessão do teste";
+const PASSWORD = randomUUID();
+const SECRET = randomUUID();
 const WINDOW_TOKEN = "token-da-janela-do-plugin";
 const LINES: [number, number, string][] = [
   [0.2, 4.2, "Bom dia a todos e obrigado por virem."],
@@ -28,7 +28,7 @@ const executor = { async run() { return { code: 0, stdout: "", stderr: "" }; } }
 const stops: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const stop of stops.splice(0).reverse()) await stop(); });
 
-async function boot() {
+async function boot(start = startApp) {
   const base = await mkdtemp(join(tmpdir(), "decupa-feedback-"));
   const root = join(base, "raiz");
   const mediaPath = join(base, "midia", "entrevista.mp4");
@@ -63,7 +63,7 @@ async function boot() {
   await createProject(join(root, "entrevista"), project);
 
   let clock = Date.UTC(2026, 11, 3, 12);
-  const app = await startApp({
+  const app = await start({
     projectsRoot: root, port: 0, autoStart: false, executor, now: () => clock += 1000,
     env: { DECUPA_AUTH_PASSWORD: PASSWORD, DECUPA_SESSION_SECRET: SECRET },
   });
@@ -94,6 +94,36 @@ const report = (cookie = "") => ({
     midias: [{ nome: "entrevista.mp4", segundos: 24, caminho: "/Users/ana/Movies/entrevista.mp4" }, "lixo", { segundos: 3 }],
     senha: PASSWORD, credenciais: { token: WINDOW_TOKEN, cookie },
   },
+});
+
+it("grava o relato se a identificação da versão falhar e tenta de novo no próximo envio", async () => {
+  vi.resetModules();
+  let unavailable = true;
+  vi.doMock("node:fs/promises", async (importOriginal) => {
+    const fs = await importOriginal<typeof import("node:fs/promises")>();
+    return { ...fs, readFile: async (...args: Parameters<typeof fs.readFile>) => {
+      if (unavailable && args[0] === join(REPO, "pnpm-lock.yaml")) throw new Error("leitura indisponível");
+      return fs.readFile(...args);
+    } };
+  });
+  try {
+    const { startApp: start } = await import("../server.ts");
+    const { call } = await boot(start);
+    const result = await call("/api/feedback", { tipo: "interface", texto: "A janela abriu vazia." });
+    expect(result.status).toBe(201);
+    const { id } = await result.json() as { id: string };
+    const saved = await (await call(`/api/feedback/${id}.json`)).json();
+    expect(saved).toMatchObject({ texto: "A janela abriu vazia.", contexto: { versoes: { servidor: null } } });
+    unavailable = false;
+    const next = await call("/api/feedback", { tipo: "outro", texto: "Segundo relato." });
+    expect(next.status).toBe(201);
+    const recovered = (await next.json() as { id: string }).id;
+    expect(await (await call(`/api/feedback/${recovered}.json`)).json()).toMatchObject({
+      contexto: { versoes: { servidor: expect.stringMatching(/\([0-9a-f]{12}\)$/) } },
+    });
+  } finally {
+    vi.doUnmock("node:fs/promises");
+  }
 });
 
 it("exige sessão e valida tipo, texto e tamanho antes de gravar", async () => {

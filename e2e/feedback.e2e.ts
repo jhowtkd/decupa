@@ -1,10 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test, expect } from "./apoio/fixtures.ts";
 import { sha256Arquivo } from "./apoio/bancada.ts";
 import { REPO } from "./apoio/servidor.ts";
-
-const SENHA = "senha-de-teste-e2e";
 
 test("janela do Resolve: mantém o trecho, a revisão e o texto quando precisa reenviar", async ({ page }) => {
   const url = "http://127.0.0.1:7788/janela-de-teste/";
@@ -48,8 +47,9 @@ test("janela do Resolve: mantém o trecho, a revisão e o texto quando precisa r
 });
 
 test("feedback: o relato do plugin aparece na lista da equipe como texto, sai em JSON e é marcado como tratado", async ({ page, semear, servidor }) => {
+  const senha = randomUUID();
   const semeado = await semear("jornada");
-  const srv = await servidor({ raiz: semeado.raiz, variante: "studio", senha: SENHA });
+  const srv = await servidor({ raiz: semeado.raiz, variante: "studio", senha });
   const id = semeado.projetos[0]!.id;
   const sha256 = await sha256Arquivo(join(dirname(semeado.raiz), "midia", "entrevista.mp4"));
   const texto = 'Esse trecho devia ter ficado. <img src=x onerror="document.title=1">';
@@ -65,7 +65,7 @@ test("feedback: o relato do plugin aparece na lista da equipe como texto, sai em
 
   await page.goto(`${srv.url}/`);
   await page.getByLabel("Nome de exibição").fill("Pessoa E2E");
-  await page.getByLabel("Senha").fill(SENHA);
+  await page.getByLabel("Senha").fill(senha);
   await page.getByRole("button", { name: "Entrar" }).click();
   await expect(page).toHaveURL(`${srv.url}/`);
   expect((await page.request.post(`${srv.url}/api/feedback`, { data: relato })).status()).toBe(201);

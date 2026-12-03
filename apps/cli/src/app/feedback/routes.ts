@@ -140,9 +140,9 @@ async function plan(projectsRoot: string, id: string, expected: number | null) {
   };
 }
 
-let serverVersion: Promise<string> | undefined;
+let serverVersion: Promise<string | null> | undefined;
 
-function version(): Promise<string> {
+function version(): Promise<string | null> {
   serverVersion ??= (async () => {
     const pkg = JSON.parse(await readFile(join(REPO, "apps/cli/package.json"), "utf8")) as { version: string };
     const paths = ["pnpm-lock.yaml"];
@@ -152,7 +152,10 @@ function version(): Promise<string> {
     const hash = createHash("sha256");
     for (const path of paths.sort()) hash.update(path).update("\0").update(await readFile(join(REPO, path))).update("\0");
     return `${pkg.version} (${hash.digest("hex").slice(0, 12)})`;
-  })();
+  })().catch(() => {
+    serverVersion = undefined;
+    return null;
+  });
   return serverVersion;
 }
 
