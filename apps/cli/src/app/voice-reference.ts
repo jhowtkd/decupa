@@ -34,7 +34,7 @@ const SILENT_FLOOR_DB = -50;
 const SILENT_FRAME_RMS = 10 ** (SILENT_FLOOR_DB / 20);
 
 export type VoiceReferenceReason =
-  | "no-key" | "not-authorized" | "too-long" | "too-large" | "local-failure" | "timeline" | "missing-speech" | VoiceIsolatorFailure;
+  | "no-key" | "not-authorized" | "too-long" | "too-large" | "timeline" | "missing-speech" | VoiceIsolatorFailure;
 
 export type VoiceReference =
   | { status: "used"; mechanism: string; sha256: string }

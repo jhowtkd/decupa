@@ -27,6 +27,17 @@ const failure = async (fetchImpl: typeof fetch, extra?: { signal?: AbortSignal; 
 };
 
 describe("isolateVoice", () => {
+  it("não culpa a ElevenLabs quando o WAV local não abre ou a resposta não pode ser gravada", async () => {
+    let calls = 0;
+    const fetchImpl: typeof fetch = async () => { calls++; return new Response("mp3", { headers: { "content-type": "audio/mpeg" } }); };
+    const opts = { apiKey: KEY, timeoutMs: 5_000, fetchImpl };
+    await expect(isolateVoice({ ...opts, audioPath: join(dir, "sumiu.wav"), outputPath: join(dir, "out.mp3") }))
+      .rejects.toMatchObject({ reason: "local-failure" });
+    expect(calls).toBe(0);
+    await expect(isolateVoice({ ...opts, audioPath, outputPath: dir })).rejects.toMatchObject({ reason: "local-failure" });
+    expect(calls).toBe(1);
+  });
+
   it("envia o áudio no contrato documentado e grava a resposta", async () => {
     const seen: { url: string; init: RequestInit }[] = [];
     await call(async (input, init) => {

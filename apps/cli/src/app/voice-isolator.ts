@@ -7,7 +7,7 @@ export const VOICE_ISOLATOR_MAX_BYTES = 500_000_000;
 
 const MAX_RESPONSE_BYTES = 1024 * 1024 * 1024;
 
-export type VoiceIsolatorFailure = "key-rejected" | "quota" | "file-rejected" | "timeout" | "provider-failure";
+export type VoiceIsolatorFailure = "key-rejected" | "quota" | "file-rejected" | "timeout" | "provider-failure" | "local-failure";
 
 export class VoiceIsolatorError extends Error {
   readonly name = "VoiceIsolatorError";
@@ -25,6 +25,14 @@ function failureFor(status: number): VoiceIsolatorFailure {
   return "provider-failure";
 }
 
+async function localFile<T>(action: () => Promise<T>): Promise<T> {
+  try {
+    return await action();
+  } catch {
+    throw new VoiceIsolatorError("local-failure");
+  }
+}
+
 export async function isolateVoice(opts: {
   audioPath: string;
   outputPath: string;
@@ -36,7 +44,7 @@ export async function isolateVoice(opts: {
   const timeout = AbortSignal.timeout(opts.timeoutMs);
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
   const body = new FormData();
-  body.append("audio", await openAsBlob(opts.audioPath, { type: "audio/wav" }), "audio.wav");
+  body.append("audio", await localFile(() => openAsBlob(opts.audioPath, { type: "audio/wav" })), "audio.wav");
   try {
     const response = await (opts.fetchImpl ?? fetch)(VOICE_ISOLATOR_URL, {
       method: "POST", headers: { "xi-api-key": opts.apiKey }, body, signal, redirect: "error",
@@ -45,17 +53,20 @@ export async function isolateVoice(opts: {
       await response.body?.cancel().catch(() => undefined);
       throw new VoiceIsolatorError(response.ok ? "provider-failure" : failureFor(response.status));
     }
-    const file = await open(opts.outputPath, "w");
+    const file = await localFile(() => open(opts.outputPath, "w")).catch(async error => {
+      await response.body?.cancel().catch(() => undefined);
+      throw error;
+    });
     try {
       let bytes = 0;
       for await (const chunk of response.body) {
         bytes += chunk.byteLength;
         if (bytes > MAX_RESPONSE_BYTES) throw new VoiceIsolatorError("provider-failure");
-        await file.write(chunk);
+        await localFile(() => file.write(chunk));
       }
       if (bytes === 0) throw new VoiceIsolatorError("provider-failure");
     } finally {
-      await file.close();
+      await localFile(() => file.close());
     }
   } catch (error) {
     if (error instanceof VoiceIsolatorError || opts.signal?.aborted) throw error;
