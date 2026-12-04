@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { FIXTURES } from "../../../../tests/fixtures/global-setup.ts";
 import { startApp, type AppHandle } from "./server.ts";
-import { createMediaRuntime, writeBufferFully } from "./media-runtime.ts";
+import { createMediaRuntime } from "./media-runtime.ts";
+import { writeBufferFully } from "./write-buffer-fully.ts";
 
 const executor = { async run() { return { code: 0, stdout: "", stderr: "" }; } };
 const apps: AppHandle[] = [];

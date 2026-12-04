@@ -1,5 +1,6 @@
 import { openAsBlob } from "node:fs";
-import { open } from "node:fs/promises";
+import { lstat, open, rm } from "node:fs/promises";
+import { writeBufferFully } from "./write-buffer-fully.ts";
 
 export const VOICE_ISOLATOR_URL = "https://api.elevenlabs.io/v1/audio-isolation";
 export const VOICE_ISOLATOR_MAX_SECONDS = 3600;
@@ -45,6 +46,7 @@ export async function isolateVoice(opts: {
   const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
   const body = new FormData();
   body.append("audio", await localFile(() => openAsBlob(opts.audioPath, { type: "audio/wav" })), "audio.wav");
+  let openedOutput = false;
   try {
     const response = await (opts.fetchImpl ?? fetch)(VOICE_ISOLATOR_URL, {
       method: "POST", headers: { "xi-api-key": opts.apiKey }, body, signal, redirect: "error",
@@ -57,19 +59,31 @@ export async function isolateVoice(opts: {
       await response.body?.cancel().catch(() => undefined);
       throw error;
     });
+    openedOutput = true;
     try {
       let bytes = 0;
       for await (const chunk of response.body) {
+        if (bytes + chunk.byteLength > MAX_RESPONSE_BYTES) throw new VoiceIsolatorError("provider-failure");
+        await localFile(() => writeBufferFully(file, chunk, bytes, signal));
         bytes += chunk.byteLength;
-        if (bytes > MAX_RESPONSE_BYTES) throw new VoiceIsolatorError("provider-failure");
-        await localFile(() => file.write(chunk));
       }
       if (bytes === 0) throw new VoiceIsolatorError("provider-failure");
     } finally {
       await localFile(() => file.close());
     }
+    signal.throwIfAborted();
   } catch (error) {
-    if (error instanceof VoiceIsolatorError || opts.signal?.aborted) throw error;
-    throw new VoiceIsolatorError(timeout.aborted ? "timeout" : "provider-failure");
+    if (openedOutput) {
+      try {
+        if ((await lstat(opts.outputPath)).isFile()) await rm(opts.outputPath, { force: true });
+      } catch (cleanupError) {
+        opts.signal?.throwIfAborted();
+        if ((cleanupError as NodeJS.ErrnoException).code !== "ENOENT") throw new VoiceIsolatorError("local-failure");
+      }
+    }
+    opts.signal?.throwIfAborted();
+    if (timeout.aborted) throw new VoiceIsolatorError("timeout");
+    if (error instanceof VoiceIsolatorError) throw error;
+    throw new VoiceIsolatorError("provider-failure");
   }
 }

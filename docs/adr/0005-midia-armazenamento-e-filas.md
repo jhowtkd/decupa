@@ -176,7 +176,7 @@ Cada seção abaixo é uma decisão independente, agrupada por área. **Onde** a
 
 - **Onde:** `apps/cli/src/app/media-runtime.ts`
 - **Contexto:** `FileHandle.write` pode gravar menos bytes que o pedido.
-- **Decisão:** `writeBufferFully` (media-runtime.ts) repete até gravar tudo.
+- **Decisão:** `writeBufferFully` (write-buffer-fully.ts) repete até gravar tudo e falha se uma escrita não avançar. Uploads e a gravação do MP3 de isolamento usam a mesma primitiva.
 - **Consequências:** Usar write direto pode corromper o parcial silenciosamente.
 
 ### 0005.16 Acervo em runtime global
