@@ -45,6 +45,7 @@ import { createProjectRuntimeRegistry, listProjectRootEntries, PROJECT_ID_PATTER
 import { createAuthRuntime, requestIdentity } from "./auth.ts";
 import { requireEditReservation } from "./edit-reservation.ts";
 import { createServerSpeechRuntime, type ServerSpeechRuntime } from "./speech-runtime.ts";
+import { voiceReferenceDeps } from "./voice-reference.ts";
 
 export { projectUrl };
 export { MAX_BODY_BYTES } from "./cleanup/routes.ts";
@@ -753,6 +754,7 @@ async function createCleanupProjectRuntime(opts: CleanupProjectRuntimeOptions): 
   const closeSpeech = speechSetup.closeSpeech;
   const speech = speechSetup.speech ? { ...speechSetup.speech,
     coordinator: opts.prefix ? coordinatorForProject(speechSetup.speech.coordinator, workDir) : speechSetup.speech.coordinator,
+    voice: voiceReferenceDeps({ env: visualEnv, loadStored: opts.loadStored, configDir: visualDir, fetchImpl: opts.fetchImpl }),
   } : undefined;
   const ingestAbort = new AbortController();
 
@@ -1172,7 +1174,8 @@ async function createAssemblyProjectRuntime(opts: Omit<StartAppOptions, "port"> 
       describeClient: opts.describeClient ?? ((opts.allowPaidVisual || opts.providerConfigDir) ? transports.visualClient : undefined),
       resolveOperationDeps,
       fillerFetchImpl: opts.fetchImpl,
-      speech: speech.speech ? { ...speech.speech, coordinator: opts.prefix ? coordinatorForProject(speech.speech.coordinator, opts.dir) : speech.speech.coordinator } : undefined,
+      speech: speech.speech ? { ...speech.speech, coordinator: opts.prefix ? coordinatorForProject(speech.speech.coordinator, opts.dir) : speech.speech.coordinator,
+        voice: voiceReferenceDeps({ env: opts.visualEnv, loadStored, configDir: opts.visualDir, fetchImpl: opts.fetchImpl }) } : undefined,
       coordinator: opts.coordinator,
       now: opts.now,
       identity: requestIdentity,

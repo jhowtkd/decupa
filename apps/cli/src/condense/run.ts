@@ -7,7 +7,7 @@ type PrepTranscribeOptions = { input: string; language?: string; model?: string;
 
 export interface CondensePrepDeps {
   transcribe: (o: PrepTranscribeOptions) => Promise<Transcript>;
-  detectSilence: (o: { input: string; thresholdDb: number; minDurationMs: number; audioTrack?: "first" }) => Promise<Interval[]>;
+  detectSilence: (o: { input: string; thresholdDb: number; minDurationMs: number; audioTrack?: "first" }, transcript: Transcript) => Promise<Interval[]>;
 }
 
 export interface CondensePrepResult {
@@ -29,7 +29,7 @@ export async function runCondensePrep(
 
   const silences = opts.trim === false
     ? undefined
-    : await deps.detectSilence({ input: opts.input, thresholdDb: -35, minDurationMs: 150, audioTrack: opts.audioTrack });
+    : await deps.detectSilence({ input: opts.input, thresholdDb: -35, minDurationMs: 150, audioTrack: opts.audioTrack }, transcript);
 
   const before = transcript.tokens.reduce((n, t) => n + (t.endMs - t.startMs), 0);
   const converted = await writeCondenseTranscript(transcript, opts.out, { silences });

@@ -45,9 +45,10 @@ it("primeira tela em branco omite consentimento e chave Jev", async () => {
   expect(bodies[1]).toHaveProperty("typesafe", false);
 });
 
-it("tela de configurações tem só duas seções, OpenAI e Jev, sem campos de preset, modelo ou endpoint", async () => {
+it("tela de configurações tem só três seções, OpenAI, Jev e ElevenLabs, sem campos de preset, modelo ou endpoint", async () => {
   const html = await readFile(new URL("./settings.html", import.meta.url), "utf8");
-  expect(html).toContain('<a href="#openai">OpenAI</a><a href="#jev">Jev</a>');
+  expect(html).toContain('<nav aria-label="Seções das configurações"><a href="#openai">OpenAI</a><a href="#jev">Jev</a><a href="#elevenlabs">ElevenLabs</a></nav>');
+  expect(html.match(/<section /g)).toHaveLength(3);
   for (const id of ["preset", "model", "endpoint", "textKey", "textForm", "textImages", "testText"]) expect(html).not.toContain(`id="${id}"`);
   expect(html).not.toMatch(/Z\.ai|Gemini|MiniMax|GLM/i);
 });
@@ -277,4 +278,34 @@ it.each(["./page.html", "./assembly/page.html"])("banner de %s preserva falta Op
   expect(link.textContent).toContain("ative o Jev");
   expect(link.href).toBe("/settings#openai");
   expect(state.jev.enabled).toBe(false);
+});
+
+it("seção da voz isolada diz o que sai do computador e quanto custa, parte desmarcada e salva a chave com a autorização", async () => {
+  const html = await readFile(new URL("./settings.html", import.meta.url), "utf8");
+  const section = html.match(/<section id="elevenlabs"[\s\S]*?<\/section>/)![0];
+  for (const text of ["envia o áudio de cada mídia nova ao Voice Isolator da ElevenLabs", "continuam com o áudio original",
+    "1.000 créditos por minuto", "1 hora e 500 MB", "Autorizo enviar o áudio à ElevenLabs"]) expect(section).toContain(text);
+  expect(section).toContain('<input id="elevenlabsKey" type="password" autocomplete="off"');
+
+  const script = await settingsScript(), document = documentStub();
+  let state = keyProviderState({}, { openaiApiKey: "hidden", elevenlabsApiKey: "hidden-eleven" });
+  const bodies: unknown[] = [];
+  const fetch = async (_url: string, opts?: RequestInit) => { if (opts?.method === "POST") bodies.push(JSON.parse(String(opts.body))); return new Response(JSON.stringify(state)); };
+  new Script(script).runInNewContext({ document, fetch });
+  await ready();
+  expect(document.getElementById("voiceIsolation").checked).toBe(false);
+  expect(document.getElementById("elevenlabsState").textContent).toBe("Origem: credenciais. Chave salva, envio não autorizado: os cortes usam o áudio original.");
+
+  document.getElementById("voiceIsolation").checked = true; document.getElementById("elevenlabsKey").value = "eleven-new";
+  document.getElementById("openaiKey").value = "luna-rascunho";
+  state = keyProviderState({}, { openaiApiKey: "hidden", elevenlabsApiKey: "hidden-eleven", voiceIsolation: true });
+  await document.getElementById("elevenlabsForm").onsubmit({ preventDefault() {}, target: document.getElementById("elevenlabsForm") });
+  expect(bodies).toEqual([{ section: "elevenlabs", elevenlabsApiKey: "eleven-new", voiceIsolation: true }]);
+  expect(document.getElementById("elevenlabsKey").value).toBe("");
+  expect(document.getElementById("openaiKey").value).toBe("luna-rascunho");
+  expect(document.getElementById("elevenlabsState").textContent).toContain("Envio autorizado");
+  expect(document.getElementById("elevenlabsMessage").textContent).toContain("Configuração salva");
+
+  await document.getElementById("removeElevenlabs").onclick();
+  expect(bodies[1]).toEqual({ section: "elevenlabs", removeKey: true });
 });

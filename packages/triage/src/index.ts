@@ -18,7 +18,7 @@ export { readCredentials, writeCredentials, credentialsPath } from "./credential
 export { readAnalysisCredentials, createCredentialsReader } from "./analysis-credentials.ts";
 export { mtimeCached } from "./config-cache.ts";
 export type { AnalysisCredentials } from "./analysis-credentials.ts";
-export { companyCredentialsFromEnv, envWithStoredTypeSafe, installCompanyCredentials, resolveTypeSafe } from "./company-credentials.ts";
+export { companyCredentialsFromEnv, envWithStoredTypeSafe, installCompanyCredentials, resolveTypeSafe, resolveVoiceIsolation, voiceIsolationAccess } from "./company-credentials.ts";
 export { analysisClientOptions, assemblyTextClientOptions, createAnalysisClient, createVisualClient, visualClientOptions } from "./analysis-client.ts";
 export { payloadProfile, payloadProfileKey } from "./payload-profile.ts";
 export type { PayloadProfile } from "./payload-profile.ts";

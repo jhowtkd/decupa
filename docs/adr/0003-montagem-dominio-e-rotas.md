@@ -1779,3 +1779,12 @@ Cada seção abaixo é uma decisão independente, agrupada por área. **Onde** a
 5. **Decisão:** buildPeaks (apps/cli/src/app/assembly/waveform.ts) cria o diretório de saída e escreve o PCM cru num temporário (<outPath>.<pid>.tmp.pcm), lido depois para agregar. (`apps/cli/src/app/assembly/waveform.ts`)
    - **Contexto:** O Executor só devolve stdout como texto e o ffmpeg não cria diretórios ausentes.
    - **Consequências:** Ler PCM pelo stdout corrompe os bytes; sem mkdir o ffmpeg falha.
+
+## voice-reference
+
+### 0003.203 Análise registra se os cortes vieram da voz isolada
+
+- **Onde:** `apps/cli/src/app/assembly/analysis.ts`
+- **Contexto:** A identidade da análise é compartilhada entre consumidores (0003.2), mas uma análise feita sem a voz isolada não pode passar por uma feita com ela (0006.64).
+- **Decisão:** `analysisKey` não muda. `buildAnalysis` (analysis.ts) grava `voiceReference` na análise, e `readCached` recusa uma análise de fala quando `voiceReferenceOutdated`: recurso ligado e análise sem o registro, feita sem chave ou autorização, ou com outro mecanismo. A pasta de trabalho antiga é apagada antes de refazer. Falha do provedor e mídia acima do limite não refazem. A etapa de imagens de `runPreparation` (preparation.ts) repassa o `voiceReference` ao regravar a análise no Projeto.
+- **Consequências:** Pôr a referência na chave duplica transcrições entre consumidores e perde o reaproveitamento com o recurso desligado. Refazer por falha transitória retranscreve a cada preparação enquanto o provedor estiver fora. Perder o registro na etapa de imagens faz o material dizer que os cortes vieram do áudio original.

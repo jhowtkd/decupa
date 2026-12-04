@@ -30,6 +30,7 @@ jobs:
       MINIMAX_API_KEY: ""
       DECUPA_API_KEY: ""
       TYPESAFE_API_KEY: ""
+      ELEVENLABS_API_KEY: ""
     steps:
       - uses: actions/checkout@v4
 

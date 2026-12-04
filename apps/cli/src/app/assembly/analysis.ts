@@ -8,6 +8,7 @@ import { CancelledError, createLimitedQueue, isCancelledError } from "@decupa/qu
 import { PROMPT_VERSION, parseSpeechIndex } from "@decupa/triage";
 import type { Executor, IngestSpeech } from "../pipeline.ts";
 import { runIngest, transcriptPath } from "../pipeline.ts";
+import { readVoiceReference, voiceReferenceOutdated } from "../voice-reference.ts";
 import type { Analysis, Source, Span, Word } from "./types.ts";
 
 export const TRANSCRIBE_LANGUAGE = "pt";
@@ -102,6 +103,9 @@ async function readCached(
   await migrateLegacyRefs(resultPath(projectDir, source.sha256, opts), inspection.value, analysisLedger(projectDir, opts), source.sha256, analysisKey(source.sha256, purpose));
   const stored = unwrapStored(inspection.value);
   if (!stored || stored.analysis.key !== analysisKey(source.sha256, purpose) || stored.analysis.status !== "ready") {
+    return null;
+  }
+  if (source.hasAudio && purpose === "asr" && await voiceReferenceOutdated(stored.analysis.voiceReference, opts.speech?.voice)) {
     return null;
   }
   const ttlMs = opts.ttlMs;
@@ -279,6 +283,9 @@ async function buildAnalysis(
   }
 
   const workDir = join(analysisCacheDir(dir, source.sha256, opts), "work");
+  if (await voiceReferenceOutdated(await readVoiceReference(workDir), opts.speech?.voice)) {
+    await rm(workDir, { recursive: true, force: true });
+  }
   await mkdir(join(workDir, "out"), { recursive: true });
   try {
     await runIngest(
@@ -312,6 +319,7 @@ async function buildAnalysis(
   try {
     const raw = JSON.parse(await readFile(join(workDir, "out", "speech_index.json"), "utf8"));
     const words = await wordsFromCache(workDir, source);
+    const voiceReference = await readVoiceReference(workDir);
     const analysis: Analysis = {
       sourceId: source.id,
       key,
@@ -321,6 +329,7 @@ async function buildAnalysis(
       words: words ?? [],
       wordsStatus: words ? "ready" : "missing",
       visualCoverage: { ...EMPTY_COVERAGE },
+      ...(voiceReference ? { voiceReference } : {}),
     };
     if (opts?.signal?.aborted) throw new CancelledError();
     await saveAnalysis(dir, source.sha256, analysis, opts);

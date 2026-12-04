@@ -462,3 +462,37 @@ it("ponta a ponta: ligar o Sol pela tela faz a proposta da Montagem chamá-lo; e
   expect(calls.at(-1)).toMatchObject({ url: OPENAI_URL, model: "gpt-6-luna" });
   expect(calls).toHaveLength(3);
 });
+
+it.each(["montagem", "limpeza"])("%s salva a chave da ElevenLabs e a autorização sem eco; remover a chave também retira a autorização", async mode => {
+  const { user, base, post } = await boot(mode);
+  const key = "eleven-fake-key-1234567890";
+  const html = await (await fetch(base + "/settings", { headers: { accept: "text/html" } })).text();
+  expect(html).toContain("ElevenLabs · Voz isolada");
+  expect((await (await fetch(base + "/provider/keys")).json() as ReturnType<typeof keyProviderState>).voiceIsolation)
+    .toEqual({ configured: false, authorized: false, enabled: false, source: "default" });
+
+  const keyOnly = await post({ section: "elevenlabs", elevenlabsApiKey: key, voiceIsolation: false });
+  expect(keyOnly.status).toBe(200);
+  const keyOnlyText = await keyOnly.text();
+  expect(keyOnlyText).not.toContain(key);
+  expect((JSON.parse(keyOnlyText) as ReturnType<typeof keyProviderState>).voiceIsolation).toEqual({ configured: true, authorized: false, enabled: false, source: "user" });
+
+  const authorized = await post({ section: "elevenlabs", elevenlabsApiKey: "", voiceIsolation: true });
+  expect((await authorized.json() as ReturnType<typeof keyProviderState>).voiceIsolation).toEqual({ configured: true, authorized: true, enabled: true, source: "user" });
+  expect(await readCredentials(user)).toMatchObject({ elevenlabsApiKey: key, voiceIsolation: true, typesafeApiKey: "old-jev", typesafe: true });
+  if (process.platform !== "win32") expect((await stat(credentialsPath(user))).mode & 0o777).toBe(0o600);
+
+  const before = await readFile(credentialsPath(user), "utf8");
+  for (const invalid of [{ section: "elevenlabs", elevenlabsApiKey: key }, { section: "elevenlabs", voiceIsolation: "true" },
+    { section: "elevenlabs", voiceIsolation: true, typesafe: true }, { section: "elevenlabs", voiceIsolation: true, elevenlabsApiKey: "curta" },
+    { section: "jev", typesafe: true, voiceIsolation: true }, { section: "constructor", voiceIsolation: true }]) {
+    const response = await post(invalid); expect(response.status).toBe(400); expect(await response.text()).not.toContain(key);
+  }
+  expect(await readFile(credentialsPath(user), "utf8")).toBe(before);
+
+  const removed = await post({ section: "elevenlabs", removeKey: true });
+  expect((await removed.json() as ReturnType<typeof keyProviderState>).voiceIsolation).toMatchObject({ configured: false, authorized: false, enabled: false });
+  const after = await readCredentials(user);
+  expect(after).not.toHaveProperty("elevenlabsApiKey");
+  expect(after).toMatchObject({ voiceIsolation: false, typesafeApiKey: "old-jev", typesafe: true });
+});

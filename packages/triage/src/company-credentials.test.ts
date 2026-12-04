@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { credentialsPath, readCredentials, writeCredentials } from "./credentials.ts";
-import { companyCredentialsFromEnv, envWithStoredTypeSafe, installCompanyCredentials, resolveTypeSafe } from "./company-credentials.ts";
+import { companyCredentialsFromEnv, envWithStoredTypeSafe, installCompanyCredentials, resolveTypeSafe, resolveVoiceIsolation, voiceIsolationAccess } from "./company-credentials.ts";
 import { readAnalysisCredentials } from "./analysis-credentials.ts";
 import { createAssemblyDecisionContext } from "../../../apps/cli/src/app/assembly/assembly-decisions.ts";
 
@@ -149,4 +149,43 @@ it("usuário vence a chave da OpenAI e os campos do Jev do projeto", async () =>
   await writeCredentials(project, { openaiApiKey: "project-openai", typesafeApiKey: "project-jev", typesafe: true });
   await writeCredentials(user, { openaiApiKey: "user-openai", typesafeApiKey: "user-jev", typesafe: false });
   expect(await readAnalysisCredentials(project, user)).toMatchObject({ openaiApiKey: "user-openai", typesafeApiKey: "user-jev", typesafe: false, typesafeSource: "user" });
+});
+
+describe("resolveVoiceIsolation", () => {
+  it.each([
+    [{ ELEVENLABS_API_KEY: "env-key" }, null, "environment"],
+    [{}, { elevenlabsApiKey: "stored-key" }, "credentials"],
+  ] as const)("ter a chave não autoriza o envio do áudio %j", (env, stored, source) => {
+    expect(resolveVoiceIsolation(env, stored)).toEqual({ configured: true, authorized: false, enabled: false, source });
+    expect(voiceIsolationAccess(env, stored)).toEqual({ reason: "not-authorized" });
+  });
+
+  it("sem chave não há envio, mesmo autorizado", () => {
+    expect(resolveVoiceIsolation({}, null)).toEqual({ configured: false, authorized: false, enabled: false, source: "default" });
+    expect(resolveVoiceIsolation({ DECUPA_VOICE_ISOLATION: "1" }, { voiceIsolation: true })).toMatchObject({ configured: false, authorized: true, enabled: false });
+    expect(voiceIsolationAccess({ DECUPA_VOICE_ISOLATION: "1", ELEVENLABS_API_KEY: "  " }, { voiceIsolation: true })).toEqual({ reason: "no-key" });
+  });
+
+  it("a autorização salva ou DECUPA_VOICE_ISOLATION=1 liberam, e a chave do ambiente vence a salva", () => {
+    const stored = { elevenlabsApiKey: "stored-key", voiceIsolation: true };
+    expect(resolveVoiceIsolation({}, stored)).toEqual({ configured: true, authorized: true, enabled: true, source: "credentials" });
+    expect(voiceIsolationAccess({}, stored)).toEqual({ apiKey: "stored-key" });
+    expect(voiceIsolationAccess({ ELEVENLABS_API_KEY: " env-key " }, stored)).toEqual({ apiKey: "env-key" });
+    expect(voiceIsolationAccess({ ELEVENLABS_API_KEY: "env-key", DECUPA_VOICE_ISOLATION: "1" }, null)).toEqual({ apiKey: "env-key" });
+    expect(resolveVoiceIsolation({ DECUPA_VOICE_ISOLATION: "1" }, { elevenlabsApiKey: "stored-key", voiceIsolation: false }))
+      .toMatchObject({ enabled: true, source: "environment" });
+  });
+
+  it.each(["", "   "])("flag vazia %j conta como ausente: vale a escolha salva pelo usuário", flag => {
+    const env = { DECUPA_VOICE_ISOLATION: flag };
+    expect(resolveVoiceIsolation(env, { elevenlabsApiKey: "stored-key", voiceIsolation: true })).toEqual({ configured: true, authorized: true, enabled: true, source: "credentials" });
+    expect(resolveVoiceIsolation(env, { elevenlabsApiKey: "stored-key", voiceIsolation: false })).toMatchObject({ authorized: false, enabled: false });
+    expect(voiceIsolationAccess(env, { elevenlabsApiKey: "stored-key" })).toEqual({ reason: "not-authorized" });
+  });
+
+  it.each(["0", "true", "2", " 1 "])("flag %j nega o envio mesmo com a autorização salva", flag => {
+    const stored = { elevenlabsApiKey: "stored-key", voiceIsolation: true };
+    expect(resolveVoiceIsolation({ DECUPA_VOICE_ISOLATION: flag }, stored)).toMatchObject({ authorized: false, enabled: false, source: "environment" });
+    expect(voiceIsolationAccess({ DECUPA_VOICE_ISOLATION: flag }, stored)).toEqual({ reason: "not-authorized" });
+  });
 });

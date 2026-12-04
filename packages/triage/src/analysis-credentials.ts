@@ -6,6 +6,8 @@ export type AnalysisCredentials = Credentials & {
   assemblyTextProviderSource?: "user" | "project";
   typesafeSource?: "user" | "project";
   typesafeApiKeySource?: "user" | "project";
+  elevenlabsApiKeySource?: "user";
+  voiceIsolationSource?: "user" | "project";
 };
 
 export async function readAnalysisCredentials(dir: string, userDir: string,
@@ -23,6 +25,9 @@ export async function readAnalysisCredentials(dir: string, userDir: string,
   const typesafe = user?.typesafe ?? project?.typesafe;
   if (typesafeApiKey) { out.typesafeApiKey = typesafeApiKey; out.typesafeApiKeySource = user?.typesafeApiKey ? "user" : "project"; }
   if (typesafe !== undefined) { out.typesafe = typesafe; out.typesafeSource = user?.typesafe !== undefined ? "user" : "project"; }
+  const voiceIsolation = user?.voiceIsolation ?? (project?.voiceIsolation === false ? false : undefined);
+  if (user?.elevenlabsApiKey) { out.elevenlabsApiKey = user.elevenlabsApiKey; out.elevenlabsApiKeySource = "user"; }
+  if (voiceIsolation !== undefined) { out.voiceIsolation = voiceIsolation; out.voiceIsolationSource = user?.voiceIsolation !== undefined ? "user" : "project"; }
   return out;
 }
 

@@ -18,6 +18,8 @@ export const TRUTH = {
   ],
 } as const;
 
+export const NOISY_SPEECH = [[0.4, 1.1], [1.22, 1.9], [2.6, 3.3], [3.42, 4.2], [5, 5.8], [5.95, 6.7], [7.6, 8.4]] as const;
+
 const exists = (p: string) => access(p).then(() => true, () => false);
 const ff = (args: string[]) => run("ffmpeg", ["-v", "error", "-y", ...args]);
 
@@ -99,5 +101,25 @@ export default async function setup(): Promise<void> {
     ]);
     await ff(["-display_rotation:v:0", "90", "-i", src, "-map", "0", "-c", "copy", rotated]);
     await rm(src);
+  }
+
+  const noisyVideo = join(FIXTURES, "noisy-speech.mov");
+  if (!(await exists(noisyVideo))) {
+    const voice = join(FIXTURES, "noisy-speech-voice.wav");
+    const noise = join(FIXTURES, "noisy-speech-noise.wav");
+    const noisy = join(FIXTURES, "noisy-speech.wav");
+    const gate = NOISY_SPEECH.map(([start, end]) => `between(t,${start},${end})`).join("+");
+    await ff(["-f", "lavfi", "-i", `aevalsrc=exprs='0.45*sin(2*PI*190*t)*(${gate})':s=16000:d=9`, "-c:a", "pcm_s16le", voice]);
+    await ff([
+      "-f", "lavfi", "-i", "anoisesrc=color=pink:amplitude=0.25:seed=7:r=16000:d=9",
+      "-f", "lavfi", "-i", "sine=frequency=110:sample_rate=16000:duration=9",
+      "-filter_complex", "[1]volume=0.4[hum];[0][hum]amix=inputs=2:normalize=0", "-ac", "1", "-c:a", "pcm_s16le", noise,
+    ]);
+    await ff(["-i", voice, "-i", noise, "-filter_complex", "amix=inputs=2:normalize=0", "-c:a", "pcm_s16le", noisy]);
+    await ff(["-i", voice, "-c:a", "libmp3lame", "-b:a", "128k", "-ar", "44100", join(FIXTURES, "noisy-speech-voice.mp3")]);
+    await ff([
+      "-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=9", "-i", noisy,
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", "-shortest", noisyVideo,
+    ]);
   }
 }

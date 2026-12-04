@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { assemblyTextProviderState, keyProviderState, validateJevProvider, validateOpenAiProvider } from "./provider-visual.ts";
+import { assemblyTextProviderState, keyProviderState, validateJevProvider, validateOpenAiProvider, validateVoiceIsolationProvider } from "./provider-visual.ts";
 
 const stored = { openaiApiKey: "openai-fake" };
 
@@ -27,6 +27,24 @@ it("validateJevProvider exige a escolha de usar ou não o Jev e aceita a chave",
   expect(validateJevProvider({ typesafe: true, typesafeApiKey: "jev-fake-key-1234567890" })).toEqual({ typesafe: true, typesafeApiKey: "jev-fake-key-1234567890" });
   expect(validateJevProvider({ typesafe: false })).toEqual({ typesafe: false });
   expect(() => validateJevProvider({ typesafeApiKey: "jev-fake-key-1234567890" })).toThrow();
+});
+
+it("validateVoiceIsolationProvider exige a escolha de autorizar ou não o envio e aceita a chave", () => {
+  expect(validateVoiceIsolationProvider({ voiceIsolation: true, elevenlabsApiKey: "eleven-fake-key-1234567890" }))
+    .toEqual({ voiceIsolation: true, elevenlabsApiKey: "eleven-fake-key-1234567890" });
+  expect(validateVoiceIsolationProvider({ voiceIsolation: false, elevenlabsApiKey: "" })).toEqual({ voiceIsolation: false });
+  expect(() => validateVoiceIsolationProvider({ elevenlabsApiKey: "eleven-fake-key-1234567890" })).toThrow();
+  expect(() => validateVoiceIsolationProvider({ voiceIsolation: "true" })).toThrow();
+  expect(() => validateVoiceIsolationProvider(null)).toThrow();
+});
+
+it("keyProviderState: a voz isolada aparece sem a chave e não entra no aviso de chaves pendentes", () => {
+  const off = keyProviderState({}, stored);
+  expect(off.voiceIsolation).toEqual({ configured: false, authorized: false, enabled: false, source: "default" });
+  const on = keyProviderState({}, { ...stored, elevenlabsApiKey: "eleven-fake-key", voiceIsolation: true });
+  expect(on.voiceIsolation).toMatchObject({ configured: true, authorized: true, enabled: true });
+  expect(on.notice).toBe(off.notice);
+  expect(JSON.stringify(on)).not.toContain("eleven-fake-key");
 });
 
 it("assemblyTextProviderState: openai expõe modelo/esforço fixos sem rede", () => {

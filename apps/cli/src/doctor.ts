@@ -1,7 +1,7 @@
 import { access } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { analysisClientOptions, OPENAI_ASSEMBLY_TEXT_EFFORT, OPENAI_ASSEMBLY_TEXT_MODEL, payloadProfileKey, readAnalysisCredentials, resolveAssemblyTextProvider, resolveOpenAi, resolveTypeSafe } from "@decupa/triage";
+import { analysisClientOptions, OPENAI_ASSEMBLY_TEXT_EFFORT, OPENAI_ASSEMBLY_TEXT_MODEL, payloadProfileKey, readAnalysisCredentials, resolveAssemblyTextProvider, resolveOpenAi, resolveTypeSafe, resolveVoiceIsolation } from "@decupa/triage";
 import { DEFAULT_ENGINE, enginePatchError, SPEECH_SCRIPT, SpawnExecutor } from "./app/pipeline.ts";
 import { enginePython } from "./runtime.ts";
 
@@ -125,6 +125,9 @@ export async function runDoctor(deps: DoctorDeps = {}): Promise<DoctorLine[]> {
     } catch (error) {
       lines.push({ ok: false, name: "texto da Montagem", detail: error instanceof Error ? error.message : String(error) });
     }
+    const voice = resolveVoiceIsolation(env, stored);
+    lines.push({ ok: true, name: "voz isolada (ElevenLabs)", detail:
+      `${voice.enabled ? "envio autorizado" : voice.configured ? "chave presente, envio não autorizado" : "sem chave"} · origem: ${origins[voice.source]}` });
   }
 
   return lines;

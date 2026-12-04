@@ -22,6 +22,24 @@ export function resolveTypeSafe(env: Record<string, string | undefined>, stored?
       : "Decisões automáticas desligadas: o Jev está sem chave. Configure →" };
 }
 
+export function resolveVoiceIsolation(env: Record<string, string | undefined>, stored?: Credentials & {
+  voiceIsolationSource?: "user" | "project"; elevenlabsApiKeySource?: "user" | "project";
+} | null) {
+  const configured = Boolean(env.ELEVENLABS_API_KEY?.trim() || stored?.elevenlabsApiKey);
+  const flag = env.DECUPA_VOICE_ISOLATION?.trim() || undefined;
+  const authorized = flag !== undefined ? env.DECUPA_VOICE_ISOLATION === "1" : stored?.voiceIsolation === true;
+  const source: "environment" | "user" | "project" | "credentials" | "default" = flag ? "environment" : stored?.voiceIsolation !== undefined ? stored.voiceIsolationSource ?? "credentials"
+    : env.ELEVENLABS_API_KEY?.trim() ? "environment" : stored?.elevenlabsApiKey ? stored.elevenlabsApiKeySource ?? "credentials" : "default";
+  return { configured, authorized, enabled: configured && authorized, source };
+}
+
+export function voiceIsolationAccess(env: Record<string, string | undefined>, stored?: Credentials | null):
+  { apiKey: string } | { reason: "no-key" | "not-authorized" } {
+  const apiKey = env.ELEVENLABS_API_KEY?.trim() || stored?.elevenlabsApiKey;
+  if (!apiKey) return { reason: "no-key" };
+  return resolveVoiceIsolation(env, stored).enabled ? { apiKey } : { reason: "not-authorized" };
+}
+
 export function envWithStoredTypeSafe(
   env: Record<string, string | undefined>,
   stored: Credentials | null | undefined,

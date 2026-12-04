@@ -15,6 +15,7 @@ import { deriveLifecycle, retentionMs, type ProjectLifecycle } from "./project-l
 const QUEUE_STAGES: Record<string, string> = {
   speech: "Processar áudio", transcription: "Transcrever áudio", transcribing: "Transcrever áudio",
   indexing: "Indexar mídia", visual: "Analisar imagens", rendering: "Renderizar prévia",
+  "voice-reference": "Isolar a voz",
   preparing: "Preparar montagem", planning: "Planejar limpeza",
   queued: "Aguardando na fila", ready: "Concluída", error: "Falha", cancelled: "Cancelada", idle: "Sem etapa em execução",
 };

@@ -466,6 +466,29 @@ describe("runPreparation", () => {
     expect(done.scenes).toHaveLength(1);
   });
 
+  it("a análise por imagens conserva o registro de onde vieram os cortes", async () => {
+    const base = await seed(dir, [["fala.mp4", "fala", "speech"]]);
+    const { deps } = makeFakes({ withWords: true });
+    const speech = {
+      worker: async (req: { language: string }) => ({
+        language: req.language, unaligned: [],
+        words: [{ text: "oi", startMs: 0, endMs: 80, confidence: 1, sentenceIndex: 0 }],
+      }),
+      extract: async () => {},
+      detectSilence: async () => [],
+      voice: { access: async () => ({ reason: "not-authorized" as const }), storeDir: join(dir, "voz") },
+    };
+    const done = await runPreparation(
+      dir,
+      base.revision,
+      { mode: "prepare", request: "montar tudo", modelOptIn: true, visualOptIn: true },
+      { ...deps, speech },
+      ctrl(),
+    );
+    expect(done.analyses[0]?.visual.length).toBeGreaterThan(0);
+    expect(done.analyses[0]?.voiceReference).toEqual({ status: "unused", reason: "not-authorized" });
+  });
+
   it("prepare leva do zero a cenas aplicadas e prévia atual", async () => {
     const base = await seed(dir, [["fala.mp4", "fala", "speech"]]);
     const { deps } = makeFakes();

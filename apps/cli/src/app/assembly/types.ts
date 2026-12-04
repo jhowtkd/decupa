@@ -1,6 +1,7 @@
 import type { ProjectLifecycle } from "../project-lifecycle.ts";
 import type { Recipe } from "../templates/types.ts";
 import type { FillerCategory } from "@decupa/triage";
+import type { VoiceReference } from "../voice-reference.ts";
 export type Rate = { num: number; den: number };
 
 export type SourceTimecode = {
@@ -159,6 +160,7 @@ export type Analysis = {
   words: Word[];
   wordsStatus: "ready" | "missing";
   visualCoverage: VisualCoverage;
+  voiceReference?: VoiceReference;
 };
 
 export type DecisionReport = {

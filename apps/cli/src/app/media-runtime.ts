@@ -11,6 +11,7 @@ import { getSystemErrorMap } from "node:util";
 import { probe } from "@decupa/media";
 import { createR2Staging, type R2Staging, type StagingPart } from "./r2-staging.ts";
 import { createDriveImport, DriveHttpError, parseDriveFileId, parseDriveUrl, type DriveImport } from "./drive-import.ts";
+import { writeBufferFully } from "./write-buffer-fully.ts";
 
 export type UploadClientState = "uploading" | "paused" | "importing" | "verifying" | "ready" | "deduped" | "failed";
 
@@ -261,19 +262,6 @@ export interface MediaRuntimeOptions {
   staging?: R2Staging;
   drive?: DriveImport;
   driveRetryDelaysMs?: readonly number[];
-}
-
-export async function writeBufferFully(
-  file: { write(buffer: Uint8Array, offset: number, length: number, position: number): Promise<{ bytesWritten: number }> },
-  buffer: Uint8Array,
-  position: number,
-): Promise<void> {
-  let written = 0;
-  while (written < buffer.byteLength) {
-    const result = await file.write(buffer, written, buffer.byteLength - written, position + written);
-    if (result.bytesWritten <= 0) throw new Error("não foi possível escrever a parte inteira");
-    written += result.bytesWritten;
-  }
 }
 
 export async function createMediaRuntime(opts: MediaRuntimeOptions): Promise<MediaRuntime> {

@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { readAnalysisCredentials } from "./analysis-credentials.ts";
 import type { Credentials } from "./credentials.ts";
 import { resolveAssemblyTextProvider } from "./provider.ts";
+import { resolveVoiceIsolation } from "./company-credentials.ts";
 
 const project: Credentials = { openaiApiKey: "project-openai" };
 
@@ -51,4 +52,21 @@ it("credenciais antigas no projeto ou no usuário só marcam legacyProvider; nad
   expect(result).not.toHaveProperty("apiKey");
   expect(result).not.toHaveProperty("preset");
   expect(result).not.toHaveProperty("openaiApiKey");
+});
+
+it("a autorização da voz isolada só vale quando é do usuário: projeto recebido não liga o envio, mas pode desligar", async () => {
+  const merged = (user: Credentials, received: Credentials) =>
+    readAnalysisCredentials("/project", "/user", async (dir: string) => (dir === "/user" ? user : received));
+  const forced = await merged({ elevenlabsApiKey: "user-eleven" }, { elevenlabsApiKey: "project-eleven", voiceIsolation: true });
+  expect(forced).toMatchObject({ elevenlabsApiKey: "user-eleven", elevenlabsApiKeySource: "user" });
+  expect(forced).not.toHaveProperty("voiceIsolation");
+  expect(resolveVoiceIsolation({}, forced)).toMatchObject({ configured: true, authorized: false, enabled: false });
+
+  const chosen = await merged({ voiceIsolation: true }, { elevenlabsApiKey: "project-eleven", voiceIsolation: false });
+  expect(chosen).toMatchObject({ voiceIsolation: true, voiceIsolationSource: "user" });
+  expect(chosen).not.toHaveProperty("elevenlabsApiKey");
+  expect(resolveVoiceIsolation({ DECUPA_VOICE_ISOLATION: "1" }, chosen)).toMatchObject({ configured: false, enabled: false });
+
+  const off = await merged({ elevenlabsApiKey: "user-eleven" }, { voiceIsolation: false });
+  expect(off).toMatchObject({ voiceIsolation: false, voiceIsolationSource: "project" });
 });

@@ -551,3 +551,56 @@ Cada seção abaixo é uma decisão independente, agrupada por área. **Onde** a
 - **Contexto:** O aviso inicial vem do servidor e continua válido se o refresh falhar.
 - **Decisão:** `refreshVisualNotice` (apps/cli/src/app/visual-notice.js) ignora erro de rede e mantém o banner atual.
 - **Consequências:** Limpar o banner em erro esconde o aviso durante desconexões.
+
+## voice-reference
+
+### 0006.64 Voz isolada é referência de análise, nunca saída
+
+- **Onde:** `apps/cli/src/app/pipeline.ts`, `scripts/condense.py`
+- **Contexto:** Ruído e música escondem as pausas: o motor não acha silêncio, fecha cortes por aritmética e o fim das palavras não é aparado. A voz isolada resolve a leitura, mas é áudio processado e não pode chegar ao que a pessoa ouve.
+- **Decisão:** `runIngest` (pipeline.ts) prepara a referência antes da transcrição e só três leituras a usam: o `detectSilence` que apara o fim das palavras e, no motor, `measure_loudness` e `detect_pauses` de `index` e `plan`, redirecionados por `_use_voice_reference` (condense.py) quando `cutAnalysisEnvFor` passa `DECUPA_CONDENSE_VOICE_REFERENCE`. ASR, alinhamento, snaps da Montagem, prévia, render e pacote leem a mídia original.
+- **Consequências:** Entregar a referência a outro leitor põe áudio processado na saída. Redirecionar por patch do motor cria mais um patch para manter; o wrapper já é o ponto versionado. Sem o arquivo da referência, o wrapper para com erro em vez de medir o original, porque misturar as duas leituras no mesmo trabalho desloca os cortes.
+- **Falhas locais:** Se o FLAC não puder ser medido antes do índice, a transcrição mede as pausas no original e registra `local-failure`; índice e plano passam a ler a mesma fonte. Se a conversão da resposta para FLAC falhar, o Decupa só nessa situação tenta decodificar o áudio recebido sem gravar saída: se ele decodificar, a falha é local, não da ElevenLabs. Esse diagnóstico não faz outra chamada ao serviço.
+
+### 0006.65 Envio do áudio exige autorização do usuário, além da chave
+
+- **Onde:** `packages/triage/src/company-credentials.ts`, `packages/triage/src/analysis-credentials.ts`
+- **Contexto:** A etapa roda dentro da transcrição automática, sem um clique por operação onde pedir confirmação. O envio manda o áudio inteiro a um terceiro e cobra por minuto.
+- **Decisão:** `resolveVoiceIsolation` (company-credentials.ts) só habilita com chave e com `voiceIsolation: true` salvo ou `DECUPA_VOICE_ISOLATION` exatamente `1`; outro valor não vazio nega. Variável vazia conta como ausente, como em `resolveTypeSafe`, porque o Compose e a suíte passam variáveis não definidas como vazias, e aí vale a escolha salva pelo usuário. `readAnalysisCredentials` (analysis-credentials.ts) aceita do projeto apenas `voiceIsolation: false`.
+- **Consequências:** Habilitar pela presença da chave envia áudio sem consentimento. Aceitar `true` do projeto deixa uma pasta recebida mandar o áudio do usuário para fora e gastar a conta dele.
+
+### 0006.66 Referência guardada pelo conteúdo do áudio enviado
+
+- **Onde:** `apps/cli/src/app/voice-reference.ts`
+- **Contexto:** Limpeza e Montagem processam a mesma mídia em pastas diferentes, e cada chamada custa créditos.
+- **Decisão:** `prepareVoiceReference` (voice-reference.ts) guarda o FLAC em `<config>/.decupa/voice-reference/<sha256 do WAV enviado>.<VOICE_REFERENCE_MECHANISM>`, liga o arquivo na pasta de trabalho (hard link, com cópia como alternativa) e grava `voice-reference.json` com o resultado. Pedidos simultâneos da mesma entrada dividem uma chamada. Falha do provedor não é guardada; referência desalinhada é guardada como recusada. Entradas sem uso há 30 dias saem. A pasta do cache é criada e conferida antes da chamada paga, e qualquer falha local vira o motivo `local-failure`.
+- **Consequências:** Chavear por caminho ou nome paga de novo a mesma mídia. Guardar falha transitória impede nova tentativa; não guardar a recusa paga de novo por um resultado que será descartado. Propagar a falha do cache derruba uma transcrição que o áudio original resolve, e conferir a pasta só depois da chamada paga por um resultado que não dá para guardar. Mudar como a referência é produzida exige trocar `VOICE_REFERENCE_MECHANISM`.
+
+### 0006.67 Linha do tempo conferida antes do uso
+
+- **Onde:** `apps/cli/src/app/voice-reference.ts`, `packages/acoustics/src/offset.ts`
+- **Contexto:** Um MP3 sem informações de atraso do codificador pode voltar deslocado: no ensaio com fala sintética, 25 ms reais apareciam como 20 ms com quadros de 10 ms.
+- **Decisão:** A duração pode diferir até 100 ms. No arquivo inteiro e em janelas de 60 s, conferimos a correlação dos envelopes de energia (mínimo de 0,5) e o atraso, primeiro em quadros de 10 ms numa busca de ±500 ms. Perto do limite, suavizamos o envelope de 1 ms com uma janela de Hann de 10 ms e interpolamos o pico de correlação na busca de ±40 ms. A estimativa, mais uma margem conservadora de 0,25 ms, deve caber nos 20 ms. Não deslocamos os cortes para compensar o atraso.
+- **Consequências:** Sem correspondência global, a referência é descartada. Uma janela sem correspondência local só passa se **cada quadro de 10 ms dos dois sinais** ficar em até −50 dBFS de RMS. A média da janela esconderia uma frase curta ou baixa apagada pelo provedor. Um minuto só com ruído no original pode causar a mesma recusa: antes do ASR não temos como distingui-lo de fala. Nesse caso preferimos o áudio original e mostramos o motivo `timeline`.
+- **Após a transcrição:** Mesmo numa janela bem correlacionada, uma pausa da referência que cubra uma palavra inteira reconhecida no original contradiz o ASR. Antes de aparar a transcrição, `silencesForCuts` compara as pausas já medidas com os tempos das palavras; em caso de contradição, registra `missing-speech`, retira a referência do trabalho e mede as pausas no original. O sidecar usa `confidence: null` para tempo interpolado (diferente de um score numérico, inclusive zero). Se uma pausa cobrir esse tempo, confirmamos no original, no piso conservador de −50 dBFS. Só aceitamos a estimativa sem descartar a referência quando ela cabe inteira numa pausa comum aos dois sinais. A varredura do original é feita no máximo uma vez por análise, só nesse caso, sem nova chamada de ASR. A regra não exige que as duas trilhas tenham som em cada quadro: retirar ruído onde não há fala é o resultado esperado. Essa conferência não detecta perda de fonemas nem de fala que o ASR não reconheceu.
+
+### 0006.68 Mídia inteira numa chamada, dentro dos limites documentados
+
+- **Onde:** `apps/cli/src/app/voice-isolator.ts`, `apps/cli/src/app/voice-reference.ts`
+- **Contexto:** A API aceita até 1 hora e 500 MB por arquivo. Dividir a mídia cria emendas que precisariam ser realinhadas.
+- **Decisão:** O envio é WAV mono de 16 kHz (uma hora ocupa cerca de 115 MB). Acima de `VOICE_ISOLATOR_MAX_SECONDS` ou `VOICE_ISOLATOR_MAX_BYTES` nada é enviado e o motivo fica registrado (`too-long`, `too-large`).
+- **Consequências:** Dividir em partes reabre o risco de desalinhamento entre elas; enviar a mídia original pode passar de 500 MB.
+
+### 0006.69 Espera da rede fora da vaga de trabalho pesado
+
+- **Onde:** `apps/cli/src/app/voice-reference.ts`
+- **Contexto:** A fila global (0005.3) limita o trabalho pesado local, e a chamada ao provedor pode levar minutos.
+- **Decisão:** Só a extração com hash e a decodificação com conferência rodam em `runHeavy`, na etapa `voice-reference`. `isolateVoice` espera fora da vaga, com tempo limite proporcional à duração (mínimo de 2 minutos, 250 ms por segundo de áudio).
+- **Consequências:** Esperar a rede dentro da vaga trava transcrições e renders de outros Projetos.
+
+### 0006.70 Falha do provedor vira motivo fixo, sem a resposta dele
+
+- **Onde:** `apps/cli/src/app/voice-isolator.ts`, `apps/cli/src/app/assembly/editor/voz-isolada.js`
+- **Contexto:** O corpo de um erro pode ecoar o que foi enviado, e um redirecionamento levaria a chave a outro host.
+- **Decisão:** `isolateVoice` (voice-isolator.ts) traduz o status em um motivo fixo, não lê o corpo do erro e recusa redirecionamento. `voiceReferenceLabel` (voz-isolada.js) monta o aviso da Limpeza e da Montagem só com textos fixos, e o trabalho termina pelo áudio original.
+- **Consequências:** Propagar a mensagem do provedor pode levar a chave ao log ou à tela; tratar a falha como erro derruba um trabalho que o áudio original resolve.

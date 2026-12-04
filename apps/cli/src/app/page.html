@@ -232,6 +232,7 @@
 <aside id="side" class="card" aria-label="Revisão">
   <section class="side-section"><h2 class="ttl">Fonte</h2>
     <div class="source-row"><span class="thumb" aria-hidden="true"></span><div class="m-body"><span id="side-name" class="m-name"></span><span id="side-meta" class="m-meta mono"></span></div></div>
+    <span id="side-reference" class="side-empty" role="status" hidden></span>
   </section>
   <nav class="side-section" aria-label="Cortes"><h2 class="ttl">Cortes</h2><ol id="side-cuts" class="plain"></ol></nav>
   <nav class="side-section" aria-label="Olhe isto"><h2 class="ttl">Olhe isto</h2><ol id="side-flags" class="plain"></ol></nav>
@@ -755,6 +756,8 @@ async function poll() {
     el("side-name").textContent = j.source;
   }
   el("aviso").textContent = j.warning ?? "";
+  el("side-reference").textContent = j.voiceReference ?? "";
+  el("side-reference").hidden = !j.voiceReference;
   if (j.stage === "error") {
     renderMessage("Não deu para processar", j.error ?? "Erro desconhecido");
     el("cancelar").disabled = true;

@@ -108,7 +108,7 @@ Se encontrar um bloqueio de plataforma, registre o erro concreto e peça a decis
 
 ## 7. Provedor: chave da empresa no ambiente (funcionários)
 
-O Decupa fala com dois serviços de IA e só: **OpenAI** (análise de texto, análise de imagem e Montagem, com uma chave só) e **Jev (TypeSafe)**. Não há mais Z.ai, Gemini, MiniMax nem endpoint próprio.
+O Decupa fala com dois serviços de IA e só: **OpenAI** (análise de texto, análise de imagem e Montagem, com uma chave só) e **Jev (TypeSafe)**. Não há mais Z.ai, Gemini, MiniMax nem endpoint próprio. Um terceiro serviço é opcional e fica desligado até você autorizar: a **ElevenLabs**, que isola a voz para guiar os cortes ([Voz isolada](#voz-isolada-elevenlabs)).
 
 Não cole a chave no chat, no Git, nem no prompt de um agente. Ela entra só no ambiente da máquina.
 
@@ -138,11 +138,11 @@ Alternativa: `.decupa/credentials` na pasta do projeto, com JSON contendo `opena
 
 Em montagem, use a pasta passada em `--project`. Na Limpeza, `credentials` e `decision.json` do projeto são lidos do diretório em que o app foi aberto (cwd). Configurações antigas no workDir precisam ser colocadas no cwd: essa pasta guarda os artefatos da sessão, não a configuração. `configure_provider` precisa receber `projectDir` explicitamente e substitui o conteúdo salvo: não o use com campos incompletos para atualizar uma chave existente.
 
-**Limite do doctor:** ele resolve ambiente, credencial do usuário e do diretório atual e informa a origem efetiva da chave da OpenAI, do Jev e do texto da Montagem. Não testa validade, saldo nem a API. `doctor --local` dispensa a chave e prova só a prontidão local (imports de fala/visão nos venvs dos sidecars e Python do motor). Não executar chamada paga para validar instalação sem autorização específica.
+**Limite do doctor:** ele resolve ambiente, credencial do usuário e do diretório atual e informa a origem efetiva da chave da OpenAI, do Jev, do texto da Montagem e da voz isolada. Não testa validade, saldo nem a API. `doctor --local` dispensa a chave e prova só a prontidão local (imports de fala/visão nos venvs dos sidecars e Python do motor). Não executar chamada paga para validar instalação sem autorização específica.
 
-### Configurações: OpenAI e Jev
+### Configurações: OpenAI, Jev e ElevenLabs
 
-Abra **Configurações** pela engrenagem no topo da Montagem, da Limpeza ou dos Templates (`/settings`). A tela tem duas seções: **OpenAI** (`/settings#openai`) e **Jev** (`/settings#jev`). `/settings` abre direto com 200 sem chave, e `GET /provider/keys` responde 200 com `openai.configured: false`. Fluxo sem-chave: abertura imediata, ingestão e transcrição local PT-BR com WhisperX sem custo e sem chave, navegação de projetos e edição/corte local liberados; a chave da OpenAI é exigida apenas ao acionar a triagem com IA na Limpeza ou as propostas de IA na Montagem (428 claro, sem travar o uso local). A prévia é MP4 de aprovação (crf20/8M, sem loudnorm) — não é master final. Cada seção salva seus próprios campos; os campos de chave ficam sempre vazios. Deixe-os em branco para conservar a chave salva ou use **Remover chave** para apagar somente a chave local daquela seção. As chaves novas são aparadas nas pontas; o conteúdo aceita 20–400 caracteres, sem espaços ou quebras de linha internos. Não há campo de provedor, modelo ou endpoint: a API recusa (400) `preset`, `baseUrl`, `model` e as seções antigas `text` e `visual`.
+Abra **Configurações** pela engrenagem no topo da Montagem, da Limpeza ou dos Templates (`/settings`). A tela tem três seções: **OpenAI** (`/settings#openai`), **Jev** (`/settings#jev`) e **ElevenLabs** (`/settings#elevenlabs`). `/settings` abre direto com 200 sem chave, e `GET /provider/keys` responde 200 com `openai.configured: false`. Fluxo sem-chave: abertura imediata, ingestão e transcrição local PT-BR com WhisperX sem custo e sem chave, navegação de projetos e edição/corte local liberados; a chave da OpenAI é exigida apenas ao acionar a triagem com IA na Limpeza ou as propostas de IA na Montagem (428 claro, sem travar o uso local). A prévia é MP4 de aprovação (crf20/8M, sem loudnorm) — não é master final. Cada seção salva seus próprios campos; os campos de chave ficam sempre vazios. Deixe-os em branco para conservar a chave salva ou use **Remover chave** para apagar somente a chave local daquela seção. As chaves novas são aparadas nas pontas; o conteúdo aceita 20–400 caracteres, sem espaços ou quebras de linha internos. Não há campo de provedor, modelo ou endpoint: a API recusa (400) `preset`, `baseUrl`, `model` e as seções antigas `text` e `visual`.
 
 **Testar chave** na OpenAI só consulta `GET /v1/models/gpt-6-luna` e `GET /v1/models/gpt-6.1-sol`, sem geração, conteúdo do projeto ou escrita em disco. Usa a chave digitada, ou a efetiva, com a origem exibida, timeout de 10 segundos e sem retentativas. Confirma acesso aos modelos; não comprova saldo ou sucesso de uma análise. No Jev o botão fica desabilitado porque não há garantia explícita de custo zero para a consulta. Não há teste por geração.
 
@@ -153,6 +153,31 @@ Para usar **GPT-6.1 Sol, raciocínio médio** no texto da Montagem, escolha Open
 O **Jev (TypeSafe)** decide cortes de take inteiro, escolhe apoio visual, participa da triagem da Limpeza e dá notas aos cacoetes ambíguos. Seu uso é cobrado na conta da TypeSafe. Salvar sua seção na tela o habilita (`typesafe:true`); na primeira abertura, esse campo só é gravado quando há chave. Uma chave somente no ambiente ou num arquivo antigo sem esse campo fica desligada, com aviso “ative o Jev”. Marcar “Não usar o Jev” grava `typesafe:false`, elimina o aviso e **cancela as notas de cacoete em voo**, descartando resposta tardia. Remover a chave do Jev também o desliga. Propostas/triagens já iniciadas mantêm seu snapshot. `TYPESAFE_API_KEY` e `DECUPA_TYPESAFE` no ambiente têm prioridade; só o valor literal `1` ativa a flag, valores como `true` deixam o Jev desligado. O `decision.json` do projeto continua controlando o modo `off`/`observe`/`hybrid`. A troca da chave pela tela vale na próxima preparação, proposta, triagem ou conjunto de notas.
 
 Quando faltam as duas chaves, a Montagem e a Limpeza mostram um único banner “Chaves de IA pendentes: OpenAI, Jev →”. Escolher desligar o Jev não gera aviso. `pnpm decupa doctor` informa configuração e origem sem rede. Salvar não chama os provedores, nem comprova validade ou saldo; os controles de autorização de processamento continuam necessários.
+
+### Voz isolada (ElevenLabs)
+
+Opcional e desligada por padrão. Serve para os cortes ficarem mais certos em áudio com ruído, música ou ambiente: o Decupa pede à ElevenLabs uma versão só com a voz e usa essa versão **apenas como referência** para decidir onde a fala termina e onde há pausa. A voz isolada nunca vira saída: a transcrição, a prévia, o render, o pacote e a entrega continuam com o áudio original.
+
+**Como ligar.** Em **Configurações → ElevenLabs** (`/settings#elevenlabs`), cole a chave da ElevenLabs e marque **Autorizo enviar o áudio à ElevenLabs para isolar a voz**. Ter a chave não liga nada: sem a autorização marcada, nenhum áudio sai do computador. No servidor ou no MDM, o equivalente é definir as duas variáveis no ambiente:
+
+```bash
+export ELEVENLABS_API_KEY='cole-a-chave-da-elevenlabs-aqui'
+export DECUPA_VOICE_ISOLATION=1
+```
+
+`ELEVENLABS_API_KEY` vale em memória, tem prioridade sobre a chave salva e nunca é copiada para o arquivo. `DECUPA_VOICE_ISOLATION=1` autoriza o envio; qualquer outro valor nega, mesmo com a autorização salva. Vazia ou só com espaços conta como ausente, igual a `DECUPA_TYPESAFE`, e aí vale o que está salvo nas Configurações. A chave salva pela tela fica em `~/.decupa/credentials`, com a mesma permissão das outras, e não aparece em resposta HTTP, log ou artefato. Um projeto recebido não consegue ligar o envio: a autorização vale só quando vem do ambiente ou das suas Configurações (o projeto pode apenas desligar). **Remover chave** também desmarca a autorização. Na instalação com Docker, configure pela tela: a chave fica no volume `decupa-config`, fora da imagem.
+
+**O que sai do computador.** Com a autorização ligada, a transcrição de cada mídia nova com áudio extrai a trilha em WAV mono de 16 kHz e a envia inteira para `https://api.elevenlabs.io/v1/audio-isolation`. É o áudio completo da mídia, não um trecho, e nenhuma imagem. A ElevenLabs guarda os dados conforme a política de privacidade dela; o Voice Isolator não está entre os produtos que aceitam o Zero Retention Mode. Não ligue para material que não pode sair da empresa.
+
+**Cobrança.** O uso é cobrado na conta da ElevenLabs dona da chave: a documentação informa 1.000 créditos (lá chamados de *characters*) por minuto de áudio. Um vídeo de 10 minutos consome 10.000 créditos. Cada mídia é paga uma vez: a voz isolada fica guardada pelo conteúdo do áudio em `~/.decupa/voice-reference` por 30 dias sem uso, e a Limpeza e a Montagem compartilham essa cópia. Reabrir, reprocessar, renomear ou copiar a mesma mídia não chama a ElevenLabs de novo. Depois de uma falha do provedor o Decupa não insiste sozinho: a análise termina pelo áudio original e só uma nova análise daquela mídia tenta outra vez.
+
+**Limites.** A ElevenLabs aceita até 1 hora e 500 MB por arquivo. O Decupa envia a mídia inteira numa chamada só, sem dividir, para as partes não desalinharem. Acima de 1 hora, nada é enviado e os cortes seguem pelo áudio original.
+
+**Quando a voz isolada não é usada.** Sem chave ou autorização, se a ElevenLabs falhar, se o arquivo exceder os limites ou se não for possível confirmar o alinhamento, os cortes usam o áudio original. Isso também vale se a ElevenLabs devolver um trecho mudo que tem som no original: o Decupa não presume que o som era só ruído. Depois de transcrever, o Decupa também descarta a referência se uma pausa dela cobrir uma palavra inteira reconhecida no original. Se o tempo da palavra for apenas estimado e o mesmo intervalo também estiver silencioso no original, a referência é mantida. A Limpeza mostra o motivo abaixo do nome da fonte; na Montagem, passe o mouse sobre “sem voz isolada” no material. O Decupa nunca desloca os cortes para compensar uma referência desalinhada.
+
+**Mídia analisada antes.** Uma sessão da Limpeza já transcrita mantém os cortes que tem. Na Montagem, a análise guardada antes de ligar a voz isolada é refeita na próxima vez que aquela mídia for preparada, o que transcreve de novo e consome os créditos dela. Desligar a autorização não refaz nada.
+
+`pnpm decupa doctor` mostra "voz isolada (ElevenLabs)" com "sem chave", "chave presente, envio não autorizado" ou "envio autorizado" e a origem, sem rede e sem exibir a chave. Salvar a seção não chama a ElevenLabs e não comprova chave nem saldo.
 
 ## 8. MCP: opcional e com bloqueio conhecido
 
