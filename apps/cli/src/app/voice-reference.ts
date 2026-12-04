@@ -6,7 +6,7 @@ import { detectSilence, energyEnvelope, envelopeOffset, smoothEnvelope } from "@
 import { inspectArtifact, publishAtomic } from "@decupa/cache";
 import type { FileCoordinator } from "@decupa/coordinator";
 import type { Interval } from "@decupa/core";
-import { extractAudio, hashFile, readPcm } from "@decupa/media";
+import { canDecodeAudio, extractAudio, hashFile, readPcm } from "@decupa/media";
 import { CancelledError, isCancelledError } from "@decupa/queue";
 import type { Transcript } from "@decupa/transcript";
 import { voiceIsolationAccess, type Credentials } from "@decupa/triage";
@@ -87,14 +87,24 @@ export async function voiceReferenceAudio(workDir: string): Promise<string | und
 
 export async function silencesForCuts(
   workDir: string, opts: Parameters<typeof detectSilence>[0], transcript: Transcript, detect = detectSilence,
+  signal?: AbortSignal,
 ) {
   const reference = await voiceReferenceAudio(workDir);
   if (!reference) return detect(opts);
   const useOriginal = async (reason: "local-failure" | "missing-speech") => {
+    if (signal?.aborted) throw new CancelledError();
+    const pauses = await detect(opts);
+    if (signal?.aborted) throw new CancelledError();
     await recordVoiceReference(workDir, { status: "unused", reason });
-    return detect(opts);
+    return pauses;
   };
-  const silences = await detect({ ...opts, input: reference, audioTrack: undefined });
+  let silences: Interval[];
+  try {
+    silences = await detect({ ...opts, input: reference, audioTrack: undefined });
+  } catch (error) {
+    if (isCancelledError(error)) throw error;
+    return useOriginal("local-failure");
+  }
   let index = 0;
   let originalQuiet: Interval[] | undefined;
   let originalIndex = 0;
@@ -221,7 +231,13 @@ async function storeEntry(
     aligned = await runHeavy(opts.coordinator, {
       stage: "voice-reference", signal: opts.signal, onQueued: opts.onQueued, onStarted: opts.onStarted,
       build: async () => {
-        await extractAudio({ input: mp3, output: flac, codec: "flac" });
+        try {
+          await extractAudio({ input: mp3, output: flac, codec: "flac" });
+        } catch (error) {
+          if (opts.signal?.aborted || isCancelledError(error)) throw error;
+          if (await canDecodeAudio(mp3, opts.signal)) throw error;
+          throw new VoiceIsolatorError("provider-failure");
+        }
         return sharesTimeline(
           await readPcm({ input: wav, sampleRate: CHECK_SAMPLE_RATE }),
           await readPcm({ input: flac, sampleRate: CHECK_SAMPLE_RATE }),
@@ -229,9 +245,9 @@ async function storeEntry(
         );
       },
     });
-  } catch {
-    if (opts.signal?.aborted) throw new CancelledError();
-    return { status: "unused", reason: "provider-failure" };
+  } catch (error) {
+    if (opts.signal?.aborted || isCancelledError(error)) throw new CancelledError();
+    return { status: "unused", reason: error instanceof VoiceIsolatorError ? error.reason : "local-failure" };
   }
 
   const createdAt = (deps.now ?? Date.now)();
@@ -292,7 +308,11 @@ async function buildVoiceReference(opts: PrepareOptions, deps: VoiceReferenceDep
 
 async function recordVoiceReference(workDir: string, reference: VoiceReference): Promise<VoiceReference> {
   await publishAtomic(markerPath(workDir), `${JSON.stringify(reference)}\n`, { mode: 0o600 });
-  if (reference.status === "unused") await rm(voiceReferencePath(workDir), { force: true });
+  if (reference.status === "unused") {
+    await rm(voiceReferencePath(workDir), { force: true }).catch(error => {
+      if (reference.reason !== "local-failure") throw error;
+    });
+  }
   return reference;
 }
 

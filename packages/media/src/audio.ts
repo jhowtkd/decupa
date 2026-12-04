@@ -1,4 +1,5 @@
-import { execFile } from "node:child_process";
+import { execFile, type ExecFileException } from "node:child_process";
+import { access, constants } from "node:fs/promises";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
@@ -70,4 +71,15 @@ export async function readPcm(opts: {
   return new Int16Array(
     stdout.buffer.slice(stdout.byteOffset, stdout.byteOffset + usableBytes),
   );
+}
+
+export async function canDecodeAudio(input: string, signal?: AbortSignal): Promise<boolean> {
+  await access(input, constants.R_OK);
+  try {
+    await run("ffmpeg", ["-v", "error", "-xerror", "-i", input, "-map", "0:a:0", "-f", "null", "-"], { signal });
+    return true;
+  } catch (error) {
+    if (typeof (error as ExecFileException).code !== "number") throw error;
+    return false;
+  }
 }

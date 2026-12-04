@@ -389,7 +389,7 @@ export async function runIngest(
                     : worker,
                   extract: speech.extract,
                 }),
-                detectSilence: (o, transcript) => silencesForCuts(job.workDir, o, transcript, speech.detectSilence),
+                detectSilence: (o, transcript) => silencesForCuts(job.workDir, o, transcript, speech.detectSilence, abort),
               },
             );
             return;

@@ -76,7 +76,7 @@ function provider(status = 200, audio = join(FIXTURES, "noisy-speech-voice.mp3")
 
 const AUTHORIZED = { ELEVENLABS_API_KEY: KEY, DECUPA_VOICE_ISOLATION: "1" };
 
-async function limpeza(name: string, env: Record<string, string>, fetchImpl?: typeof fetch, config = "config") {
+async function limpeza(name: string, env: Record<string, string>, fetchImpl?: typeof fetch, config = "config", duringAsr?: (workDir: string) => Promise<void>) {
   const workDir = join(root, name);
   const heard: number[] = [];
   const app = await startApp({
@@ -85,6 +85,7 @@ async function limpeza(name: string, env: Record<string, string>, fetchImpl?: ty
     providerConfigDir: join(root, config),
     speech: {
       async worker(req: { wav: string }) {
+        await duringAsr?.(workDir);
         heard.push(await hiss(req.wav));
         return {
           language: "pt", unaligned: [],
@@ -189,6 +190,19 @@ it("descarta a voz isolada que apagou só a primeira palavra de uma fala alinhad
     expect(result.pauses).toBe(before.pauses);
     expect(result.clips).toEqual(before.clips);
     await expect(readFile(voiceReferencePath(result.workDir))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally { await result.app.close(); }
+});
+
+it("índice e plano usam o original se a referência desaparece antes de medir as pausas", async () => {
+  const before = await raw();
+  const fake = provider();
+  const result = await limpeza("perdeu-flac", AUTHORIZED, fake.fetchImpl, "config-perdeu-flac", work => rm(voiceReferencePath(work)));
+  try {
+    expect(notice(result)).toContain("não consegui preparar o áudio neste computador");
+    expect(result.ends).toEqual(before.ends);
+    expect(result.pauses).toBe(before.pauses);
+    expect(result.clips).toEqual(before.clips);
+    expect(fake.requests).toHaveLength(1);
   } finally { await result.app.close(); }
 });
 

@@ -1,13 +1,13 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { detectSilence } from "@decupa/acoustics";
 import { createFileCoordinator } from "@decupa/coordinator";
-import { readPcm } from "@decupa/media";
+import * as media from "@decupa/media";
 import { CancelledError } from "@decupa/queue";
 import { FIXTURES } from "../../../../tests/fixtures/global-setup.ts";
 import { VOICE_ISOLATOR_MAX_BYTES, VOICE_ISOLATOR_MAX_SECONDS } from "./voice-isolator.ts";
@@ -17,6 +17,7 @@ import {
 } from "./voice-reference.ts";
 
 const run = promisify(execFile);
+const { readPcm } = media;
 const ff = (args: string[]) => run("ffmpeg", ["-v", "error", "-y", ...args]);
 const KEY = randomUUID();
 const mix = join(FIXTURES, "noisy-speech.wav");
@@ -73,6 +74,80 @@ async function filesContaining(dir: string, text: string): Promise<string[]> {
 }
 
 describe("prepareVoiceReference", () => {
+  it.each(["ausente", "corrompido", "inacessível como arquivo"])("mede as pausas no original quando o FLAC used está %s", async kind => {
+    const dir = await mkdtemp(join(root, "referencia-local-"));
+    await writeFile(join(dir, "voice-reference.json"), JSON.stringify({ status: "used", mechanism: VOICE_REFERENCE_MECHANISM, sha256: "a".repeat(64) }));
+    if (kind === "corrompido") await writeFile(voiceReferencePath(dir), "não é FLAC");
+    if (kind === "inacessível como arquivo") await mkdir(voiceReferencePath(dir));
+    const opts = { input: voice, thresholdDb: -35, minDurationMs: 150, audioTrack: "first" as const };
+    const pauses = await detectSilence(opts);
+    expect(pauses.length).toBeGreaterThan(0);
+    expect(await silencesForCuts(dir, opts, { language: "pt", tokens: [] })).toEqual(pauses);
+    expect(await readVoiceReference(dir)).toEqual({ status: "unused", reason: "local-failure" });
+    expect(await voiceReferenceAudio(dir)).toBeUndefined();
+  });
+
+  it.each(["original", "cancelamento", "sinal"] as const)("preserva o erro de %s ao medir a referência local", async kind => {
+    const dir = await mkdtemp(join(root, "erro-local-"));
+    const marker = { status: "used", mechanism: VOICE_REFERENCE_MECHANISM, sha256: "a".repeat(64) };
+    await writeFile(join(dir, "voice-reference.json"), JSON.stringify(marker));
+    const controller = new AbortController();
+    const originalError = new Error("original ilegível");
+    const inputs: string[] = [];
+    const result = silencesForCuts(dir, { input: mix }, { language: "pt", tokens: [] }, async o => {
+      inputs.push(o.input);
+      if (o.input === mix) throw originalError;
+      if (kind === "cancelamento") throw new CancelledError();
+      if (kind === "sinal") controller.abort();
+      throw new Error("FLAC ilegível");
+    }, controller.signal);
+    if (kind === "original") {
+      await expect(result).rejects.toBe(originalError);
+      expect(inputs).toEqual([voiceReferencePath(dir), mix]);
+    } else {
+      await expect(result).rejects.toBeInstanceOf(CancelledError);
+      expect(inputs).toEqual([voiceReferencePath(dir)]);
+      expect(await readVoiceReference(dir)).toEqual(marker);
+    }
+  });
+
+  it.each(["abrir", ...(process.platform === "linux" ? ["gravar"] : [])])("não culpa o provedor por falha ao %s o FLAC decodificado", async operation => {
+    const extract = media.extractAudio;
+    const fault = vi.spyOn(media, "extractAudio").mockImplementation(async opts => {
+      if (opts.output.endsWith("reference.flac")) {
+        if (operation === "abrir") await mkdir(opts.output);
+        else await symlink("/dev/full", opts.output);
+      }
+      return extract(opts);
+    });
+    try {
+      const fake = provider(voiceMp3);
+      const { deps, workDir } = await scenario(fake.fetchImpl);
+      const work = await workDir();
+      expect(await prepareVoiceReference({ input: mix, workDir: work }, deps)).toEqual({ status: "unused", reason: "local-failure" });
+      expect(fake.requests).toHaveLength(1);
+      expect(await voiceReferenceAudio(work)).toBeUndefined();
+    } finally { fault.mockRestore(); }
+  });
+
+  it("cancelar enquanto a decodificação local falha não grava motivo nem repete o POST", async () => {
+    const controller = new AbortController();
+    const extract = media.extractAudio;
+    const fault = vi.spyOn(media, "extractAudio").mockImplementation(async opts => {
+      if (opts.codec !== "flac") return extract(opts);
+      controller.abort();
+      throw new Error("falha ao gravar FLAC");
+    });
+    try {
+      const fake = provider(voiceMp3);
+      const { deps, workDir } = await scenario(fake.fetchImpl);
+      const work = await workDir();
+      await expect(prepareVoiceReference({ input: mix, workDir: work, signal: controller.signal }, deps)).rejects.toBeInstanceOf(CancelledError);
+      expect(await readdir(work)).toEqual([]);
+      expect(fake.requests).toHaveLength(1);
+    } finally { fault.mockRestore(); }
+  });
+
   it("ignora um motivo herdado do protótipo ao reler o marcador", async () => {
     const dir = await mkdtemp(join(root, "marcador-"));
     await writeFile(join(dir, "voice-reference.json"), JSON.stringify({ status: "unused", reason: "constructor" }));
