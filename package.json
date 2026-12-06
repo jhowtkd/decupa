@@ -11,7 +11,8 @@
     "lint:comments-ratchet": "node scripts/lint/comments-ratchet.mjs",
     "smoke": "node scripts/smoke-strip-types.mjs",
     "e2e": "playwright test --project=e2e",
-    "decupa": "node --experimental-strip-types apps/cli/src/index.ts"
+    "decupa": "node --experimental-strip-types apps/cli/src/index.ts",
+    "verify": "pnpm lint && pnpm typecheck && pnpm smoke && pnpm test --maxWorkers=2"
   },
   "packageManager": "pnpm@10.32.1",
   "devDependencies": {
