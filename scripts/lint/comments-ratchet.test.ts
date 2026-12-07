@@ -21,6 +21,11 @@ it("o ratchet aceita remoções, mas não rearma o baseline com comentários nov
     const source = join(root, "editor.js");
     const run = (...args: string[]) => spawnSync(process.execPath, [join(lint, "comments-ratchet.mjs"), ...args], { cwd: root, encoding: "utf8" });
 
+    const missing = run("--init");
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain("git restore -- scripts/lint/comments-baseline.json");
+    await expect(readFile(baseline)).rejects.toMatchObject({ code: "ENOENT" });
+
     await writeFile(baseline, previous);
     await writeFile(source, "// legado\n// legado\n// legado\n");
     for (const args of [[], ["--init"]]) {
