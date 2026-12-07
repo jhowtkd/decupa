@@ -187,14 +187,23 @@ Até corrigir e testar o transporte, use o terminal do agente. Se avaliar um hos
 
 ## 9. Aceite por computador
 
-1. Registre sistema, arquitetura, commit e versões (Node/uv/FFmpeg/Python). Execute `node scripts/setup.mjs` — aguarde `doctor --local` e o carregamento dos modelos de fala/visão; explique cada erro. Rode também `pnpm typecheck`.
+1. Registre sistema, arquitetura, commit e versões (Node/uv/FFmpeg/Python). Execute `node scripts/setup.mjs` — aguarde `doctor --local` e o carregamento dos modelos de fala/visão; explique cada erro.
 2. Abra uma montagem vazia: `node scripts/start.mjs --project "<pasta nova>"`. Confira resposta HTTP (GET `/` e `/project` na montagem), interface visível, encerre com Ctrl+C, verifique a porta fechada e reabra o projeto.
 3. Com um vídeo curto autorizado, teste transcrição PT-BR local (`--input`), timestamps dentro da duração medida da mídia, prévia e exportação MP4. Registre downloads e duração; uma tela aberta não comprova esse fluxo.
 4. Prova sintética de render/OTIO: `node --experimental-strip-types scripts/assembly-proof.ts` com `DECUPA_ENGINE_PYTHON=<clone>/work/engine-venv/bin/python`; confira o MP4 com ffprobe (streams e decodificação sem erro).
 5. Se DaVinci fizer parte da entrega, importe OTIO manualmente em projeto de teste e confira mídia online, FPS, duração e cortes. Mídia precisa continuar acessível nos caminhos exportados. Não execute `davinci-proof.py` automaticamente: ele pode carregar e excluir um projeto existente chamado `Decupa-QA-Proof`.
-6. A suíte básica é portátil (fixtures gerados pelo FFmpeg/lavfi, sem `say`): `pnpm test` sem chaves reais de provedores. O gold do motor se pula sozinho quando o motor não está clonado. O CI (só Linux) roda remotamente após push autorizado; resultado local não é CI aprovado.
+6. Rode os [checks com o pnpm local](#pnpm-local) sem chaves reais de provedores. A suíte básica é portátil (fixtures gerados pelo FFmpeg/lavfi, sem `say`); o gold do motor se pula sozinho quando o motor não está clonado. O CI (só Linux) roda remotamente após push autorizado; resultado local não é CI aprovado.
 
 O doctor não comprova downloads de modelos, render nem importação no Resolve.
+
+### pnpm local
+
+Depois que o setup instalar o pnpm e as dependências JS, rode na raiz do clone. Não é preciso ter `pnpm` no PATH:
+
+```bash
+node work/setup-tools/node_modules/pnpm/bin/pnpm.cjs typecheck
+node work/setup-tools/node_modules/pnpm/bin/pnpm.cjs test
+```
 
 ## 10. Uso e manutenção
 

@@ -1,8 +1,10 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { once } from "node:events";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 import { main, startArgs } from "./start.mjs";
@@ -184,4 +186,39 @@ it.skipIf(process.platform === "win32")("SIGHUP no grupo encerra o CLI e fecha a
 
 it.skipIf(process.platform === "win32")("SIGTERM só no launcher é repassado e fecha a porta", async () => {
   await encerraNoSinal("SIGTERM");
+}, 20_000);
+
+it("abre a montagem pelo comando da skill só com as dependências JS", async () => {
+  const skill = await readFile(join(ROOT, "docs/skills/decupa/SKILL.md"), "utf8");
+  const comando = skill.match(/^node .*--project .+$/m)?.[0];
+  expect(comando, "comando de montagem na skill").toBeTruthy();
+  const { env, dir } = await ambienteIsolado();
+  const cwd = join(dir, "clone");
+  try {
+    await mkdir(join(cwd, "scripts"), { recursive: true });
+    await copyFile(join(ROOT, "scripts/start.mjs"), join(cwd, "scripts/start.mjs"));
+    for (const nome of ["apps", "node_modules"]) {
+      await symlink(join(ROOT, nome), join(cwd, nome), "junction");
+    }
+    const child = spawn(process.execPath, comando!.split(/\s+/).slice(1), {
+      cwd, env: { ...env, DECUPA_NO_BROWSER: "1" }, timeout: 12_000,
+    });
+    const fechado = once(child, "close");
+    try {
+      let url: string | undefined;
+      for await (const linha of createInterface({ input: child.stdout })) {
+        url = linha.match(/http:\/\/127\.0\.0\.1:\d+\/\S+/)?.[0];
+        if (url) break;
+      }
+      expect(url, "URL da montagem").toBeTruthy();
+      const res = await fetch(`${url}project`);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ project: { revision: 0 } });
+    } finally {
+      child.kill();
+      await fechado;
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }, 20_000);

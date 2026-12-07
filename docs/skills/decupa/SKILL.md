@@ -9,7 +9,13 @@ Você só liga o app e mostra a URL. Preparação e edição ficam no navegador.
 
 ## Se o MCP não estiver configurado
 
-Use o [arranque pelo terminal](../../setup/GUIA.md#1-instalar-e-abrir-dois-comandos) e entregue a URL local mostrada pelo CLI, mesmo que o navegador não abra. Se a pessoa quiser integrar o MCP, use o [exemplo de registro](mcp.json.example) e confira a [compatibilidade com o host](../../setup/GUIA.md#8-mcp-opcional-e-com-bloqueio-conhecido).
+Para abrir uma montagem vazia com as dependências JS já instaladas, rode na raiz do clone (troque `../projeto-decupa` pela pasta do projeto):
+
+```bash
+node --experimental-strip-types apps/cli/src/index.ts montar --project ../projeto-decupa --port 0
+```
+
+O editor básico abre sem os ambientes Python. Para transcrever ou renderizar, siga a [instalação completa e o launcher](../../setup/GUIA.md#1-instalar-e-abrir-dois-comandos). Entregue a URL local mostrada pelo CLI, mesmo que o navegador não abra. Se a pessoa quiser integrar o MCP, use o [exemplo de registro](mcp.json.example) e confira a [compatibilidade com o host](../../setup/GUIA.md#8-mcp-opcional-e-com-bloqueio-conhecido).
 
 ## Com o MCP
 

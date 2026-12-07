@@ -1,5 +1,5 @@
-import { execFileSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, realpath, symlink, unlink, writeFile } from "node:fs/promises";
+import { execFileSync, execSync } from "node:child_process";
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -246,4 +246,36 @@ it("o lock do motor é nome==versão, com headless e sem opencv de GUI", async (
     expect(lines.some((line) => line.startsWith(`${name}==`)), name).toBe(true);
   }
   expect(lines.some((line) => line.startsWith("opencv-python=="))).toBe(false);
+});
+
+it("executa os dois checks do guia partindo do prompt, sem pnpm no PATH", async () => {
+  const prompt = await readFile("docs/setup/PROMPT-AGENTE.md", "utf8");
+  const guiaPath = "docs/setup/GUIA.md";
+  expect(prompt.match(/```text\n([\s\S]*?)```/)?.[1]).toContain(`${guiaPath}#pnpm-local`);
+  const guia = await readFile(guiaPath, "utf8");
+  const secao = guia.split(/^#{1,6} pnpm local\s*$/im)[1]?.split(/\n#/)[0];
+  const bloco = secao?.match(/```bash\n([\s\S]*?)```/);
+  expect(bloco, "comandos locais de verificação").toBeTruthy();
+  const root = await mkdtemp(join(tmpdir(), "decupa pnpm local "));
+  try {
+    const { packageManager } = JSON.parse(await readFile("package.json", "utf8"));
+    await writeFile(join(root, "package.json"), JSON.stringify({ packageManager, scripts: {
+      localizar: "node -p process.env.npm_execpath", typecheck: "echo ok > typecheck.ok", test: "echo ok > test.ok",
+    } }));
+    const bin = process.env.npm_execpath ?? execSync("pnpm --silent run localizar", { cwd: root, encoding: "utf8" }).trim();
+    const modulos = join(root, "work/setup-tools/node_modules");
+    await mkdir(modulos, { recursive: true });
+    await symlink(dirname(dirname(await realpath(bin))), join(modulos, "pnpm"), "junction");
+    for (const linha of bloco![1]!.trim().split(/\r?\n/)) {
+      const [cmd, ...args] = linha.trim().split(/\s+/);
+      expect(cmd).toBe("node");
+      execFileSync(process.execPath, args, {
+        cwd: root, env: { PATH: root, HOME: root, SystemRoot: process.env.SystemRoot,
+          npm_config_script_shell: process.platform === "win32" ? process.env.ComSpec : "/bin/sh" }, stdio: "pipe",
+      });
+    }
+    for (const nome of ["typecheck", "test"]) expect((await readFile(join(root, `${nome}.ok`), "utf8")).trim()).toBe("ok");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
