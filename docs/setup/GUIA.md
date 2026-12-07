@@ -38,7 +38,7 @@ Caminhos absolutos e com espaços funcionam — os scripts não passam por shell
 - ZIP completo do Decupa, incluindo `scripts/engine/`, ou acesso ao repositório `jhowtkd/decupa`. O motor já está incluído; não exige conta/token GitHub para o motor.
 - Pasta de instalação e pasta separada para projetos.
 - Um vídeo curto de fala PT-BR autorizado para validação local.
-- Provedor de IA: o Decupa usa só OpenAI e Jev. Na máquina do funcionário, defina `DECUPA_COMPANY_OPENAI_API_KEY` **antes** do setup — o formulário é pulado. Sem isso, a primeira abertura pede a chave da OpenAI no app. Nunca envie a chave no prompt.
+- Nenhuma chave é necessária para abrir o editor local. Para provisionar uma máquina de funcionário antes do setup, siga a seção 7; nunca envie a chave no prompt.
 - Internet para baixar dependências e modelos. Transcrição local usa CPU por padrão; GPU não é requisito do código atual. Não há mínimo de RAM/disco homologado: medir no computador antes de prometer desempenho.
 
 O agente deve instalar os pré-requisitos ausentes antes de executar o setup, conforme o prompt. Pré-requisitos de sistema — o script confere todos e **não instala nenhum deles** (sem ferramentas globais, sem administrador):
@@ -108,7 +108,7 @@ Se encontrar um bloqueio de plataforma, registre o erro concreto e peça a decis
 
 ## 7. Provedor: chave da empresa no ambiente (funcionários)
 
-O Decupa fala com dois serviços de IA e só: **OpenAI** (análise de texto, análise de imagem e Montagem, com uma chave só) e **Jev (TypeSafe)**. Não há mais Z.ai, Gemini, MiniMax nem endpoint próprio. Um terceiro serviço é opcional e fica desligado até você autorizar: a **ElevenLabs**, que isola a voz para guiar os cortes ([Voz isolada](#voz-isolada-elevenlabs)).
+O Decupa usa **OpenAI** para análise de texto, imagem e Montagem e **Jev (TypeSafe)** para decisões de edição. O isolamento de voz pela **ElevenLabs** é opcional e fica desligado até você autorizar ([Voz isolada](#voz-isolada-elevenlabs)).
 
 Não cole a chave no chat, no Git, nem no prompt de um agente. Ela entra só no ambiente da máquina.
 
