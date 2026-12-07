@@ -46,7 +46,7 @@ O agente deve instalar os pré-requisitos ausentes antes de executar o setup, co
 | Ferramenta | Versão/observação | Instalação oficial |
 |---|---|---|
 | Git | versão recente (aceite conferido com 2.54) | https://git-scm.com/ |
-| Node.js **com npm** | >= 22.6 (referência de CI: 22.x) | https://nodejs.org/ |
+| Node.js **com npm** | versão compatível com `engines.node` no [package.json](../../package.json) | https://nodejs.org/ |
 | uv | recente (aceite conferido com 0.11.6) | https://docs.astral.sh/uv/ |
 | FFmpeg e ffprobe | com encoders `libx264` e `aac` — o setup confere `ffmpeg -encoders` | https://ffmpeg.org/ |
 

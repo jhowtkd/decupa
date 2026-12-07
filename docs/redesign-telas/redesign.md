@@ -53,7 +53,7 @@ Transversais:
 - Operação por teclado (as duas telas já são keyboard-first).
 - Voz do microcopy em PT-BR.
 - A pureza do marcar às cegas (sem transcrição na tela).
-- O cadeado de entrega (assistir a prévia até o fim para aprovar).
+- O cadeado de entrega (aprovar a prévia da revisão atual). A exigência original de assistir até o fim foi substituída pelo [ADR 0002.39](../adr/0002-editor-da-montagem.md#000239-aprovação-exige-prévia-atual-não-prévia-assistida-até-o-fim).
 - O âmbar `#F2C230` como acento único.
 
 ## Sistema proposto: "sala de corte"

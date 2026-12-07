@@ -70,8 +70,9 @@ decidir o quanto cortar.
 O passe 0 é **mecânico e offline**: retakes, fala com o operador, ar morto. Não
 precisa de chave. O keep-list gold do ritmo sai daqui, sem modelo.
 
-O LLM (passe 1) é extra: confirma o que o mecânico não cobre, e só entra com
-`--provider`. Sem chave, use o keep-list mecânico e siga para o passo 3.
+O comando `triage` pode chamar o modelo; não é o passe offline. Sem chave
+ou sem autorização para análise paga, pule o comando e escolha no passo 3
+quais unidades do índice manter.
 
 **Retake: fica o take de depois**, salvo se o de depois for penalizado (ar
 morto ou visual ruim). Sem take substituto, a unidade não cai — só vai para
@@ -83,22 +84,13 @@ Se for usar o modelo, **gere o proxy de triagem**. Não mande o vídeo original:
 ffmpeg -i <vídeo> -vf "fps=1,scale=270:480" -c:v libx264 -crf 32 -c:a aac -b:a 24k -ac 1 <pasta>/triage-proxy.mp4
 ```
 
-Isso não é economia por escrúpulo. O modelo amostra vídeo a ~1 fps, então
-30 fps é pagar por 29 frames descartados a cada segundo — e um corpo grande
-demais volta como erro genérico do provedor, não como "arquivo grande". Medido
-em 2026-09-04: 11,2 MB viraram 14,9 MB em base64 e receberam
-`1234 Internal network failure`; 1,65 MB passaram. O áudio fica (em 24 kbps
-mono) porque entonação é sinal real de "está falando com a sala ou com quem
-assiste".
-
 ```bash
 pnpm decupa triage --index <pasta>/out/speech_index.json --video <pasta>/triage-proxy.mp4 --out <pasta>/out
 ```
 
-A triagem roda na OpenAI (GPT-6 Luna) e precisa de `OPENAI_API_KEY` ou da
-chave salva em Configurações; não há `--provider` nem `--model`. O vídeo
-não sobe inteiro: vão o texto e até 60 fotogramas JPEG reduzidos (1 a cada
-5 s). Devolve um keep-list proposto e `out/triage.md` com o que
+A análise da OpenAI usa a chave do ambiente ou de Configurações e recebe
+o texto e fotogramas JPEG reduzidos, não o vídeo inteiro nem a faixa de
+áudio. O comando devolve um keep-list proposto e `out/triage.md` com o que
 foi dropado, por quê, e **quais alegações do modelo foram rejeitadas por não
 conferirem com o índice**. Leia as rejeitadas: elas dizem onde o modelo estava
 errado, o que é o melhor sinal que existe de que ele pode estar errado em

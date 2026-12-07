@@ -23,7 +23,7 @@ Imprima a URL `http://127.0.0.1:<porta>` que o CLI mostrar. **Não** dependa de 
 ## Com o MCP
 
 1. `doctor` — se houver ERR, mostre o `fix` e pare.
-2. Se faltar chave de análise e a pessoa quiser triagem/proposta: `configure_provider` com `openaiApiKey` (e, se a pessoa usar o Jev, `typesafeApiKey`); o Decupa só usa OpenAI e Jev. A chave não deve aparecer na conversa depois.
+2. Se faltar chave de análise e a pessoa quiser triagem/proposta: `configure_provider` com `openaiApiKey` (e, se a pessoa usar o Jev, `typesafeApiKey`). A chave não deve aparecer na conversa depois.
 3. `start` com `mode: montar` + `project`, ou `mode: limpar` + `input`.
 4. Mostre `url` na resposta. Não chame ferramenta de browser para abrir a página, a menos que a pessoa peça.
 5. `stop` quando a pessoa encerrar.
