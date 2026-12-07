@@ -56,6 +56,26 @@ describe("MCP tools", () => {
     await expect(session().call("start", { mode: "montar" })).rejects.toThrow(/project/);
   });
 
+  it.each([
+    { mode: "limpar", input: "/tmp/fala.mp4" },
+    { mode: "montar", project: "/tmp/montagem" },
+  ])("start $mode só repassa permissões pagas explícitas e nunca inicia o processamento", async (target) => {
+    const starts: Parameters<StartFn>[0][] = [];
+    for (const flags of [{}, { allowPaidVisual: "true", allowPaidModel: 1 }, { allowPaidModel: true }, { allowPaidVisual: true }]) {
+      const s = session(async (opts) => {
+        starts.push(opts);
+        return { port: 7788, close: async () => {} };
+      });
+      await s.call("start", { ...target, ...flags });
+    }
+    expect(starts.map(({ allowPaidModel, allowPaidVisual, autoStart }) => [allowPaidModel, allowPaidVisual, autoStart])).toEqual([
+      [false, false, false],
+      [false, false, false],
+      [true, false, false],
+      [false, true, false],
+    ]);
+  });
+
   it("start montar devolve a URL do Projeto na mesma Raiz", async () => {
     const result = await session().call("start", { mode: "montar", project: "/tmp/minha-montagem" }) as { url: string };
     expect(result.url).toBe("http://127.0.0.1:7788/projects/minha-montagem/");
