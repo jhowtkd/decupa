@@ -198,9 +198,10 @@ O doctor não comprova downloads de modelos, render nem importação no Resolve.
 
 ### pnpm local
 
-Depois que o setup instalar o pnpm e as dependências JS, rode na raiz do clone. Não é preciso ter `pnpm` no PATH:
+Depois que o setup instalar o pnpm e as dependências JS, rode na raiz do clone. Alguns testes chamam `pnpm` por nome: a primeira linha disponibiliza o binário local só neste terminal. No PowerShell, use `$env:Path = "$PWD\work\setup-tools\node_modules\.bin;$env:Path"` no lugar do `export`; os dois comandos Node são os mesmos.
 
 ```bash
+export PATH="$PWD/work/setup-tools/node_modules/.bin:$PATH"
 node work/setup-tools/node_modules/pnpm/bin/pnpm.cjs typecheck
 node work/setup-tools/node_modules/pnpm/bin/pnpm.cjs test
 ```

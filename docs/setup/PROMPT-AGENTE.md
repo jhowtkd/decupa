@@ -33,7 +33,7 @@ Procedimento:
 
 5. Valide fala local com o vídeo PT-BR autorizado, sem provedor remoto: transcrição não vazia, timestamps dentro da duração medida da mídia, prévia e MP4 conferidos com ffprobe. Registre o tempo de processamento separado da instalação dos modelos. Rode também a prova sintética da seção 9 do guia com o Python do motor deste clone. Não execute a prova do DaVinci automaticamente: ela pode carregar/excluir o projeto Decupa-QA-Proof preexistente.
 
-6. O diagnóstico local não atesta o download dos modelos, render ou acesso remoto. Para consultar a origem das credenciais, use o doctor completo do guia, sem imprimir o valor. Execute os dois comandos de docs/setup/GUIA.md#pnpm-local sem chaves reais. Diferencie testes pulados de aprovados.
+6. O diagnóstico local não atesta o download dos modelos, render ou acesso remoto. Para consultar a origem das credenciais, use o doctor completo do guia, sem imprimir o valor. Siga docs/setup/GUIA.md#pnpm-local para executar typecheck e test sem chaves reais. Diferencie testes pulados de aprovados.
 
 7. Integre MCP somente quando solicitado. Siga a seção 8 do guia e só registre sucesso após handshake e listagem de ferramentas reais no host; senão, use o terminal e registre MCP bloqueado. Não implemente adaptadores fora do escopo.
 

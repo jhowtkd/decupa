@@ -1,5 +1,5 @@
 import { execFileSync, execSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -260,20 +260,23 @@ it("executa os dois checks do guia partindo do prompt, sem pnpm no PATH", async 
   try {
     const { packageManager } = JSON.parse(await readFile("package.json", "utf8"));
     await writeFile(join(root, "package.json"), JSON.stringify({ packageManager, scripts: {
-      localizar: "node -p process.env.npm_execpath", typecheck: "echo ok > typecheck.ok", test: "echo ok > test.ok",
+      localizar: "node -p process.env.npm_execpath", typecheck: "echo ok > typecheck.ok",
+      test: "pnpm run interno", interno: "echo ok > test.ok",
     } }));
     const bin = process.env.npm_execpath ?? execSync("pnpm --silent run localizar", { cwd: root, encoding: "utf8" }).trim();
-    const modulos = join(root, "work/setup-tools/node_modules");
-    await mkdir(modulos, { recursive: true });
-    await symlink(dirname(dirname(await realpath(bin))), join(modulos, "pnpm"), "junction");
-    for (const linha of bloco![1]!.trim().split(/\r?\n/)) {
-      const [cmd, ...args] = linha.trim().split(/\s+/);
-      expect(cmd).toBe("node");
-      execFileSync(process.execPath, args, {
-        cwd: root, env: { PATH: root, HOME: root, SystemRoot: process.env.SystemRoot,
-          npm_config_script_shell: process.platform === "win32" ? process.env.ComSpec : "/bin/sh" }, stdio: "pipe",
-      });
-    }
+    const { findNpmCli } = await import("./setup.mjs");
+    execFileSync(process.execPath, [(await findNpmCli())!, "install", "--offline", "--ignore-scripts",
+      "--no-audit", "--no-fund", "--no-package-lock", "--prefix", "work/setup-tools", dirname(dirname(await realpath(bin)))], { cwd: root });
+    const windows = process.platform === "win32";
+    if (windows) await copyFile(process.execPath, join(root, "node.exe"));
+    else await symlink(process.execPath, join(root, "node"));
+    const shell = windows ? join(process.env.SystemRoot!, "System32/WindowsPowerShell/v1.0/powershell.exe") : "/bin/sh";
+    const comandos = bloco![1]!.trim();
+    const ps = secao?.match(/`(\$env:Path = [^`]+)`/)?.[1];
+    if (windows) expect(ps).toBeTruthy();
+    const args = windows ? ["-NoProfile", "-NonInteractive", "-Command", comandos.replace(/^export .+$/m, () => ps!)] : ["-ec", comandos];
+    execFileSync(shell, args, { cwd: root, env: { PATH: root, HOME: root, SystemRoot: process.env.SystemRoot,
+      ComSpec: process.env.ComSpec, npm_config_script_shell: windows ? process.env.ComSpec : "/bin/sh" } });
     for (const nome of ["typecheck", "test"]) expect((await readFile(join(root, `${nome}.ok`), "utf8")).trim()).toBe("ok");
   } finally {
     await rm(root, { recursive: true, force: true });
