@@ -10,69 +10,34 @@ quê. Este documento assume zero contexto além do que está escrito aqui.
 
 ## Pré-requisitos
 
-- `VE_PLUGIN_ROOT` apontando pro clone de `jhowtkd/video-agent-kit-plugin`
-  com o patch de léxico PT-BR aplicado (`condense_lang.py` com
-  `FILLERS_HARD_PT`/`FILLERS_SOFT_PT`/etc.). Se não estiver setado, o default
-  é `work/video-agent-kit-plugin` na raiz deste repo.
-- O sidecar de fala do Decupa configurado (`services/speech`, ver seu
-  próprio README) — é o WhisperX que gera a transcrição com tempo por
-  palavra.
-- `ffmpeg`/`ffprobe` no PATH.
-
-Antes de começar, `pnpm decupa doctor` confere tudo isso de uma vez e diz o
-que falta.
-
-Os comandos do procedimento (`pnpm decupa`, `python3 scripts/condense.py`)
-partem da **raiz deste repo**. O motor grava `out/` e `.video_agent/` no cwd,
-ou em `CLAUDE_PROJECT_DIR` se estiver setado. Para isolar um trabalho numa
-pasta (ex. `work/meu-corte`) sem poluir a raiz, exporte o caminho absoluto
-dessa pasta em `CLAUDE_PROJECT_DIR` e rode os comandos da raiz.
+Prepare o motor PT-BR, o sidecar de fala e o FFmpeg pelo [guia de instalação](../../setup/GUIA.md).
+Confirme o ambiente com `pnpm decupa doctor --local`. Rode os exemplos de shell
+na raiz do repo, com `VIDEO` apontando para a gravação autorizada e
+`CLAUDE_PROJECT_DIR` exportado com o caminho absoluto da pasta deste trabalho.
+Aponte `DECUPA_ENGINE_PYTHON` para o Python do motor criado pelo setup, conforme o guia.
 
 ## O procedimento
 
 ### 1. Transcrever
 
 ```bash
-pnpm decupa condense-prep --input <video ou wav> --out <pasta>/transcript.json
+pnpm decupa condense-prep --input "$VIDEO" --out "$CLAUDE_PROJECT_DIR/transcript.json"
 ```
-
-Isso roda o WhisperX do Decupa e já grava no formato que o motor espera.
-Guarde o caminho de saída — as próximas etapas precisam dele.
 
 ### 2. Medir (`condense_index`)
 
 ```bash
-python3 scripts/condense.py index <video> <pasta>/transcript.json
+"$DECUPA_ENGINE_PYTHON" scripts/condense.py index "$VIDEO" "$CLAUDE_PROJECT_DIR/transcript.json"
 ```
 
-Leia o relatório inteiro, não só o resumo. Ele imprime uma tabela
-`u001`–`uNNN` com flags por unidade:
-
-| Flag | Significa |
-|---|---|
-| `D` | repetição quase-verbatim de uma unidade anterior |
-| `F` | hesitação/gagueira dentro da unidade (já mecanicamente seguro de cortar) |
-| `s` | soft filler — **sua decisão**, não corta sozinho |
-| `Q` | é uma pergunta |
-| `C` | abre com conectivo que aponta pra trás ("então", "mas", "e") |
-| `A` | contém referência a algo dito antes ("isso", "esse") |
-| `1`/`2` | abre/continua uma enumeração |
-| `!` | **sem pontuação final — cortar logo depois desta unidade provavelmente corta no meio do pensamento** |
-| `V` | referencia algo na tela ("olha aqui") — cortar perde o que foi mostrado |
-| `x` | mais curta que o clipe mínimo — provavelmente interjeição, não decisão que vale a pena |
-
-A seção BUDGET no relatório já diz quanto dá pra cortar só com tightening de
-pausa e remoção de hesitação, sem tocar em conteúdo nenhum — leia antes de
-decidir o quanto cortar.
+Leia o relatório inteiro, inclusive a legenda de flags e o BUDGET, antes de
+escolher quanto cortar. Um `V` pode apontar para algo que foi mostrado na tela;
+confira a imagem antes de removê-lo. Uma unidade `x` pode ser só uma interjeição.
 
 ### 2b. Triar (passe mecânico; LLM é extra)
 
-O passe 0 é **mecânico e offline**: retakes, fala com o operador, ar morto. Não
-precisa de chave. O keep-list gold do ritmo sai daqui, sem modelo.
-
-O comando `triage` pode chamar o modelo; não é o passe offline. Sem chave
-ou sem autorização para análise paga, pule o comando e escolha no passo 3
-quais unidades do índice manter.
+O passe mecânico é offline, mas o comando `triage` pode chamar o modelo.
+Sem chave ou sem autorização para análise paga, pule o comando e siga ao passo 3.
 
 **Retake: fica o take de depois**, salvo se o de depois for penalizado (ar
 morto ou visual ruim). Sem take substituto, a unidade não cai — só vai para
@@ -81,18 +46,15 @@ revisão.
 Se for usar o modelo, **gere o proxy de triagem**. Não mande o vídeo original:
 
 ```bash
-ffmpeg -i <vídeo> -vf "fps=1,scale=270:480" -c:v libx264 -crf 32 -c:a aac -b:a 24k -ac 1 <pasta>/triage-proxy.mp4
+ffmpeg -i "$VIDEO" -vf "fps=1,scale=270:480" -c:v libx264 -crf 32 -an "$CLAUDE_PROJECT_DIR/triage-proxy.mp4"
 ```
 
 ```bash
-pnpm decupa triage --index <pasta>/out/speech_index.json --video <pasta>/triage-proxy.mp4 --out <pasta>/out
+pnpm decupa triage --index "$CLAUDE_PROJECT_DIR/out/speech_index.json" --video "$CLAUDE_PROJECT_DIR/triage-proxy.mp4" --out "$CLAUDE_PROJECT_DIR/out"
 ```
 
-A análise da OpenAI usa a chave do ambiente ou de Configurações e recebe
-o texto e fotogramas JPEG reduzidos, não o vídeo inteiro nem a faixa de
-áudio. O comando devolve um keep-list proposto e `out/triage.md` com o que
-foi dropado, por quê, e **quais alegações do modelo foram rejeitadas por não
-conferirem com o índice**. Leia as rejeitadas: elas dizem onde o modelo estava
+O envio é de texto e JPEGs, sem áudio. Em `out/triage.md`, leia **as alegações
+rejeitadas por não conferirem com o índice**: elas dizem onde o modelo estava
 errado, o que é o melhor sinal que existe de que ele pode estar errado em
 outro lugar também.
 
@@ -107,17 +69,16 @@ Proxy dedicado a 4 fps (o de triagem, 1 fps, é esparso demais) e sidecar
 MediaPipe em `services/vision`:
 
 ```bash
-ffmpeg -i <vídeo> -vf "fps=4,scale=540:960" -c:v libx264 -crf 32 -an <pasta>/visual-proxy.mp4
+ffmpeg -i "$VIDEO" -vf "fps=4,scale=540:960" -c:v libx264 -crf 32 -an "$CLAUDE_PROJECT_DIR/visual-proxy.mp4"
 uv run --directory services/vision python visual_index.py \
-  --video <pasta>/visual-proxy.mp4 \
-  --index <pasta>/out/speech_index.json \
-  --fps 4 > <pasta>/out/visual_index.json
+  --video "$CLAUDE_PROJECT_DIR/visual-proxy.mp4" \
+  --index "$CLAUDE_PROJECT_DIR/out/speech_index.json" \
+  --fps 4 > "$CLAUDE_PROJECT_DIR/out/visual_index.json"
 ```
 
-O JSON é por unidade (`look_down_ratio`, `hand_on_face_ratio`, `samples[]`),
-nunca timestamp de corte. Unidade visualmente ruim **sem** retake não dropa:
-vai para "para revisão" e como badge na tela. Faixa ambígua (25–50%) pede
-confirmação ao LLM de visão (`inspect`) com 3–4 JPEGs **só daquela unidade**.
+O sinal visual vale por unidade, não como timestamp de corte. Sem take
+substituto, mande a unidade para revisão. Se for preciso `inspect`, confirme
+a autorização antes de enviar os fotogramas da unidade ambígua.
 
 No app (`decupa limpar`) o estágio `visual` roda sozinho depois do índice; se
 o sidecar não estiver instalado, avisa e segue sem visual.
@@ -147,7 +108,7 @@ u005-u022`. Regras que valem sempre:
 ### 4. Planejar (`condense_plan`)
 
 ```bash
-python3 scripts/condense.py plan <video> --keep u001-u003 u005-u022 --drop-fillers hard
+"$DECUPA_ENGINE_PYTHON" scripts/condense.py plan "$VIDEO" --keep u001-u003 u005-u022 --drop-fillers hard
 ```
 
 `--drop-fillers hard` remove só a categoria mecanicamente segura (gagueira e
@@ -169,14 +130,14 @@ unidades pequenas com flags inofensivas, e a versão inteira da frase vem
 adiante. Ler a prosa é o que revela que o bloco todo sai e o corte cai na
 frase completa. Nenhum flag diz isso.
 
-O arquivo fica em `out/condense_script.md`, na pasta de onde você rodou o
-comando. Se alguma junção não soar como uma pessoa falando, **volte pro passo
+O arquivo fica na pasta deste trabalho, em `out/condense_script.md`.
+Se alguma junção não soar como uma pessoa falando, **volte pro passo
 3 e ajuste o keep-list** — não segue pro render torcendo pra dar certo.
 
 ### 6. Renderizar
 
 ```bash
-python3 scripts/condense.py render <video> <saída.mp4>
+"$DECUPA_ENGINE_PYTHON" scripts/condense.py render "$VIDEO" "$CLAUDE_PROJECT_DIR/corte.mp4"
 ```
 
 Um encode bem-sucedido só prova que o filtro rodou. Não prova que o corte
@@ -185,7 +146,7 @@ soa como gente falando — isso é o próximo passo.
 ### 7. Verificar (`condense_qc`)
 
 ```bash
-python3 scripts/condense.py qc <saída.mp4>
+"$DECUPA_ENGINE_PYTHON" scripts/condense.py qc "$CLAUDE_PROJECT_DIR/corte.mp4"
 ```
 
 Isso audita o **arquivo renderizado**, não o plano. Gera duas imagens de
