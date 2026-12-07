@@ -42,7 +42,7 @@ export interface DriveUrl {
 
 type FetchImpl = (
   url: string,
-  init?: { method?: string; headers?: Record<string, string>; signal?: AbortSignal },
+  init?: { method?: "GET"; headers?: Record<string, string>; signal?: AbortSignal },
 ) => Promise<Response>;
 
 const BASE = "https://www.googleapis.com/drive/v3";
