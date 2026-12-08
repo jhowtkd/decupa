@@ -4,7 +4,8 @@ O alvo de certificação do servidor é **Linux, Ubuntu 24.04, na VPS/Docker**.
 A cada PR e push em `main`, a suíte básica ([ci-suite.yml](../.github/workflows/ci-suite.yml):
 lint, typecheck, smoke, a suíte JavaScript/TypeScript completa e os testes
 Python com mocks) roda só em Linux, no [ci.yml](../.github/workflows/ci.yml):
-Ubuntu 24.04 no runner `boat` (Boat CI), mais o e2e no mesmo runner. Esse é o
+Ubuntu 24.04 no runner hospedado do GitHub (`ubuntu-24.04`), mais o e2e no
+mesmo tipo de runner (ver [Runner do CI](#runner-do-ci-08122026)). Esse é o
 único workflow que verifica o servidor a cada commit. A
 [integração Resolve para Windows](resolve-windows.md) tem um workflow separado
 para o instalador. Não há job de CI no macOS desde 03/11/2026
@@ -78,6 +79,16 @@ conferências de Mac e do Windows". O `ci-plataformas.yml` foi removido, e o
 mudar nenhum passo da suíte Linux. A verificação automática passa a ser só
 Linux: Ubuntu 24.04 no runner `boat`, nos jobs `test (ubuntu-24.04) / suíte` e
 `e2e` do `ci`. Windows nativo continua fora do escopo (decisão de 30/10/2026).
+
+## Runner do CI (08/12/2026)
+
+De 06/12 a 08/12/2026 nenhum job do `ci` foi iniciado no runner `boat`: as
+execuções ficaram na fila até o limite de 24 horas do GitHub e foram
+canceladas, inclusive a da `main` em `19741a3`. Em 08/12/2026 Jhonatan
+autorizou trocar o runner. Os jobs `test (ubuntu-24.04) / suíte` e `e2e` passam
+a rodar em `ubuntu-24.04`, hospedado pelo GitHub, com os mesmos passos. O passo
+"liberar disco do runner" volta a valer nesses jobs, porque o `space.ts` exige
+15 GiB livres.
 
 ## Sincronismo no corte duro
 

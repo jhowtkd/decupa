@@ -95,7 +95,7 @@ Para chamar o CLI diretamente sem o launcher (`pnpm decupa ...`), aponte `DECUPA
 Para o servidor Linux/VPS e a certificação atual do CI, consulte a
 [política de plataformas suportadas](../plataformas-suportadas.md). A tabela
 abaixo preserva o aceite histórico do setup local. A verificação automática (CI)
-é só Linux, Ubuntu 24.04 no Boat CI; macOS e Windows não têm job de CI desde
+é só Linux, Ubuntu 24.04 em runner do GitHub; macOS e Windows não têm job de CI desde
 03/11/2026, e Windows nativo não é suportado.
 
 | Sistema | Situação nesta referência |
