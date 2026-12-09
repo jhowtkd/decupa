@@ -1,12 +1,15 @@
 """Offline behavior checks; never talks to Resolve or to a real server."""
 import importlib.util
+import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('sidecar', Path(__file__).with_name('davinci-sidecar.py'))
 s = importlib.util.module_from_spec(spec)
@@ -260,6 +263,83 @@ class Checks(unittest.TestCase):
         desk.s['aplicar']['desde'] -= 11
         desk.tick()
         self.assertIn('O Resolve não respondeu', desk.s['aplicar']['erro'])
+
+    def preparation_desk(self, *preparations):
+        media = self.folder / 'Material privado' / 'a.mp4'
+        media.parent.mkdir(exist_ok=True)
+        media.write_bytes(b'aaaa')
+        bridge = self.folder / 'ponte'
+        bridge.mkdir(exist_ok=True)
+        states = iter([{'revision': 1}, *[{**project(), 'preparation': p} for p in preparations]])
+        fixed = {'/api/projects': [], '/api/media': [], '/api/uploads': {'mediaId': 'aa'},
+                 '/project/new': {'id': 'p', 'url': '/projects/p/'}, '/projects/p/project/prepare': {}}
+        def call(path, body=None, **_):
+            if path in fixed:
+                return json.dumps(fixed[path])
+            return json.dumps({'project': next(states, {**project(), 'preparation': preparations[-1]})})
+        desk = s.Desk({'url': 'https://decupa.exemplo', 'senha': 'segredo da Ana'}, call, bridge, wait=lambda seconds: None)
+        self.request(bridge, '1795 abrir Vinocrático.csv', [(media.name, media.parent)])
+        return desk, media
+
+    def preparation_log(self, output, desk, media):
+        log = output.getvalue()
+        for private in (desk.config['senha'], desk.token, str(media.parent)):
+            self.assertNotIn(private, log)
+        lines = [line for line in log.splitlines() if not line.startswith('Janela aberta para "Vinocrático":')]
+        for line in lines:
+            self.assertRegex(line, r'^\[\d{2}:\d{2}:\d{2}\] "Vinocrático": ')
+        return [line.split('] ', 1)[1] for line in lines]
+
+    def test_preparation_logs_each_stage_once_and_the_completion_and_apply(self):
+        stages = [{'status': 'running', 'stage': stage} for stage in ('media', 'audio', 'visual', 'proposal', 'preview') for _ in range(2)]
+        for status, ending in (('ready', 'preparação concluída.'), ('attention', 'preparação concluída com ressalvas.')):
+            with self.subTest(status=status):
+                desk, media = self.preparation_desk(*stages, {'status': status, 'stage': 'preview'})
+                output = io.StringIO()
+                with redirect_stdout(output), patch.object(s, 'tool', return_value=None):
+                    desk.tick(); self.settle()
+                    desk.start([0]); self.settle()
+                    self.assertEqual(desk.view()['fase'], 'cortes')
+                    desk.apply()
+                    desk.tick()
+                self.assertEqual(self.preparation_log(output, desk, media), [
+                    '"Vinocrático": preparando os vídeos (1/5).',
+                    '"Vinocrático": ouvindo as falas (2/5).',
+                    '"Vinocrático": olhando as imagens (3/5).',
+                    '"Vinocrático": sugerindo os cortes (4/5).',
+                    '"Vinocrático": montando a prévia (5/5).',
+                    f'"Vinocrático": {ending}',
+                    '"Vinocrático": aplicação dos cortes solicitada.',
+                ])
+
+    def test_preparation_logs_server_error_without_private_data(self):
+        failed = {'status': 'interrupted'}
+        desk, media = self.preparation_desk({'status': 'running', 'stage': 'audio'}, failed)
+        other_paths = ('/srv/lote privado/proxy.wav', r'D:\Mídia privada\original.mov')
+        failed['error'] = (f'Falha ao ler {media}; token {desk.token}; senha {desk.config["senha"]}.\n'
+                           f'Entradas: "{other_paths[0]}" e {other_paths[1]}.')
+        output = io.StringIO()
+        with redirect_stdout(output), patch.object(s, 'tool', return_value=None):
+            desk.tick(); self.settle()
+            desk.start([0]); self.settle()
+        self.assertEqual((desk.view()['fase'], desk.view()['erro']), ('erro', failed['error']))
+        for path in other_paths:
+            self.assertNotIn(path, output.getvalue())
+        lines = self.preparation_log(output, desk, media)
+        self.assertEqual(lines[:2], ['"Vinocrático": preparando os vídeos (1/5).', '"Vinocrático": ouvindo as falas (2/5).'])
+        self.assertEqual(len(lines), 3)
+        self.assertTrue(lines[2].startswith('"Vinocrático": erro na preparação: Falha ao ler '))
+
+    def test_open_logs_error_without_private_data(self):
+        desk, media = self.preparation_desk({'status': 'ready'})
+        failure = OSError(13, 'Acesso negado', str(media))
+        output = io.StringIO()
+        with redirect_stdout(output), patch.object(s, 'media_seconds', side_effect=failure):
+            desk.tick()
+        self.assertEqual((desk.view()['fase'], desk.view()['erro']), ('erro', str(failure)))
+        lines = self.preparation_log(output, desk, media)
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith('"Vinocrático": erro ao abrir a janela: [Errno 13] Acesso negado: '))
 
     def settle(self):
         for thread in s.threading.enumerate():
