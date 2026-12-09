@@ -467,6 +467,22 @@ class Checks(unittest.TestCase):
         with self.assertRaises(s.HTTPError) as early:
             s.urlopen(s.Request(base + desk.token + '/decupar', data=b'{"indices": [0]}', method='POST'))
         self.assertIn('Abra o Decupa pelo Resolve', json.load(early.exception)['error'])
+        real_page = s.PAGE; self.addCleanup(setattr, s, 'PAGE', real_page)
+        s.PAGE = self.folder / 'sumiu' / 'davinci-janela.html'
+        with self.assertRaises(s.HTTPError) as missing:
+            s.urlopen(base + desk.token + '/')
+        self.assertEqual(missing.exception.code, 500)
+        self.assertIn('--instalar', missing.exception.read().decode())
+
+    def test_install_copy_runs_from_a_copy_outside_the_repository(self):
+        real = s.INSTALLED; self.addCleanup(setattr, s, 'INSTALLED', real)
+        s.INSTALLED = self.folder / 'app'
+        helper = s.install_copy()
+        self.assertEqual(helper, s.INSTALLED / 'davinci-sidecar.py')
+        for name in ('davinci-sidecar.py', 'davinci-janela.html'):
+            self.assertEqual((s.INSTALLED / name).read_bytes(), (Path(s.__file__).parent / name).read_bytes())
+        self.assertEqual(sorted(f.name for f in s.INSTALLED.iterdir()), ['davinci-janela.html', 'davinci-sidecar.py'])
+        self.assertEqual(s.install_copy(), helper)
 
     @unittest.skipUnless(sys.platform == 'darwin' and s.tool('ffmpeg') and s.tool('ffprobe'), 'precisa do ffmpeg com videotoolbox')
     def test_light_copy_keeps_every_frame_and_skips_what_is_already_light(self):
@@ -490,9 +506,10 @@ class Checks(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == 'darwin', 'o app é um applet do macOS')
     def test_install_creates_the_app_and_login_agent_and_remove_undoes_it(self):
-        real = (s.AGENT, s.APP, s.subprocess.run, s.read_config)
-        self.addCleanup(lambda: (setattr(s, 'AGENT', real[0]), setattr(s, 'APP', real[1]), setattr(s.subprocess, 'run', real[2]), setattr(s, 'read_config', real[3])))
+        real = (s.AGENT, s.APP, s.subprocess.run, s.read_config, s.INSTALLED)
+        self.addCleanup(lambda: (setattr(s, 'AGENT', real[0]), setattr(s, 'APP', real[1]), setattr(s.subprocess, 'run', real[2]), setattr(s, 'read_config', real[3]), setattr(s, 'INSTALLED', real[4])))
         ran = []
+        s.INSTALLED = self.folder / 'app'
         s.AGENT, s.APP, s.read_config = self.folder / 'LaunchAgents' / 'com.decupa.resolve.plist', self.folder / 'Apps é "x"' / 'Decupa.app', lambda: {}
         # O applet é compilado de verdade; launchctl não roda: o teste não liga nada neste Mac.
         s.subprocess.run = lambda command, **kw: ran.append(command[0]) or (real[2](command, **kw) if command[0] != 'launchctl' else None)
@@ -500,13 +517,14 @@ class Checks(unittest.TestCase):
         info = s.plistlib.loads((s.APP / 'Contents/Info.plist').read_bytes())
         self.assertEqual((info['LSUIElement'], info['CFBundleIdentifier']), (True, 'com.decupa.resolve'))
         source = real[2](['osadecompile', str(s.APP)], capture_output=True, text=True).stdout
-        self.assertIn(f"-u {s.shlex.quote(str(Path(s.__file__).resolve()))} >> ", source)
+        self.assertIn(f"-u {s.shlex.quote(str(s.INSTALLED / 'davinci-sidecar.py'))} >> ", source)
+        self.assertTrue((s.INSTALLED / 'davinci-janela.html').is_file())
         agent = s.plistlib.loads(s.AGENT.read_bytes())
         self.assertEqual((agent['Label'], agent['ProgramArguments'], agent['RunAtLoad'], agent['KeepAlive']),
                          ('com.decupa.resolve', ['/usr/bin/open', '-W', '-g', '-n', str(s.APP)], True, True))
         self.assertEqual(ran, ['launchctl', 'osacompile', 'codesign', 'launchctl'])
         s.autostart(False)
-        self.assertFalse(s.AGENT.exists() or s.APP.exists())
+        self.assertFalse(s.AGENT.exists() or s.APP.exists() or s.INSTALLED.exists())
 
     def test_connecting_checks_the_server_then_keeps_the_password_out_of_the_file(self):
         path, chain = self.folder / 'resolve.json', {}

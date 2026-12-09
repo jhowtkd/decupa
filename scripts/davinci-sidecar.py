@@ -10,7 +10,8 @@ altera as existentes nem salva o projeto.
 Com "projeto" na configuração, o sidecar também entrega no menu o script de
 cada revisão daquele projeto com aprovação final.
 
-`--instalar` cria o app Decupa em ~/Applications e o abre junto com a sessão do
+`--instalar` copia o sidecar e a janela para ~/.config/decupa/app, cria o app Decupa
+em ~/Applications rodando essa cópia e o abre junto com a sessão do
 macOS; `--remover` desfaz.
 """
 import csv
@@ -65,6 +66,8 @@ BRIDGE = CONFIG.parent / 'ponte'
 PAGE = Path(__file__).with_name('davinci-janela.html')
 AGENT = Path.home() / 'Library/LaunchAgents/com.decupa.resolve.plist'
 APP = Path.home() / 'Applications/Decupa.app'
+# Cópia do sidecar e da janela que o app roda: mover, apagar ou atualizar a pasta do repositório não o quebra.
+INSTALLED = CONFIG.parent / 'app'
 LOG = CONFIG.parent / 'decupa.log'
 # Trava de cópia única; guarda o pid de quem está rodando.
 LOCK = CONFIG.parent / 'decupa.lock'
@@ -1014,6 +1017,8 @@ def window_server(desk, saved=WINDOW):
                 return self.reply(404, b'')
             try:
                 if self.command == 'GET' and path == '':
+                    if not PAGE.is_file():
+                        return self.reply(500, MISSING_PAGE.format(PAGE).encode(), 'text/plain; charset=utf-8')
                     return self.reply(200, PAGE.read_bytes(), 'text/html; charset=utf-8')
                 if self.command == 'GET' and path == 'estado':
                     return self.reply(200, json.dumps(desk.view()).encode())
@@ -1064,6 +1069,24 @@ def notify(message):
         pass
 
 
+MISSING_PAGE = ('A janela do Decupa não foi encontrada em {}: a pasta do Decupa mudou de lugar ou foi apagada. '
+                'Na pasta atual do Decupa, rode: python3 scripts/davinci-sidecar.py --instalar')
+
+
+def install_copy():
+    """Copia o sidecar e a janela para INSTALLED, inteiros ou nada, e devolve o sidecar copiado."""
+    source = Path(__file__).resolve()
+    target = INSTALLED / source.name
+    if source.parent == INSTALLED.resolve():
+        return target
+    INSTALLED.mkdir(parents=True, exist_ok=True)
+    for file in (source, PAGE):
+        partial = INSTALLED / (file.name + '.tmp')
+        shutil.copyfile(file, partial)
+        os.replace(partial, INSTALLED / file.name)
+    return target
+
+
 def stop_running():
     """Encerra a cópia do Decupa que estiver rodando: quem segura a trava."""
     if not LOCK.exists():
@@ -1086,10 +1109,13 @@ def autostart(on):
     shutil.rmtree(APP, ignore_errors=True)
     stop_running()
     if not on:
+        if Path(__file__).resolve().parent != INSTALLED.resolve():
+            shutil.rmtree(INSTALLED, ignore_errors=True)
         return
+    helper = install_copy()
     # Um applet, e não o python solto nem um app de shell: no login o macOS nega Downloads e discos externos
     # a esses dois (medido em 2026-11-25); ao applet ele dá o acesso como a qualquer app.
-    command = f'exec {shlex.quote(sys.executable)} -u {shlex.quote(str(Path(__file__).resolve()))} >> {shlex.quote(str(LOG))} 2>&1'
+    command = f'exec {shlex.quote(sys.executable)} -u {shlex.quote(str(helper))} >> {shlex.quote(str(LOG))} 2>&1'
     quoted = '"' + command.replace('\\', '\\\\').replace('"', '\\"') + '"'
     APP.parent.mkdir(parents=True, exist_ok=True)
     LOG.parent.mkdir(parents=True, exist_ok=True)  # o shell não cria a pasta do registro
