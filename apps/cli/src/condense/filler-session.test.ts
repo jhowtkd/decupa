@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { CleanupPlanQueue, persistFillerSession, recoverFillerSession } from "./filler-session.ts";
+import { CleanupPlanQueue, recoverFillerSession, stageFillerSession } from "./filler-session.ts";
 
 it("retomada desfaz uma troca interrompida entre keep e fillers", async () => {
   const dir = await mkdtemp(join(tmpdir(), "cleanup-session-"));
@@ -14,19 +14,12 @@ it("retomada desfaz uma troca interrompida entre keep e fillers", async () => {
   await expect(readFile(join(dir, ".fillers-session-pending.json"))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-it("sessão só é publicada com as duas seleções da mesma geração", async () => {
+it("prepara as duas seleções no diretório da geração", async () => {
   const dir = await mkdtemp(join(tmpdir(), "cleanup-session-"));
   const state = { generation: 4, keepList: "u001", fillers: { cut: [], kept: [{ candidateId: "c", wordIds: ["w"], texts: ["hã"] }] } };
-  await persistFillerSession(dir, state, "sha");
+  await stageFillerSession(dir, state, "sha");
   expect(await readFile(join(dir, "keep.txt"), "utf8")).toBe("u001\n");
   expect(JSON.parse(await readFile(join(dir, "fillers.json"), "utf8"))).toEqual({ transcriptSha256: "sha", ...state.fillers });
-});
-
-it("falha de persistência antes da troca conserva keep anterior", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "cleanup-session-"));
-  await writeFile(join(dir, "keep.txt"), "u001\n"); await mkdir(join(dir, "fillers.json"));
-  await expect(persistFillerSession(dir, { generation: 1, keepList: "u002", fillers: { cut: [], kept: [] } }, "sha")).rejects.toThrow();
-  expect(await readFile(join(dir, "keep.txt"), "utf8")).toBe("u001\n");
 });
 
 it("supersede falha antiga e todos os pedidos aguardam a geração vencedora", async () => {

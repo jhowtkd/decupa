@@ -1,30 +1,51 @@
 import { renameSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, readlink, rename, rm, symlink } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { copyFile, link, mkdir, mkdtemp, readlink, realpath, rename, rm, stat, symlink } from "node:fs/promises";
+import { basename, dirname, join, relative, resolve } from "node:path";
 
 const files = ["condense_plan.json", "condensed_transcript.json", "condense_timeline.json", "condense_script.md", "condense_redline.json"];
+const sessionFiles = ["keep.txt", "fillers.json"];
 const rootName = ".cleanup-plans";
 const absent = (error: NodeJS.ErrnoException): undefined => {
   if (error.code !== "ENOENT") throw error;
 };
 
-export async function readCleanupArtifact<T>(path: string, read: (path: string) => Promise<T>): Promise<T> {
-  const current = join(dirname(path), rootName, "current");
-  let attempted: string | undefined;
+export async function readCleanupGeneration<T>(workDir: string, read: (generation?: string) => Promise<T>): Promise<T> {
+  const root = join(workDir, "out", rootName);
+  const current = join(root, "current");
+  let generation = await readlink(current).catch(absent);
   for (;;) {
     try {
-      return await read(path);
+      return await read(generation === undefined ? undefined : join(root, generation));
     } catch (error) {
       absent(error as NodeJS.ErrnoException);
-      const generation = await readlink(current).catch(absent);
-      if (!generation || generation === attempted) throw error;
-      attempted = generation;
+      const next = await readlink(current).catch(absent);
+      if (next === generation) throw error;
+      generation = next;
     }
   }
 }
 
+export function readCleanupArtifact<T>(path: string, read: (path: string) => Promise<T>): Promise<T> {
+  return readCleanupGeneration(dirname(dirname(path)), generation =>
+    read(generation === undefined ? path : join(generation, "out", basename(path))));
+}
+
+export async function cleanupSessionDir(workDir: string, generation?: string): Promise<string> {
+  if (generation === undefined) return workDir;
+  const session = join(generation, "session");
+  if (await stat(session).catch(absent)) return session;
+  await stat(generation);
+  return workDir;
+}
+
+async function snapshotLegacySession(workDir: string, target: string): Promise<void> {
+  await mkdir(target);
+  await Promise.all(sessionFiles.map(name => realpath(join(workDir, name)).then(path => link(path, join(target, name))).catch(absent)));
+}
+
 export async function stageCleanupArtifacts(workDir: string) {
-  const out = resolve(workDir, "out");
+  workDir = resolve(workDir);
+  const out = join(workDir, "out");
   const root = join(out, rootName);
   await mkdir(root, { recursive: true });
   const staged = await mkdtemp(join(root, "generation-"));
@@ -35,30 +56,43 @@ export async function stageCleanupArtifacts(workDir: string) {
   let published = false;
   let previous: string | undefined;
 
+  const alias = async (path: string, target: string): Promise<void> => {
+    const linkTarget = relative(dirname(path), target);
+    const existing = await readlink(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "EINVAL" && error.code !== "ENOENT") throw error;
+    });
+    if (existing !== linkTarget) {
+      const link = join(staged, `.${basename(path)}`);
+      await symlink(linkTarget, link);
+      await rename(link, path);
+    }
+  };
+
   return {
     dir: stagedOut,
+    sessionDir: join(staged, "session"),
     prepare: async (): Promise<void> => {
       previous = await readlink(current).catch(absent);
       if (!previous) {
         const legacy = await mkdtemp(join(root, "legacy-"));
         const legacyOut = join(legacy, "out");
-        await mkdir(legacyOut);
-        await Promise.all(files.map(name => copyFile(join(out, name), join(legacyOut, name)).catch(absent)));
-        previous = basename(legacy);
-        await symlink(previous, current);
-      }
-      for (const name of files) {
-        const path = join(out, name);
-        const target = join(rootName, "current", "out", name);
-        const existing = await readlink(path).catch((error: NodeJS.ErrnoException) => {
-          if (error.code !== "EINVAL" && error.code !== "ENOENT") throw error;
-        });
-        if (existing !== target) {
-          const link = join(staged, `.${name}`);
-          await symlink(target, link);
-          await rename(link, path);
+        try {
+          await mkdir(legacyOut);
+          await Promise.all(files.map(name => copyFile(join(out, name), join(legacyOut, name)).catch(absent)));
+          await snapshotLegacySession(workDir, join(legacy, "session"));
+          await symlink(basename(legacy), current);
+        } catch (error) {
+          await rm(legacy, { recursive: true, force: true }).catch(() => {});
+          throw error;
         }
+        previous = basename(legacy);
+      } else if (await cleanupSessionDir(workDir, join(root, previous)) === workDir) {
+        const legacySession = join(staged, ".legacy-session");
+        await snapshotLegacySession(workDir, legacySession);
+        await rename(legacySession, join(root, previous, "session"));
       }
+      for (const name of files) await alias(join(out, name), join(current, "out", name));
+      for (const name of sessionFiles) await alias(join(workDir, name), join(current, "session", name));
       await symlink(basename(staged), pending);
     },
     publish: (): void => {

@@ -15,9 +15,9 @@ import { initialKeepList, readKeepList } from "../app/session.ts";
 import { expandKeepList } from "../app/keeplist.js";
 import type { CondenseTranscript } from "./prepare.ts";
 import { ambiguousItems, cleanupFillers, emptyDecisions, fillerPatch, selectedFillers, validateSavedFillers, type FillerCatalog } from "./fillers.ts";
-import { CleanupPlanQueue, persistFillerSession, recoverFillerSession } from "./filler-session.ts";
+import { CleanupPlanQueue, recoverFillerSession, stageFillerSession } from "./filler-session.ts";
 import { cleanupFillerNotes } from "./filler-notes.ts";
-import { stageCleanupArtifacts } from "./cleanup-artifacts.ts";
+import { cleanupSessionDir, readCleanupGeneration, stageCleanupArtifacts } from "./cleanup-artifacts.ts";
 
 const json = async (path: string): Promise<unknown> => JSON.parse(await readFile(path, "utf8"));
 const optional = async (path: string): Promise<unknown> => json(path).catch(error => {
@@ -66,7 +66,6 @@ export function createCleanupPlanning(opts: { job: PipelineJob; exec: Executor; 
     } catch { warn("notes", "configuração de decisão inválida: notas de cacoetes indisponíveis"); }
   };
   const load = (): Promise<void> => loaded ??= (async () => {
-    await recoverFillerSession(job.workDir);
     const rawIndex = await json(indexPath(job)) as { units: { id: string }[]; transcript_sha256?: string };
     if (!Array.isArray(rawIndex?.units)) throw Error("índice sem unidades para planejar");
     if (!rawIndex.units.length) initialKeepList(null, []);
@@ -79,9 +78,14 @@ export function createCleanupPlanning(opts: { job: PipelineJob; exec: Executor; 
     };
     try { catalog = cleanupFillers(rawIndex, rawTranscript === null ? null : JSON.parse(rawTranscript) as CondenseTranscript, hash); }
     catch { unavailable("índice ou transcrição inválidos: cacoetes por palavra indisponíveis"); }
-    let savedRaw: unknown;
-    try { savedRaw = await optional(join(job.workDir, "fillers.json")); }
-    catch (error) { if (!(error instanceof SyntaxError)) throw error; catalog.warnings.push("decisões de cacoetes inválidas descartadas"); }
+    const { keepList, savedRaw } = await readCleanupGeneration(job.workDir, async generation => {
+      const dir = await cleanupSessionDir(job.workDir, generation);
+      if (dir === job.workDir) await recoverFillerSession(dir);
+      let savedRaw: unknown;
+      try { savedRaw = await optional(join(dir, "fillers.json")); }
+      catch (error) { if (!(error instanceof SyntaxError)) throw error; catalog.warnings.push("decisões de cacoetes inválidas descartadas"); }
+      return { keepList: await readKeepList(dir), savedRaw };
+    });
     const capable = await engineSupportsFillerSpans(opts.env.VE_PLUGIN_ROOT ?? DEFAULT_ENGINE);
     let decision: Awaited<ReturnType<typeof noteContext>> | undefined;
     try {
@@ -97,7 +101,7 @@ export function createCleanupPlanning(opts: { job: PipelineJob; exec: Executor; 
         pending: value => store.setFillerNotesPending(job.id, value) });
     }
     queue = new CleanupPlanQueue({ generation: 0,
-      keepList: initialKeepList(await readKeepList(job.workDir), rawIndex.units.map(u => u.id)), fillers: saved.decisions }, async (state, current) => {
+      keepList: initialKeepList(keepList, rawIndex.units.map(u => u.id)), fillers: saved.decisions }, async (state, current) => {
       let artifacts: Awaited<ReturnType<typeof stageCleanupArtifacts>> | undefined;
       try {
         signal.throwIfAborted();
@@ -119,17 +123,15 @@ export function createCleanupPlanning(opts: { job: PipelineJob; exec: Executor; 
           generation: state.generation, catalog, decisions: state.fillers, supported,
         });
         if (!current()) return;
+        const preserveFrom = catalog.legacyReason
+          ? await readCleanupGeneration(job.workDir, generation => cleanupSessionDir(job.workDir, generation))
+          : undefined;
+        await stageFillerSession(artifacts.sessionDir, state, catalog.transcriptSha256, preserveFrom);
         await artifacts.prepare();
         signal.throwIfAborted();
         if (!current()) return;
         artifacts.publish();
         store.setReview(job.id, review, state.keepList);
-        try {
-          await persistFillerSession(job.workDir, state, catalog.transcriptSha256, undefined, { preserveFillers: Boolean(catalog.legacyReason) });
-          warn("persistence", "");
-        } catch {
-          warn("persistence", "não consegui gravar a sessão; ela não será retomada com esta mudança");
-        }
         warn("plan", "");
         noteIds = ids;
         await refreshNotes();

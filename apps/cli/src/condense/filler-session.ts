@@ -1,4 +1,4 @@
-import { readFile, unlink } from "node:fs/promises";
+import { link, readFile, realpath, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { publishAtomic } from "@decupa/cache";
 import { mergeFillerDecisions, type FillerDecisions } from "./fillers.ts";
@@ -22,22 +22,14 @@ export async function recoverFillerSession(dir: string): Promise<void> {
   await unlink(path);
 }
 
-export async function persistFillerSession(dir: string, state: CleanupState, transcriptSha256: string, signal?: AbortSignal,
-  opts?: { preserveFillers?: boolean }): Promise<void> {
-  signal?.throwIfAborted();
-  await recoverFillerSession(dir);
-  signal?.throwIfAborted();
-  const keep = keepPath(dir), fillers = join(dir, "fillers.json"), journal = join(dir, ".fillers-session-pending.json");
-  const previous = { keep: await read(keep), fillers: await read(fillers) };
-  await publishAtomic(journal, JSON.stringify(previous), { durable: true });
-  try {
-    await publishAtomic(keep, `${state.keepList.trim()}\n`, { durable: true });
-    if (!opts?.preserveFillers) await publishAtomic(fillers, `${JSON.stringify({ transcriptSha256, ...state.fillers }, null, 2)}\n`, { durable: true });
-    signal?.throwIfAborted();
-    await unlink(journal);
-  } catch (error) {
-    await recoverFillerSession(dir);
-    throw error;
+export async function stageFillerSession(dir: string, state: CleanupState, transcriptSha256: string, preserveFrom?: string): Promise<void> {
+  await publishAtomic(keepPath(dir), `${state.keepList.trim()}\n`, { durable: true });
+  const fillers = join(dir, "fillers.json");
+  if (preserveFrom !== undefined) {
+    await realpath(join(preserveFrom, "fillers.json")).then(path => link(path, fillers))
+      .catch(error => { if (!absent(error)) throw error; });
+  } else {
+    await publishAtomic(fillers, `${JSON.stringify({ transcriptSha256, ...state.fillers }, null, 2)}\n`, { durable: true });
   }
 }
 
