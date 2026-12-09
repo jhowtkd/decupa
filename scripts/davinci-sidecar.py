@@ -77,6 +77,7 @@ STAGE_LABELS = ('preparando os vídeos', 'ouvindo as falas', 'olhando as imagens
 MEDIA = {'.mp4', '.mov', '.m4v', '.mkv', '.mxf', '.avi', '.wav', '.mp3', '.m4a'}
 AUDIO = {'.wav', '.mp3', '.m4a'}
 LOG_MEDIA_PATH = re.compile(
+    r'(?<=ffprobe falhou em )(?s:.+?)(?=\.?\Z)|'
     r"""(?<![\w/\\])(?:file://)?(?=[a-z]:[/\\]|[/\\]|[\w.%~+-]+[/\\])[^"'<>\r\n]*?"""
     + r'(?:(?<![\w.])\.tmp[/\\][\w-]+[/\\]data|' + '|'.join(map(re.escape, sorted(MEDIA))) + r')\b', re.IGNORECASE)
 # Qual mídia do servidor corresponde a cada original já enviado em versão leve (sha256 do original -> id).
@@ -758,11 +759,11 @@ class Desk:
             return re.sub(pattern, '[oculto]', value) if pattern else value
 
         if error is not None:
+            error = clean(error)
             response = re.match(r'O Decupa respondeu \d+ em /\S+?(?=: |$)', error)
-            prefix = clean(response[0]) if response else ''
+            prefix = response[0] if response else ''
             if response:
                 error = error[response.end():]
-            error = clean(error)
             for path in sorted(map(str, s.get('arquivos', [])), key=len, reverse=True):
                 for form in ('NFC', 'NFD'):
                     local = unicodedata.normalize(form, path)

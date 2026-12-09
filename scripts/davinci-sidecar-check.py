@@ -375,6 +375,7 @@ class Checks(unittest.TestCase):
         upload_id = '00000000-0000-4000-8000-000000000001'
         route = f'/api/uploads/{upload_id}'
         for path in (f'/srv/Mídias privadas/.tmp/{upload_id}/data',
+                     f"/srv/Mídias d'Ana/.tmp/{upload_id}/data",
                      fr'D:\Mídias privadas\.tmp\{upload_id}\data',
                      '/srv/Mídias privadas/proxy.mp4'):
             with self.subTest(path=path):
@@ -397,6 +398,14 @@ class Checks(unittest.TestCase):
                 self.assertEqual((desk.view()['fase'], desk.view()['erro']), ('erro', prefix + path + '.'))
                 self.assertEqual(self.preparation_log(output, desk, media)[-1],
                                  f'"Vinocrático": erro na preparação: {prefix}[oculto].')
+
+    def test_log_cleans_secrets_across_the_http_detail_separator(self):
+        desk, _ = self.preparation_desk({'status': 'ready'})
+        password = desk.config['senha'] = 'rota: detalhe privado'
+        output = io.StringIO()
+        with redirect_stdout(output):
+            desk.log({'projeto': 'Vinocrático'}, 'erro na preparação', f'O Decupa respondeu 422 em /api/{password}.')
+        self.assertNotIn(password, output.getvalue())
 
     def test_open_keeps_its_result_when_stdout_fails(self):
         failure = OSError(errno.EACCES, 'Acesso negado')
