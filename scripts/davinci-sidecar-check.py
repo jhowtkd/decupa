@@ -371,6 +371,18 @@ class Checks(unittest.TestCase):
         self.assertEqual(self.preparation_log(output, desk, media)[-1],
                          '"Vinocrático": erro na preparação: Falha no acesso: {"senha": "[oculto]"}; senha [oculto]; URL [oculto].')
 
+    def test_preparation_logs_error_without_json_escaped_password_with_accent(self):
+        failed = {'status': 'interrupted'}
+        desk, media = self.preparation_desk(failed)
+        password = desk.config['senha'] = r'ségredo"com\barra'
+        failed['error'] = 'Falha no acesso: ' + json.dumps({'senha': password}, ensure_ascii=False)
+        output = io.StringIO()
+        with redirect_stdout(output), patch.object(s, 'tool', return_value=None):
+            desk.tick(); self.settle()
+            desk.start([0]); self.settle()
+        self.assertEqual(self.preparation_log(output, desk, media)[-1],
+                         '"Vinocrático": erro na preparação: Falha no acesso: {"senha": "[oculto]"}')
+
     def test_preparation_logs_upload_422_without_server_path(self):
         upload_id = '00000000-0000-4000-8000-000000000001'
         route = f'/api/uploads/{upload_id}'

@@ -752,7 +752,8 @@ class Desk:
 
     def log(self, s, message, error=None):
         forms = {form for secret in (self.token, (self.config or {}).get('senha')) if secret
-                 for form in (secret, quote(secret, safe=''), json.dumps(secret)[1:-1])}
+                 for form in (secret, quote(secret, safe=''), json.dumps(secret)[1:-1],
+                              json.dumps(secret, ensure_ascii=False)[1:-1])}
         pattern = '|'.join(map(re.escape, sorted(forms, key=len, reverse=True)))
 
         def clean(value):
