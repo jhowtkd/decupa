@@ -241,6 +241,28 @@ it("migra seleção e decisões legadas mesmo quando o volume recusa hardlinks",
   expect(await readFile(keep, "utf8")).toBe("u001-u002\n");
 });
 
+it.each(edits)("cancelar após preparar fillers.json não publica a edição em $path", async ({ route }) => {
+  const f = await boot(); markTranscript(f);
+  const first = await reviewOf(await f.post("/keep", { keepList: "u001-u002" }));
+  const files = ["out/condense_plan.json", "keep.txt", "fillers.json"];
+  const readPublished = () => Promise.all(files.map(name => readFile(join(f.dir, name), "utf8")));
+  const before = await readPublished();
+  const current = join(f.dir, "out", ".cleanup-plans", "current");
+  const generation = await readlink(current);
+  const { wait, release } = pausePreparation();
+
+  const pending = f.post(route, editBody(route, first));
+  try {
+    await wait(pending);
+    expect((await f.post("/cancel", {})).status).toBe(200);
+    release();
+    expect.soft((await pending).status).toBe(500);
+    expect.soft(await readlink(current)).toBe(generation);
+    expect.soft(await downloadableCut(f.base)).toEqual(oldCut);
+    expect(await readPublished()).toEqual(before);
+  } finally { release(); await pending.catch(() => {}); }
+});
+
 it.each(edits)("reinício antes e depois da troca publica $path junto ao corte baixável", async ({ route, ids, cutsFiller }) => {
   const f = await boot(); markTranscript(f);
   const first = await reviewOf(await f.post("/keep", { keepList: "u001-u002" }));
