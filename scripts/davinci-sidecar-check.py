@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from unittest.mock import patch
 from urllib.error import HTTPError
 
@@ -355,6 +355,16 @@ class Checks(unittest.TestCase):
         lines = self.preparation_log(output, desk, media)
         self.assertEqual(len(lines), 1)
         self.assertTrue(lines[0].startswith('"Vinocrático": erro ao abrir a janela: [Errno 13] Acesso negado: '))
+
+    def test_open_logs_file_not_found_without_escaped_windows_path(self):
+        desk, media = self.preparation_desk({'status': 'ready'})
+        local = PureWindowsPath(r"D:\Mídias d'Ana\a.mp4")
+        failure = FileNotFoundError(errno.ENOENT, 'Arquivo não encontrado', str(local))
+        output = io.StringIO()
+        with redirect_stdout(output), patch.object(s, 'requested_files', return_value=[local]), patch.object(s, 'media_seconds', side_effect=failure):
+            desk.tick()
+        self.assertEqual(self.preparation_log(output, desk, media),
+                         ['"Vinocrático": erro ao abrir a janela: [Errno 2] Arquivo não encontrado: "[oculto]"'])
 
     def test_preparation_logs_error_without_json_escaped_password(self):
         failed = {'status': 'interrupted'}

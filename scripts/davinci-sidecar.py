@@ -769,7 +769,8 @@ class Desk:
             for path in sorted(map(str, s.get('arquivos', [])), key=len, reverse=True):
                 for form in ('NFC', 'NFD'):
                     local = unicodedata.normalize(form, path)
-                    error = error.replace(clean(local), '[oculto]').replace(clean(quote(local)), '[oculto]')
+                    for escaped in (repr(local)[1:-1], local, quote(local)):
+                        error = error.replace(clean(escaped), '[oculto]')
             message += ': ' + ' '.join((prefix + LOG_MEDIA_PATH.sub('[oculto]', error)).splitlines())
         name = ' '.join(clean(s.get('projeto', '')).splitlines())
         print_log(f'[{time.strftime("%H:%M:%S")}] "{name}": {message}')
