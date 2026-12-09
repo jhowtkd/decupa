@@ -160,6 +160,7 @@ export type Analysis = {
   words: Word[];
   wordsStatus: "ready" | "missing";
   visualCoverage: VisualCoverage;
+  retainedVisualIds?: string[];
   voiceReference?: VoiceReference;
 };
 

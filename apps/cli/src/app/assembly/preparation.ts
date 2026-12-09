@@ -6,6 +6,7 @@ import type { AssemblyDecisionContext } from "./assembly-decisions.ts";
 import { createHash } from "node:crypto";
 import { readFile, unlink } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { publishAtomic } from "@decupa/cache";
 import { createOperationMetrics, instrumentCoordinator, instrumentSpeechWorker, type OperationMetrics } from "@decupa/bench";
 import { hashFile } from "@decupa/media";
@@ -17,10 +18,10 @@ import { describeSource, type VisualMetric } from "./model.ts";
 import { renderAssembly } from "./render.ts";
 import { applyProposalWithFillers, proposalProject, recordPreview } from "./revisions.ts";
 import { proposeScenes, proposalStateKey } from "./scenes.ts";
-import { loadProject, mergeAnalyses, saveProject, writeHistorySnapshot } from "./store.ts";
+import { loadProject, mergeAnalyses, readHistorySnapshot, saveProject, writeHistorySnapshot } from "./store.ts";
 import { visualCoverage } from "./visual.ts";
 import { buildPeaks, peaksPath } from "./waveform.ts";
-import type { Preparation, PreviewArtifact, Project, Source } from "./types.ts";
+import type { Analysis, Preparation, PreviewArtifact, Project, Source, VisualSpan } from "./types.ts";
 import { recordUndo } from "./undo.ts";
 
 export type PreparationMode = "prepare" | "adjust" | "preview";
@@ -176,11 +177,66 @@ function needsAttention(project: Project): boolean {
   return analysisError || stageError || missingVisual > 0;
 }
 
+async function referencedVisualIds(dir: string, project: Project): Promise<Set<string>> {
+  const undo = project.undo?.head === project.revision ? project.undo : undefined;
+  const revisions = new Set([...(undo?.steps ?? []), ...(undo?.redo ?? [])].map(({ revision }) => revision));
+  const snapshots = await Promise.all([...revisions].map((revision) => readHistorySnapshot(dir, revision)));
+  const previewRevision = project.previewArtifact?.revision;
+  if (previewRevision !== undefined && previewRevision < project.revision && !revisions.has(previewRevision)) {
+    const preview = await readHistorySnapshot(dir, previewRevision, { allowMissing: true });
+    if (preview) snapshots.push(preview);
+  }
+  const ids = new Set<string>();
+  for (const state of [project, ...snapshots]) {
+    const proposed = state.proposal?.scenes;
+    for (const scene of [...state.scenes, ...(Array.isArray(proposed) ? proposed : [])]) {
+      if (Array.isArray(scene?.visualEvidenceIds)) {
+        for (const id of scene.visualEvidenceIds) ids.add(id);
+      }
+      if (Array.isArray(scene?.support)) {
+        for (const item of scene.support) if (item?.visualId) ids.add(item.visualId);
+      }
+    }
+  }
+  return ids;
+}
+
+async function replaceVisualCatalog(
+  dir: string,
+  project: Project,
+  previous: Analysis | undefined,
+  fresh: VisualSpan[],
+): Promise<Pick<Analysis, "visual" | "retainedVisualIds">> {
+  const references = await referencedVisualIds(dir, project);
+  if (!previous?.visual.length) return { visual: fresh };
+
+  const retained = new Map(previous.visual.filter(span => references.has(span.id)).map(span => [span.id, span]));
+  const taken = new Set(fresh.map(span => span.id));
+  const visual = fresh.map(span => {
+    let candidate = span;
+    const intervalId = `${span.id}~${span.start}:${span.end}`;
+    for (let suffix = 1; retained.has(candidate.id); suffix += 1) {
+      if (isDeepStrictEqual(retained.get(candidate.id), candidate)) {
+        retained.delete(candidate.id);
+        break;
+      }
+      let id = `${intervalId}:${suffix}`;
+      while (taken.has(id)) id = `${intervalId}:${++suffix}`;
+      candidate = { ...span, id };
+    }
+    taken.add(candidate.id);
+    return candidate;
+  });
+  return retained.size > 0
+    ? { visual: [...visual, ...retained.values()], retainedVisualIds: [...retained.keys()] }
+    : { visual };
+}
+
 function proposalCleanupKey(project: Project): string {
   return proposalStateKey({
     ...project,
     analyses: project.analyses.map(analysis => ({
-      ...analysis, visual: [], visualCoverage: { requested: [], returned: [], missing: [] },
+      ...analysis, visual: [], retainedVisualIds: undefined, visualCoverage: { requested: [], returned: [], missing: [] },
     })),
   });
 }
@@ -377,7 +433,7 @@ async function runPreparationOperation(
         }
       };
 
-      const rebaseSave = async (fn: (p: Project) => Project): Promise<void> => {
+      const rebaseSave = async (fn: (p: Project) => Project | Promise<Project>): Promise<void> => {
         for (let attempt = 0; attempt < 3; attempt += 1) {
           checkAlive();
           const fresh = await loadProject(dir);
@@ -396,7 +452,7 @@ async function runPreparationOperation(
         throw new InterruptedExit();
       };
 
-      const save = async (fn: (p: Project) => Project): Promise<void> => {
+      const save = async (fn: (p: Project) => Project | Promise<Project>): Promise<void> => {
         checkAlive();
         try {
           await saveProject(dir, current.revision, (p) =>
@@ -470,18 +526,27 @@ async function runPreparationOperation(
               onStage: deps.onStage,
             }, metrics));
             checkAlive();
-            await save((p) => ({
-              ...p,
-              analyses: mergeAnalyses(p.analyses, [analysis]),
-              preparation: p.preparation
-                ? patchSource(p.preparation, source.id, {
-                  audio: analysis.status === "ready" ? "ready" : "error",
-                  error: analysis.status === "ready"
-                    ? undefined
-                    : analysis.error ?? "evidência de fala incompleta",
-                })
-                : p.preparation,
-            }));
+            await save((p) => {
+              const previous = p.analyses.find((item) => item.sourceId === source.id);
+              const merged = previous ? {
+                ...analysis,
+                visual: previous.visual,
+                visualCoverage: previous.visualCoverage,
+                retainedVisualIds: previous.retainedVisualIds,
+              } : analysis;
+              return {
+                ...p,
+                analyses: mergeAnalyses(p.analyses, [merged]),
+                preparation: p.preparation
+                  ? patchSource(p.preparation, source.id, {
+                    audio: analysis.status === "ready" ? "ready" : "error",
+                    error: analysis.status === "ready"
+                      ? undefined
+                      : analysis.error ?? "evidência de fala incompleta",
+                  })
+                  : p.preparation,
+              };
+            });
           } catch (err) {
             checkAlive();
             await markSource(source.id, {
@@ -525,13 +590,15 @@ async function runPreparationOperation(
                 coverage.missing.map((range) => `${range.start}s–${range.end}s`).join(", ")
               }`
               : undefined;
-            await save((p) => {
+            await save(async (p) => {
               const previous = p.analyses.find((analysis) => analysis.sourceId === source.id);
+              const catalog = await replaceVisualCatalog(dir, p, previous, spans);
+              checkAlive();
               const merged = mergeAnalyses(p.analyses, [{
                 sourceId: source.id,
                 key: previous?.key ?? source.sha256,
                 speech: previous?.speech ?? [],
-                visual: spans,
+                ...catalog,
                 status: previous?.status ?? "ready",
                 ...(previous?.error ? { error: previous.error } : {}),
                 words: previous?.words ?? [],

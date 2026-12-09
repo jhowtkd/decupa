@@ -72,7 +72,7 @@ Cada seção abaixo é uma decisão independente, agrupada por área. **Onde** a
 
 - **Onde:** `apps/cli/src/app/assembly/analysis.ts`
 - **Contexto:** A análise da montagem só usa fala; o índice MediaPipe e o proxy a 4 fps atrasariam a transcrição.
-- **Decisão:** Em analysis.ts a chamada de ingestão passa { visual: false } e o campo visual sai sempre vazio.
+- **Decisão:** Em analysis.ts a chamada de ingestão passa { visual: false } e o campo visual sai sempre vazio. Ao publicar esse resultado no projeto, a fase de áudio da preparação mantém o catálogo e a cobertura visual anteriores. A publicação visual retém os spans referenciados pelas cenas, pela proposta e pelo histórico de desfazer/refazer disponível. Só a análise visual nova conta para a cobertura e para novos candidatos a apoio.
 - **Consequências:** Religar visual atrasaria a transcrição na tela sem nenhum consumidor do resultado.
 
 ## assembly-approval

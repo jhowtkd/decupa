@@ -368,6 +368,9 @@ function validateAnalysis(value: unknown, sources: Map<string, Source>, seen: Se
     words,
     wordsStatus: wordsStatus as Analysis["wordsStatus"],
     visualCoverage: validateCoverage(value.visualCoverage, `análise ${sourceId}.visualCoverage`),
+    ...(Array.isArray(value.retainedVisualIds) ? {
+      retainedVisualIds: value.retainedVisualIds.map((id) => nonEmptyString(id, "id de evidência visual retida")),
+    } : {}),
     ...(voiceReference ? { voiceReference } : {}),
   };
 }
@@ -795,12 +798,19 @@ export async function writeHistorySnapshot(dir: string, project: Project): Promi
   await publishAtomic(historyPath(dir, project.revision), `${JSON.stringify(snapshot, null, 2)}\n`, { durable: true });
 }
 
-export async function readHistorySnapshot(dir: string, revision: number): Promise<EditorialSnapshot> {
+export function readHistorySnapshot(dir: string, revision: number): Promise<EditorialSnapshot>;
+export function readHistorySnapshot(
+  dir: string, revision: number, options: { allowMissing: true },
+): Promise<EditorialSnapshot | null>;
+export async function readHistorySnapshot(
+  dir: string, revision: number, options?: { allowMissing: true },
+): Promise<EditorialSnapshot | null> {
   let raw: unknown;
   try {
     raw = JSON.parse(await readFile(historyPath(dir, revision), "utf8"));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error(`histórico inválido para a revisão ${revision}`);
+    if (options?.allowMissing) return null;
     throw new Error(`sem histórico para a revisão ${revision}`);
   }
   if (!isRecord(raw) || raw.revision !== revision) {
@@ -820,7 +830,7 @@ export async function readHistorySnapshot(dir: string, revision: number): Promis
 export async function saveProject(
   dir: string,
   expectedRevision: number,
-  nextOrFn: Project | LegacyProject | ((current: Project) => Project),
+  nextOrFn: Project | LegacyProject | ((current: Project) => Project | Promise<Project>),
   base?: Project,
 ): Promise<void> {
   await enqueue(dir, async () => {
@@ -833,7 +843,7 @@ export async function saveProject(
       current.lifecycle = await deriveLifecycle(dir, current.lifecycle, { project: current });
       let next: Project;
       if (typeof nextOrFn === "function") {
-        next = nextOrFn(current);
+        next = await nextOrFn(current);
       } else {
         if (current.revision !== expectedRevision) {
           throw new Error(

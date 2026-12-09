@@ -82,6 +82,19 @@ describe("troca localizada de apoio (#65)", () => {
     expect(proposal.gap).toBeNull();
   });
 
+  it("C14: não oferece o mesmo corte com outro ID de evidência", () => {
+    const p = projectWithSupport();
+    const [current] = p.analyses[1]!.visual;
+    const alias = { ...current!, id: "b:v0~1", text: "outra descrição da mesma imagem" };
+    p.analyses[1]!.visual.push(alias);
+    p.analyses[1]!.retainedVisualIds = [current!.id];
+    expect(brollCandidates(p).some((candidate) => candidate.visualIds.includes(alias.id))).toBe(true);
+    const proposal = buildSupportSwapProposal(p, { sceneId: "s1", supportIndex: 0 }, "troca");
+    expect(proposal.candidates.flatMap((candidate) => candidate.visualIds)).not.toContain(alias.id);
+    expect(proposal.candidates.some((candidate) => candidate.sourceId === "c")).toBe(true);
+    expect(proposal.current.visualId).toBe(current!.id);
+  });
+
   it("sem candidato adequado preserva a montagem e explica a lacuna", () => {
     const p = projectWithSupport();
     for (const source of p.assembly.sources) {

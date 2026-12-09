@@ -1,11 +1,14 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { createProject, loadProject, readHistorySnapshot, saveProject } from "./store.ts";
-import { blankProject, publishCorrection } from "./routes.ts";
+import * as store from "./store.ts";
+import { createProject, loadProject, readHistorySnapshot, saveProject, writeHistorySnapshot } from "./store.ts";
+import { blankProject, createAssemblyRuntime, publishCorrection } from "./routes.ts";
 import { fixtureAssembly } from "./fixture.ts";
 import { FIXTURES } from "../../../../../tests/fixtures/global-setup.ts";
 import { writeTimelineReference } from "../../../../../tests/fixtures/timeline-reference.ts";
@@ -13,8 +16,15 @@ import { holdPreparation, isPreparationActive, runPreparation, type PreparationD
 import { mediaWork } from "./media-work.ts";
 import { applyTextEdit } from "./words.ts";
 import { analyzeSource } from "./analysis.ts";
+import { brollCandidates } from "./broll.ts";
 import type { ExecCall, ExecResult } from "../pipeline.ts";
-import type { Project, Source } from "./types.ts";
+import { applyEdit, applyHistorySnapshot } from "./revisions.ts";
+import { compileScenes, validateProposal, visualCatalog } from "./scenes.ts";
+import { applySupportSwap, type SupportSwapProposal } from "./support-swap.ts";
+import { revisionSubtitles } from "./subtitles-revision.ts";
+import { visualCoverage } from "./visual.ts";
+import { popUndo, recordUndo } from "./undo.ts";
+import type { Analysis, Project, Source, VisualSpan } from "./types.ts";
 
 const CLIP = join(FIXTURES, "clip.mp4");
 
@@ -417,6 +427,83 @@ async function seed(
   return current;
 }
 
+async function seedVisualEdit(dir: string, exec: PreparationDeps["exec"], withSupport = true) {
+  const base = await seed(dir, [["fala.mp4", "fala", "speech"], ["apoio.mp4", "apoio", "support"]]);
+  const speech = await analyzeSource(base.assembly.sources[0]!, dir, exec);
+  const support: VisualSpan = {
+    id: "apoio:w0:0", sourceId: "apoio", start: 0, end: 3,
+    text: "imagem em uso", confidence: "observed", tags: [],
+  };
+  const catalog: Analysis = {
+    sourceId: "apoio", key: "análise anterior", status: "ready", speech: [], words: [],
+    wordsStatus: "ready", visual: [support], visualCoverage: visualCoverage([support], 3),
+  };
+  const initial: Project = {
+    ...base,
+    analyses: [{ ...speech, speech: [...speech.speech, {
+      id: "fala:fecho", sourceId: "fala", start: 1.6, end: 2.6, text: "fecho",
+    }] }, catalog],
+    assembly: {
+      ...base.assembly,
+      sources: base.assembly.sources.map((source) =>
+        source.id === "apoio" ? { ...source, hasAudio: false } : source),
+    },
+  };
+  initial.scenes = validateProposal({
+    id: "montagem inicial", baseRevision: base.revision, changedSceneIds: ["abertura", "fecho"],
+    scenes: [
+      { id: "abertura", speechIds: ["fala:u0"], visualEvidenceIds: withSupport ? [support.id] : [],
+        support: withSupport ? [{ visualId: support.id, offsetFrames: 0, durationFrames: 10 }] : [] },
+      { id: "fecho", speechIds: ["fala:fecho"] },
+    ],
+  }, initial).scenes;
+  initial.assembly = compileScenes(initial, initial.scenes);
+  await saveProject(dir, base.revision, () => initial);
+  return { initial: await loadProject(dir), support, catalog };
+}
+
+const v2 = (p: Project) => p.assembly.tracks.find((track) => track.name === "V2")!.clips;
+
+async function editWithUndo(dir: string, before: Project, action: Parameters<typeof applyEdit>[1], label: string) {
+  await writeHistorySnapshot(dir, before);
+  await saveProject(dir, before.revision, (p) => recordUndo(p, applyEdit(p, action), label));
+  return loadProject(dir);
+}
+
+async function undoEdit(dir: string, before: Project) {
+  const snapshot = await readHistorySnapshot(dir, before.undo!.steps.at(-1)!.revision);
+  await writeHistorySnapshot(dir, before);
+  await saveProject(dir, before.revision, (p) => popUndo(p, applyHistorySnapshot(p, snapshot)));
+  return loadProject(dir);
+}
+
+function partialVisual(start: number, model = "fake-visual") {
+  const fakes = makeFakes({
+    describeImpl: () => ({ spans: [{ start, end: start + 1, text: `imagem aos ${start}s` }] }),
+  });
+  fakes.deps.describeClient!.model = model;
+  return fakes.deps;
+}
+
+const adjustRequest = { mode: "adjust", request: "ajustar", modelOptIn: true, visualOptIn: true } as const;
+
+async function postProject(
+  runtime: ReturnType<typeof createAssemblyRuntime>,
+  path: string,
+  body: object,
+) {
+  const request = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), {
+    url: `/project/${path}`, method: "POST", headers: {},
+  });
+  let status = 0;
+  let json: { supportSwap?: SupportSwapProposal; error?: string } = {};
+  await runtime.handle(request as unknown as IncomingMessage, {
+    writeHead(code: number) { status = code; },
+    end(payload: string) { json = JSON.parse(payload); },
+  } as unknown as ServerResponse);
+  return { status, ...json };
+}
+
 function ctrl(signal?: AbortSignal) {
   return { signal: signal ?? new AbortController().signal, isCurrent: () => true };
 }
@@ -586,6 +673,195 @@ describe("runPreparation", () => {
     expect(done.previewRevision).toBeNull();
     expect(done.preparation?.status).toBe("interrupted");
     expect(done.preparation?.error).toMatch(/apoio/);
+  });
+
+  it.each([
+    { scenario: "falha do provedor", opts: { failVisual: true }, visualState: "error", missing: [] },
+    {
+      scenario: "cobertura parcial de outro catálogo",
+      opts: { describeImpl: () => ({ spans: [{ start: 1, end: 2, text: "outro intervalo" }] }) },
+      visualState: "pending",
+      missing: [{ start: 0, end: 1 }, { start: 2, end: 3 }],
+    },
+  ])("ajuste mantém o apoio editável após $scenario", async ({ opts, visualState, missing }) => {
+    const fakes = makeFakes(opts);
+    const { initial, support, catalog } = await seedVisualEdit(dir, fakes.deps.exec);
+    expect(v2(initial)).toHaveLength(1);
+
+    await runPreparation(
+      dir, initial.revision,
+      { mode: "adjust", request: "ajustar", modelOptIn: true, visualOptIn: true },
+      fakes.deps, ctrl(),
+    );
+    const reopened = await loadProject(dir);
+    expect(reopened.preparation?.status).toBe("interrupted");
+    expect(reopened.preparation?.sources.apoio).toMatchObject({ audio: "ready", visual: visualState });
+    expect(fakes.calls.propose).toBe(0);
+    expect(v2(reopened)).toEqual(v2(initial));
+    expect.soft(visualCatalog(reopened).get(support.id)).toEqual(support);
+    expect.soft(reopened.analyses.find((item) => item.sourceId === "apoio")?.visualCoverage)
+      .toEqual(visualState === "error" ? catalog.visualCoverage : {
+        requested: catalog.visualCoverage.requested, returned: [{ start: 1, end: 2 }], missing,
+      });
+
+    if (visualState === "pending") {
+      expect(brollCandidates(reopened)).toMatchObject([
+        { start: 1, end: 2, description: "outro intervalo" },
+      ]);
+    }
+
+    const moved = recordUndo(reopened, applyEdit(reopened, {
+      type: "move-scene", sceneId: "abertura", direction: "down",
+    }), "Mover cena");
+    expect(moved.scenes.map((scene) => scene.id)).toEqual(["fecho", "abertura"]);
+    expect(v2(moved)).toEqual([{ ...v2(initial)[0], startFrame: v2(initial)[0]!.startFrame + 25 }]);
+    await writeHistorySnapshot(dir, reopened);
+    await saveProject(dir, reopened.revision, () => moved);
+
+    const snapshot = await readHistorySnapshot(dir, reopened.revision);
+    await saveProject(dir, moved.revision, (p) => popUndo(p, applyHistorySnapshot(p, snapshot)));
+    const restored = await loadProject(dir);
+    expect(restored.scenes).toEqual(initial.scenes);
+    expect(v2(restored)).toEqual(v2(initial));
+  });
+
+  it("C14: Desfazer restaura os mesmos cortes se Ajustar não pôde ler o histórico", async () => {
+    const deps = partialVisual(1);
+    const { initial, catalog } = await seedVisualEdit(dir, deps.exec);
+    const removed = await editWithUndo(dir, initial, {
+      type: "set-support", sceneId: "abertura", support: [],
+    }, "Tirar apoio");
+    expect(v2(initial)).toMatchObject([{ sourceStartSeconds: 0 }]);
+    expect(v2(removed)).toEqual([]);
+    const path = join(dir, "history", `rev-${initial.revision}.json`);
+    const movedPath = `${path}.temporário`;
+    await rename(path, movedPath);
+    try {
+      await runPreparation(dir, removed.revision, adjustRequest, deps, ctrl());
+    } finally {
+      await rename(movedPath, path);
+    }
+    const adjusted = await loadProject(dir);
+    const restored = await undoEdit(dir, adjusted);
+    expect(v2(restored)).toEqual(v2(initial));
+    expect(adjusted.preparation?.sources.apoio).toMatchObject({
+      visual: "error", error: `sem histórico para a revisão ${initial.revision}`,
+    });
+    expect(adjusted.analyses.find((analysis) => analysis.sourceId === "apoio")?.visualCoverage)
+      .toEqual(catalog.visualCoverage);
+  });
+
+  it("C14: Ajustar mantém a legenda da prévia que saiu de Desfazer e Refazer", async () => {
+    const deps = partialVisual(1);
+    const { initial, support } = await seedVisualEdit(dir, deps.exec, false);
+    const added = await editWithUndo(dir, initial, {
+      type: "set-support", sceneId: "abertura",
+      support: [{ visualId: support.id, offsetFrames: 0, durationFrames: 10 }],
+    }, "Incluir apoio");
+    const preview = await runPreparation(dir, added.revision, {
+      mode: "preview", request: "", modelOptIn: false, visualOptIn: false,
+    }, deps, ctrl());
+    expect(preview.previewArtifact?.revision).toBe(added.revision);
+    const undone = await undoEdit(dir, preview);
+    expect(undone.undo?.redo?.map((step) => step.revision)).toContain(preview.revision);
+    const moved = await editWithUndo(dir, undone, {
+      type: "move-scene", sceneId: "abertura", direction: "down",
+    }, "Mover cena");
+    expect(moved.scenes.map((scene) => scene.id)).toEqual(["fecho", "abertura"]);
+    expect(moved.undo?.redo ?? []).toEqual([]);
+    expect(moved.undo?.steps.map((step) => step.revision)).not.toContain(preview.revision);
+
+    const before = await revisionSubtitles(dir, moved, preview.revision);
+    expect(before).toMatchObject({ ok: true, origem: "historico", legendas: { status: "pronto" } });
+    const adjusted = await runPreparation(dir, moved.revision, adjustRequest, deps, ctrl());
+    expect(adjusted.preparation?.sources.apoio?.visual).toBe("pending");
+    expect(adjusted.previewArtifact).toEqual(preview.previewArtifact);
+    expect(await revisionSubtitles(dir, adjusted, preview.revision)).toMatchObject({
+      ok: true, origem: "historico", legendas: { status: "pronto" },
+      subtitles: { vtt: expect.stringContaining("fala transcrito") },
+    });
+  });
+
+  it("C14: aceitar troca aberta recusa a opção alterada antes de entrar na fila de gravação", async () => {
+    const deps = partialVisual(1);
+    const { initial } = await seedVisualEdit(dir, deps.exec);
+    const first = await runPreparation(dir, initial.revision, adjustRequest, deps, ctrl());
+    expect(first.preparation?.sources.apoio?.visual).toBe("pending");
+    const runtime = createAssemblyRuntime(dir, { exec: deps.exec, port: () => 0 });
+    const opened = await postProject(runtime, "support-swap", {
+      baseRevision: first.revision, sceneId: "abertura", supportIndex: 0, request: "outra imagem",
+    });
+    expect(opened.status).toBe(200);
+    const proposal = opened.supportSwap!;
+    const option = proposal.candidates[0]!;
+    expect(option).toMatchObject({ start: 1, end: 2 });
+    expect(v2(applySupportSwap(first, proposal, option.id))).toMatchObject([{ sourceStartSeconds: 1 }]);
+
+    const span = visualCatalog(first).get(option.visualIds[0]!)!;
+    const updatedSpan = { ...span, start: 2, end: 3, text: "imagem aos 2s" };
+    const save = store.saveProject;
+    const beforeQueue = vi.spyOn(store, "saveProject").mockImplementationOnce(async (...args) => {
+      await save(dir, first.revision, (p) => ({
+        ...p,
+        analyses: p.analyses.map((analysis) => analysis.sourceId !== updatedSpan.sourceId ? analysis : {
+          ...analysis,
+          visual: analysis.visual.map((item) => item.id === span.id ? updatedSpan : item),
+          visualCoverage: visualCoverage([updatedSpan], 3),
+        }),
+      }));
+      return save(...args);
+    });
+    try {
+      const accepted = await postProject(runtime, "support-swap-accept", {
+        baseRevision: first.revision, proposalId: proposal.id, candidateId: option.id,
+      });
+      const saved = await loadProject(dir);
+      expect({
+        status: accepted.status, error: accepted.error, revision: saved.revision,
+        v2Starts: v2(saved).map((clip) => clip.sourceStartSeconds),
+        candidates: brollCandidates(saved),
+      }).toMatchObject({
+        status: 409, error: expect.stringContaining("abra a troca novamente"), revision: first.revision,
+        v2Starts: [0], candidates: [{ id: option.id, start: 2, end: 3 }],
+      });
+      expect(saved.assembly).toEqual(first.assembly);
+    } finally {
+      beforeQueue.mockRestore();
+    }
+  });
+
+  it("C14: aplicar apoio manual de outra aba não aceita o ID do intervalo antigo", async () => {
+    const deps = partialVisual(1);
+    const { initial, support } = await seedVisualEdit(dir, deps.exec);
+    const first = await runPreparation(dir, initial.revision, adjustRequest, deps, ctrl());
+    expect(first.preparation?.sources.apoio?.visual).toBe("pending");
+    const [option] = brollCandidates(first);
+    expect(option).toMatchObject({ start: 1, end: 2 });
+    const visualId = option!.visualIds[0]!;
+    expect(visualId).not.toBe(support.id);
+    const action = {
+      type: "set-support", sceneId: "abertura",
+      support: [{ visualId, offsetFrames: 0, durationFrames: 10 }],
+    } as const satisfies Parameters<typeof applyEdit>[1];
+    expect(v2(applyEdit(first, action))).toMatchObject([{ sourceStartSeconds: 1 }]);
+
+    const second = await runPreparation(dir, first.revision, adjustRequest, partialVisual(2, "outro-modelo"), ctrl());
+    expect(second.preparation?.sources.apoio?.visual).toBe("pending");
+    expect(second.revision).toBe(first.revision);
+    expect(brollCandidates(second)).toMatchObject([{ start: 2, end: 3 }]);
+    const runtime = createAssemblyRuntime(dir, { exec: deps.exec, port: () => 0 });
+    const applied = await postProject(runtime, "edit", {
+      baseRevision: first.revision, action,
+    });
+    const saved = await loadProject(dir);
+    expect({
+      status: applied.status, error: applied.error,
+      v2Starts: v2(saved).map((clip) => clip.sourceStartSeconds),
+    }).toEqual({
+      status: 400, error: `referência visual inexistente: ${visualId}`, v2Starts: [0],
+    });
+    expect(saved.assembly).toEqual(second.assembly);
+    expect(brollCandidates(saved)[0]!.visualIds).not.toContain(visualId);
   });
 
   it("falha visual para antes da proposta e retomada conclui (R1)", async () => {

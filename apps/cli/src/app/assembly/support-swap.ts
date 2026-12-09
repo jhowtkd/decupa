@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { brollCandidates, candidateSupport, type BrollCandidate } from "./broll.ts";
 import { compileScenes, visualCatalog } from "./scenes.ts";
 import type { Project, Scene } from "./types.ts";
@@ -28,6 +29,12 @@ export type SupportSwapProposal = {
   candidates: SwapCandidate[];
   gap: string | null;
 };
+
+export class SupportSwapCandidateChangedError extends Error {
+  constructor() {
+    super("a opção de apoio mudou; abra a troca novamente");
+  }
+}
 
 function currentSupport(project: Project, scene: Scene, index: number): CurrentSupport {
   const entry = scene.support[index];
@@ -60,10 +67,27 @@ export function buildSupportSwapProposal(
   const usedVisualIds = new Set(
     project.scenes.flatMap((item) => item.support.map((entry) => entry.visualId)),
   );
+  const toFrame = (seconds: number) => Math.round(seconds * fps);
+  const currentStart = toFrame(current.sourceStart);
+  let frameLimit: number | undefined;
+  const sameCut = (candidate: BrollCandidate): boolean => {
+    if (candidate.sourceId !== current.sourceId || toFrame(candidate.start) !== currentStart) return false;
+    if (frameLimit === undefined) {
+      const bare = compileScenes(project, [{ ...scene, support: [] }]);
+      const sceneEnd = Math.max(0, ...bare.tracks.flatMap((track) => track.clips.map((clip) =>
+        clip.startFrame + clip.durationFrames)));
+      const source = project.assembly.sources.find((source) => source.id === current.sourceId)!;
+      const sourceEnd = Math.floor(source.durationSeconds * fps + 1e-9);
+      frameLimit = Math.min(current.durationFrames, sceneEnd - current.offsetFrames, sourceEnd - currentStart);
+    }
+    return Math.min(frameLimit, toFrame(candidate.end) - currentStart)
+      === Math.min(frameLimit, toFrame(current.sourceEnd) - currentStart);
+  };
   const candidates: SwapCandidate[] = brollCandidates(project)
     .filter((candidate) =>
       !candidate.visualIds.includes(current.visualId)
       && !candidate.visualIds.some((id) => usedVisualIds.has(id))
+      && !sameCut(candidate)
     )
     .map((candidate) => ({
       ...candidate,
@@ -101,6 +125,13 @@ export function applySupportSwap(
   if (!canonical) throw new Error(`candidato ${candidateId} não é elegível`);
   const proposalCandidate = proposal.candidates.find((candidate) => candidate.id === candidateId);
   if (!proposalCandidate) throw new Error(`candidato ${candidateId} fora da proposta`);
+  if (proposalCandidate.sourceId !== canonical.sourceId
+    || proposalCandidate.start !== canonical.start
+    || proposalCandidate.end !== canonical.end
+    || !isDeepStrictEqual(proposalCandidate.visualIds, canonical.visualIds)
+  ) {
+    throw new SupportSwapCandidateChangedError();
+  }
   const scene = project.scenes.find((item) => item.id === proposal.scope.sceneId);
   if (!scene) throw new Error(`cena ${proposal.scope.sceneId} não encontrada`);
   const entry = scene.support[proposal.scope.supportIndex];
