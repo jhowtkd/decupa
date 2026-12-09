@@ -214,13 +214,14 @@ async function replaceVisualCatalog(
   const taken = new Set(fresh.map(span => span.id));
   const visual = fresh.map(span => {
     let candidate = span;
+    const intervalId = `${span.id}~${span.start}:${span.end}`;
     for (let suffix = 1; retained.has(candidate.id); suffix += 1) {
       if (isDeepStrictEqual(retained.get(candidate.id), candidate)) {
         retained.delete(candidate.id);
         break;
       }
-      let id = `${span.id}~${suffix}`;
-      while (taken.has(id)) id = `${span.id}~${++suffix}`;
+      let id = `${intervalId}:${suffix}`;
+      while (taken.has(id)) id = `${intervalId}:${++suffix}`;
       candidate = { ...span, id };
     }
     taken.add(candidate.id);

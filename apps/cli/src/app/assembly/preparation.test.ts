@@ -830,6 +830,40 @@ describe("runPreparation", () => {
     }
   });
 
+  it("C14: aplicar apoio manual de outra aba não aceita o ID do intervalo antigo", async () => {
+    const deps = partialVisual(1);
+    const { initial, support } = await seedVisualEdit(dir, deps.exec);
+    const first = await runPreparation(dir, initial.revision, adjustRequest, deps, ctrl());
+    expect(first.preparation?.sources.apoio?.visual).toBe("pending");
+    const [option] = brollCandidates(first);
+    expect(option).toMatchObject({ start: 1, end: 2 });
+    const visualId = option!.visualIds[0]!;
+    expect(visualId).not.toBe(support.id);
+    const action = {
+      type: "set-support", sceneId: "abertura",
+      support: [{ visualId, offsetFrames: 0, durationFrames: 10 }],
+    } as const satisfies Parameters<typeof applyEdit>[1];
+    expect(v2(applyEdit(first, action))).toMatchObject([{ sourceStartSeconds: 1 }]);
+
+    const second = await runPreparation(dir, first.revision, adjustRequest, partialVisual(2, "outro-modelo"), ctrl());
+    expect(second.preparation?.sources.apoio?.visual).toBe("pending");
+    expect(second.revision).toBe(first.revision);
+    expect(brollCandidates(second)).toMatchObject([{ start: 2, end: 3 }]);
+    const runtime = createAssemblyRuntime(dir, { exec: deps.exec, port: () => 0 });
+    const applied = await postProject(runtime, "edit", {
+      baseRevision: first.revision, action,
+    });
+    const saved = await loadProject(dir);
+    expect({
+      status: applied.status, error: applied.error,
+      v2Starts: v2(saved).map((clip) => clip.sourceStartSeconds),
+    }).toEqual({
+      status: 400, error: `referência visual inexistente: ${visualId}`, v2Starts: [0],
+    });
+    expect(saved.assembly).toEqual(second.assembly);
+    expect(brollCandidates(saved)[0]!.visualIds).not.toContain(visualId);
+  });
+
   it("falha visual para antes da proposta e retomada conclui (R1)", async () => {
     const base = await seed(dir, [["fala.mp4", "fala", "speech"]]);
     const { deps, calls } = makeFakes({ failVisual: true });
