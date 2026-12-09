@@ -8,6 +8,18 @@ const rootName = ".cleanup-plans";
 const absent = (error: NodeJS.ErrnoException): undefined => {
   if (error.code !== "ENOENT") throw error;
 };
+const linkUnavailable = new Set(["EPERM", "EXDEV", "ENOTSUP", "EMLINK", "EACCES"]);
+
+export async function snapshotCleanupFile(source: string, target: string): Promise<void> {
+  try {
+    const path = await realpath(source);
+    try { await link(path, target); }
+    catch (error) {
+      if (!linkUnavailable.has((error as NodeJS.ErrnoException).code ?? "")) throw error;
+      await copyFile(path, target);
+    }
+  } catch (error) { absent(error as NodeJS.ErrnoException); }
+}
 
 export async function readCleanupGeneration<T>(workDir: string, read: (generation?: string) => Promise<T>): Promise<T> {
   const root = join(workDir, "out", rootName);
@@ -40,7 +52,7 @@ export async function cleanupSessionDir(workDir: string, generation?: string): P
 
 async function snapshotLegacySession(workDir: string, target: string): Promise<void> {
   await mkdir(target);
-  await Promise.all(sessionFiles.map(name => realpath(join(workDir, name)).then(path => link(path, join(target, name))).catch(absent)));
+  for (const name of sessionFiles) await snapshotCleanupFile(join(workDir, name), join(target, name));
 }
 
 export async function stageCleanupArtifacts(workDir: string) {

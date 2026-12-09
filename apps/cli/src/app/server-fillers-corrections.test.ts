@@ -1,11 +1,28 @@
-import { cpSync } from "node:fs";
+import { cpSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readlink, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 
-const inject = vi.hoisted(() => ({ failPath: "", swap: undefined as ((phase: "antes" | "depois") => void) | undefined }));
+const inject = vi.hoisted(() => ({
+  failPath: "", rejectLink: false,
+  swap: undefined as ((phase: "antes" | "depois") => void) | undefined,
+  prepared: undefined as (() => Promise<void>) | undefined,
+}));
+vi.mock("node:fs/promises", async importOriginal => {
+  const original = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...original,
+    link: async (...args: Parameters<typeof original.link>) => {
+      if (inject.rejectLink) throw Object.assign(Error("EPERM simulado"), { code: "EPERM" });
+      await original.link(...args);
+    },
+    symlink: async (...args: Parameters<typeof original.symlink>) => {
+      await original.symlink(...args);
+      if (basename(String(args[1])) === ".current") await inject.prepared?.();
+    },
+  };
+});
 vi.mock("node:fs", async importOriginal => {
   const original = await importOriginal<typeof import("node:fs")>();
   return { ...original, renameSync: (...args: Parameters<typeof original.renameSync>) => {
@@ -34,7 +51,10 @@ import { startApp } from "./server.ts";
 import type { Review } from "./review.ts";
 
 let close: (() => Promise<void>) | undefined;
-afterEach(async () => { inject.failPath = ""; inject.swap = undefined; await close?.(); close = undefined; });
+afterEach(async () => {
+  inject.failPath = ""; inject.rejectLink = false; inject.swap = undefined; inject.prepared = undefined;
+  await close?.(); close = undefined;
+});
 async function boot(extra?: Parameters<typeof cleanupFixture>[1]) { const f = await cleanupFixture(true, extra); close = f.app.close; return f; }
 const reviewOf = async (response: Response): Promise<Review> => { expect(response.status).toBe(200); return (await response.json() as { review: Review }).review; };
 const success = () => vi.fn<typeof fetch>(async (_url, init) => {
@@ -42,7 +62,7 @@ const success = () => vi.fn<typeof fetch>(async (_url, init) => {
   return new Response(JSON.stringify({ model: body.model, answers: Object.fromEntries(Object.keys(body.questions).map(id => [id, { type: "noul", noul: 0.8 }])) }));
 });
 const jobOf = async (base: string) => (await (await fetch(base)).json()) as {
-  stage: string; error?: string; review: Review; warning?: string; fillerWarning?: string; fillerNotesPending: boolean; fillerNotes?: { score: number | null }[];
+  stage: string; error?: string; review: Review; desiredGeneration: number; warning?: string; fillerWarning?: string; fillerNotesPending: boolean; fillerNotes?: { score: number | null }[];
 };
 
 it("falha transitória ao carregar índice permite nova tentativa na mesma sessão", async () => {
@@ -128,6 +148,20 @@ function editBody(route: string, review: Review) {
   return route === "/keep" ? { keepList: "u001" } : { kept: [{ candidateId: candidate.id, wordIds: candidate.wordIds }] };
 }
 
+function pausePreparation(error?: Error) {
+  let markPrepared!: () => void, release!: () => void;
+  const prepared = new Promise<void>(resolve => { markPrepared = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  inject.prepared = async () => {
+    inject.prepared = undefined;
+    markPrepared(); await gate;
+    if (error) throw error;
+  };
+  const wait = (pending: Promise<Response>) =>
+    Promise.race([prepared, pending.then(res => { throw Error(`edição terminou antes da pausa: ${res.status}`); })]);
+  return { wait, release };
+}
+
 it.each(edits)("ENOSPC em $path recusa o save e reabre o mesmo corte baixável", async ({ path, route }) => {
   const f = await boot(); markTranscript(f);
   const first = await reviewOf(await f.post("/keep", { keepList: "u001-u002" }));
@@ -151,6 +185,60 @@ it.each(edits)("ENOSPC em $path recusa o save e reabre o mesmo corte baixável",
   expect(current.review.units.filter(u => u.kept).map(u => u.id)).toEqual(oldCut.ids);
   expect(current.review.fillers.groups[0]!.items[0]!.status).toBe("cut");
   expect(await downloadableCut(reopened.base)).toEqual(beforeEditor);
+});
+
+it.each(edits)("save após ENOSPC em $path não reaplica a edição recusada", async ({ path, route }) => {
+  const f = await boot(); markTranscript(f);
+  const first = await reviewOf(await f.post("/keep", { keepList: "u001-u002" }));
+  inject.failPath = path;
+  expect((await f.post(route, editBody(route, first))).status).toBe(500);
+  expect(inject.failPath).toBe("");
+  expect(await downloadableCut(f.base)).toEqual(oldCut);
+
+  const changedKeep = route === "/fillers", nextRoute = changedKeep ? "/keep" : "/fillers";
+  const next = await reviewOf(await f.post(nextRoute, editBody(nextRoute, first)));
+  const expected = changedKeep ? { ids: ["u001"], cutsFiller: true } : { ids: oldCut.ids, cutsFiller: false };
+  expect.soft(next.generation).toBe(first.generation + 2);
+  expect.soft(await downloadableCut(f.base)).toEqual(expected);
+  expect(await readFile(join(f.dir, "keep.txt"), "utf8")).toBe(changedKeep ? "u001\n" : "u001-u002\n");
+});
+
+it("falha de gravação superada não descarta pedido mais novo", async () => {
+  const f = await boot(); markTranscript(f);
+  const first = await reviewOf(await f.post("/keep", { keepList: "u001-u002" }));
+  const { wait, release } = pausePreparation(Object.assign(Error("ENOSPC simulado"), { code: "ENOSPC" }));
+  const pending = f.post("/keep", editBody("/keep", first));
+  let newer: Promise<Response> | undefined;
+  try {
+    await wait(pending);
+    newer = f.post("/fillers", editBody("/fillers", first));
+    await vi.waitFor(async () => expect((await jobOf(f.base)).desiredGeneration).toBe(first.generation + 2));
+    release();
+    const reviews = await Promise.all([pending, newer].map(p => p.then(reviewOf)));
+    expect(reviews.map(r => r.generation)).toEqual([first.generation + 2, first.generation + 2]);
+    expect(await downloadableCut(f.base)).toEqual({ ids: ["u001"], cutsFiller: false });
+  } finally { release(); await Promise.allSettled([pending, newer]); }
+});
+
+it("migra seleção e decisões legadas mesmo quando o volume recusa hardlinks", async () => {
+  const f = await boot(); markTranscript(f);
+  const index = JSON.parse(await readFile(join(f.dir, "out", "speech_index.json"), "utf8"));
+  const keep = join(f.dir, "keep.txt"), fillers = join(f.dir, "fillers.json");
+  const saved = JSON.stringify({ transcriptSha256: index.transcript_sha256, cut: [],
+    kept: [{ candidateId: "hesitation:u001:w1", wordIds: ["u001:w1"], texts: ["hã"] }] });
+  await writeFile(keep, "u001\n"); await writeFile(fillers, saved);
+  inject.rejectLink = true;
+  const beforeSwap = vi.fn(() => {
+    expect(readFileSync(keep, "utf8")).toBe("u001\n");
+    expect(readFileSync(fillers, "utf8")).toBe(saved);
+  });
+  inject.swap = phase => { if (phase === "antes") beforeSwap(); };
+
+  const review = await reviewOf(await f.post("/keep", { keepList: "u001-u002" }));
+  expect(beforeSwap).toHaveBeenCalledOnce();
+  expect(review.fillers.groups[0]!.items[0]!.status).toBe("kept");
+  expect(await downloadableCut(f.base)).toEqual({ ids: oldCut.ids, cutsFiller: false });
+  expect(await readFile(keep, "utf8")).toBe("u001-u002\n");
 });
 
 it.each(edits)("reinício antes e depois da troca publica $path junto ao corte baixável", async ({ route, ids, cutsFiller }) => {
@@ -210,7 +298,7 @@ it("GET publica pendência apenas enquanto Jev trabalha; desmarcar/remarcar unid
   expect(fetchImpl).toHaveBeenCalledTimes(1);
 });
 
-it.each(["JSON de decisão", "configuração de decisão", "índice"])("fallback por %s conserva decisão salva sem regravar; reparo e reabertura a reaplicam", async kind => {
+it.each(["JSON de decisão", "configuração de decisão", "índice", "índice sem hardlink"])("fallback por %s conserva decisão salva sem regravar; reparo e reabertura a reaplicam", async kind => {
   const f = await boot(), first = await reviewOf(await f.post("/keep", { keepList: "u001-u002" }));
   const c = first.fillers.groups[0]!.items[0]!;
   await reviewOf(await f.post("/fillers", { kept: [{ candidateId: c.id, wordIds: c.wordIds }] }));
@@ -218,7 +306,7 @@ it.each(["JSON de decisão", "configuração de decisão", "índice"])("fallback
   const indexFile = join(f.dir, "out", "speech_index.json"), originalIndex = await readFile(indexFile, "utf8");
   const decisionFile = join(f.configDir, ".decupa", "decision.json");
   await f.app.close();
-  if (kind === "índice") {
+  if (kind.startsWith("índice")) {
     const index = JSON.parse(originalIndex); index.units[0].words[1].start = "inválido"; await writeFile(indexFile, JSON.stringify(index));
   } else {
     await mkdir(join(f.configDir, ".decupa"), { recursive: true });
@@ -230,14 +318,15 @@ it.each(["JSON de decisão", "configuração de decisão", "índice"])("fallback
     return { app, post: (keepList: string) => fetch(base + "/keep", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ keepList }) }) };
   };
   const fallback = await restart();
+  inject.rejectLink = kind === "índice sem hardlink";
   for (const keepList of ["u001", "u001-u002"]) {
     expect((await reviewOf(await fallback.post(keepList))).fillers.supported).toBe(false);
     expect(await readFile(file, "utf8")).toBe(saved);
-    expect((await stat(file, { bigint: true })).mtimeNs).toBe(beforeStat.mtimeNs);
+    if (!inject.rejectLink) expect((await stat(file, { bigint: true })).mtimeNs).toBe(beforeStat.mtimeNs);
   }
   expect(await readFile(join(f.dir, "keep.txt"), "utf8")).toBe("u001-u002\n");
   await fallback.app.close();
-  if (kind === "índice") await writeFile(indexFile, originalIndex); else await unlink(decisionFile);
+  if (kind.startsWith("índice")) await writeFile(indexFile, originalIndex); else await unlink(decisionFile);
   const repaired = await restart(), review = await reviewOf(await repaired.post("u001-u002"));
   expect(review.fillers.supported).toBe(true);
   expect(review.fillers.groups[0]!.items[0]).toMatchObject({ id: c.id, status: "kept" });

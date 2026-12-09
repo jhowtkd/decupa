@@ -15,7 +15,7 @@ import { initialKeepList, readKeepList } from "../app/session.ts";
 import { expandKeepList } from "../app/keeplist.js";
 import type { CondenseTranscript } from "./prepare.ts";
 import { ambiguousItems, cleanupFillers, emptyDecisions, fillerPatch, selectedFillers, validateSavedFillers, type FillerCatalog } from "./fillers.ts";
-import { CleanupPlanQueue, recoverFillerSession, stageFillerSession } from "./filler-session.ts";
+import { CleanupPlanQueue, recoverFillerSession, stageFillerSession, type CleanupState } from "./filler-session.ts";
 import { cleanupFillerNotes } from "./filler-notes.ts";
 import { cleanupSessionDir, readCleanupGeneration, stageCleanupArtifacts } from "./cleanup-artifacts.ts";
 
@@ -100,14 +100,18 @@ export function createCleanupPlanning(opts: { job: PipelineJob; exec: Executor; 
         publish: result => store.setFillerNotes(job.id, result), warn: message => warn("notes", message),
         pending: value => store.setFillerNotesPending(job.id, value) });
     }
-    queue = new CleanupPlanQueue({ generation: 0,
-      keepList: initialKeepList(keepList, rawIndex.units.map(u => u.id)), fillers: saved.decisions }, async (state, current) => {
+    let published: CleanupState = { generation: 0,
+      keepList: initialKeepList(keepList, rawIndex.units.map(u => u.id)), fillers: saved.decisions };
+    queue = new CleanupPlanQueue(published, async (state, current) => {
       let artifacts: Awaited<ReturnType<typeof stageCleanupArtifacts>> | undefined;
+      let writing = false;
       try {
         signal.throwIfAborted();
         store.setStage(job.id, "planning");
         const ids = new Set(expandKeepList(state.keepList));
+        writing = true;
         artifacts = await stageCleanupArtifacts(job.workDir);
+        writing = false;
         const outputDir = artifacts.dir;
         await runPlan(job, state.keepList, { run: call => opts.exec.run({
           ...call, env: { ...call.env, DECUPA_CONDENSE_PLAN_OUT: outputDir },
@@ -123,6 +127,7 @@ export function createCleanupPlanning(opts: { job: PipelineJob; exec: Executor; 
           generation: state.generation, catalog, decisions: state.fillers, supported,
         });
         if (!current()) return;
+        writing = true;
         const preserveFrom = catalog.legacyReason
           ? await readCleanupGeneration(job.workDir, generation => cleanupSessionDir(job.workDir, generation))
           : undefined;
@@ -131,12 +136,15 @@ export function createCleanupPlanning(opts: { job: PipelineJob; exec: Executor; 
         signal.throwIfAborted();
         if (!current()) return;
         artifacts.publish();
+        published = state;
+        writing = false;
         store.setReview(job.id, review, state.keepList);
         warn("plan", "");
         noteIds = ids;
         await refreshNotes();
       } catch (error) {
         if (current()) {
+          if (writing) queue!.desired = { ...published, generation: state.generation };
           if (store.get(job.id)?.review) {
             store.setStage(job.id, "ready");
             warn("plan", failedWarning);

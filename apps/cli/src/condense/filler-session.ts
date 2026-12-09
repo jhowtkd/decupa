@@ -1,8 +1,9 @@
-import { link, readFile, realpath, unlink } from "node:fs/promises";
+import { readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { publishAtomic } from "@decupa/cache";
 import { mergeFillerDecisions, type FillerDecisions } from "./fillers.ts";
 import { keepPath } from "../app/session.ts";
+import { snapshotCleanupFile } from "./cleanup-artifacts.ts";
 
 export type CleanupState = { generation: number; keepList: string; fillers: FillerDecisions };
 const absent = (error: unknown): boolean => (error as NodeJS.ErrnoException).code === "ENOENT";
@@ -26,8 +27,7 @@ export async function stageFillerSession(dir: string, state: CleanupState, trans
   await publishAtomic(keepPath(dir), `${state.keepList.trim()}\n`, { durable: true });
   const fillers = join(dir, "fillers.json");
   if (preserveFrom !== undefined) {
-    await realpath(join(preserveFrom, "fillers.json")).then(path => link(path, fillers))
-      .catch(error => { if (!absent(error)) throw error; });
+    await snapshotCleanupFile(join(preserveFrom, "fillers.json"), fillers);
   } else {
     await publishAtomic(fillers, `${JSON.stringify({ transcriptSha256, ...state.fillers }, null, 2)}\n`, { durable: true });
   }
