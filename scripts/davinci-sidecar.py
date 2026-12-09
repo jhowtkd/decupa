@@ -771,8 +771,7 @@ class Desk:
         name = ' '.join(clean(s.get('projeto', '')).splitlines())
         print_log(f'[{time.strftime("%H:%M:%S")}] "{name}": {message}')
 
-    def log_stage(self, s):
-        stage = s['etapa']
+    def log_stage(self, s, stage):
         self.log(s, f'{STAGE_LABELS[stage]} ({stage + 1}/{len(STAGES)}).')
 
     def api(self, *args, **kwargs):
@@ -902,7 +901,7 @@ class Desk:
     def work(self, s, files):
         """Do clique em "Decupar" até os cortes sugeridos. Mexe só na sessão em que começou."""
         try:
-            self.log_stage(s)
+            self.log_stage(s, s['etapa'])
             media = send_media(self.api, files, lambda done: s.update(detalhe=f'{done + 1} de {len(files)}'))
             # Tentar de novo com as mesmas mídias reaproveita o projeto desta sessão, em vez de criar outro no servidor.
             if s.get('criado', {}).get('midias') != media:
@@ -915,15 +914,17 @@ class Desk:
                 self.wait(3)
                 state = json.loads(self.api(base))
                 preparation, operation = state['project'].get('preparation') or {}, state.get('operation') or {}
-                if preparation.get('status') in ('ready', 'attention'):
-                    break
+                completed = preparation.get('status') in ('ready', 'attention')
                 stopped = preparation.get('status') in ('interrupted', 'cancelled') or operation.get('stage') in ('error', 'cancelled')
-                require(not stopped, preparation.get('error') or operation.get('error') or 'A preparação parou no Decupa.')
                 if preparation.get('stage') in STAGES:
                     stage = STAGES.index(preparation['stage'])
                     if stage != s['etapa']:
-                        s['etapa'] = stage
-                        self.log_stage(s)
+                        if not (completed or stopped):
+                            s['etapa'] = stage
+                        self.log_stage(s, stage)
+                if completed:
+                    break
+                require(not stopped, preparation.get('error') or operation.get('error') or 'A preparação parou no Decupa.')
             if preparation['status'] == 'attention':
                 s['aviso'] = 'O Decupa terminou com ressalvas. Confira em "Revisar em detalhe" antes de aplicar.'
             self.checked = time.time()

@@ -432,6 +432,26 @@ class Checks(unittest.TestCase):
                         self.assertTrue((desk.bridge / '1795 aplicar 1.lua').is_file())
                 self.assertEqual(output.failures, 1)
 
+    def test_preparation_logs_stage_received_with_the_final_status(self):
+        for status, phase, ending in (('ready', 'cortes', 'preparação concluída.'),
+                                      ('interrupted', 'erro', 'erro na preparação: Prévia indisponível.')):
+            with self.subTest(status=status):
+                final = {'status': status, 'stage': 'preview'}
+                if phase == 'erro':
+                    final['error'] = 'Prévia indisponível.'
+                desk, media = self.preparation_desk({'status': 'running', 'stage': 'proposal'}, final)
+                output = io.StringIO()
+                with redirect_stdout(output), patch.object(s, 'tool', return_value=None):
+                    desk.tick(); self.settle()
+                    desk.start([0]); self.settle()
+                self.assertEqual((desk.view()['fase'], desk.view()['etapa']), (phase, 3))
+                self.assertEqual(self.preparation_log(output, desk, media), [
+                    '"Vinocrático": preparando os vídeos (1/5).',
+                    '"Vinocrático": sugerindo os cortes (4/5).',
+                    '"Vinocrático": montando a prévia (5/5).',
+                    f'"Vinocrático": {ending}',
+                ])
+
     def settle(self):
         for thread in s.threading.enumerate():
             if thread is not s.threading.current_thread():
