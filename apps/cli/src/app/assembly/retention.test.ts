@@ -75,9 +75,9 @@ it("a poda padrão preserva as três recentes e cada referência antiga registra
 
   await pruneProject(dir);
 
-  expect((await readdir(dir)).filter(nome => nome.startsWith("rev-")).sort()).toEqual([
-    "rev-1", "rev-2", "rev-3", "rev-4", "rev-7", "rev-8", "rev-9",
-  ]);
+  const mantidas = ["rev-1", "rev-2", "rev-3", "rev-4", "rev-7", "rev-8", "rev-9"];
+  expect((await readdir(dir)).filter(nome => nome.startsWith("rev-")).sort()).toEqual(mantidas);
+  expect((await readdir(join(dir, "history"))).sort()).toEqual(mantidas.map(nome => `${nome}.json`));
 });
 
 it("ignora nomes fora do padrão", async () => {
