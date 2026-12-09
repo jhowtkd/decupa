@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { createProject, loadProject, readHistorySnapshot, saveProject } from "./store.ts";
+import { createProject, loadProject, readHistorySnapshot, saveProject, writeHistorySnapshot } from "./store.ts";
 import { blankProject, publishCorrection } from "./routes.ts";
 import { fixtureAssembly } from "./fixture.ts";
 import { FIXTURES } from "../../../../../tests/fixtures/global-setup.ts";
@@ -13,8 +13,13 @@ import { holdPreparation, isPreparationActive, runPreparation, type PreparationD
 import { mediaWork } from "./media-work.ts";
 import { applyTextEdit } from "./words.ts";
 import { analyzeSource } from "./analysis.ts";
+import { brollCandidates } from "./broll.ts";
 import type { ExecCall, ExecResult } from "../pipeline.ts";
-import type { Project, Source } from "./types.ts";
+import { applyEdit, applyHistorySnapshot } from "./revisions.ts";
+import { compileScenes, validateProposal, visualCatalog } from "./scenes.ts";
+import { visualCoverage } from "./visual.ts";
+import { popUndo, recordUndo } from "./undo.ts";
+import type { Analysis, Project, Source, VisualSpan } from "./types.ts";
 
 const CLIP = join(FIXTURES, "clip.mp4");
 
@@ -586,6 +591,87 @@ describe("runPreparation", () => {
     expect(done.previewRevision).toBeNull();
     expect(done.preparation?.status).toBe("interrupted");
     expect(done.preparation?.error).toMatch(/apoio/);
+  });
+
+  it.each([
+    { scenario: "falha do provedor", opts: { failVisual: true }, visualState: "error", missing: [] },
+    {
+      scenario: "cobertura parcial de outro catálogo",
+      opts: { describeImpl: () => ({ spans: [{ start: 1, end: 2, text: "outro intervalo" }] }) },
+      visualState: "pending",
+      missing: [{ start: 0, end: 1 }, { start: 2, end: 3 }],
+    },
+  ])("ajuste mantém o apoio editável após $scenario", async ({ opts, visualState, missing }) => {
+    const base = await seed(dir, [["fala.mp4", "fala", "speech"], ["apoio.mp4", "apoio", "support"]]);
+    const fakes = makeFakes(opts);
+    const speech = await analyzeSource(base.assembly.sources[0]!, dir, fakes.deps.exec);
+    const support: VisualSpan = {
+      id: "apoio:w0:0", sourceId: "apoio", start: 0, end: 3,
+      text: "imagem em uso", confidence: "observed", tags: [],
+    };
+    const catalog: Analysis = {
+      sourceId: "apoio", key: "análise anterior", status: "ready", speech: [], words: [],
+      wordsStatus: "ready", visual: [support], visualCoverage: visualCoverage([support], 3),
+    };
+    const initial: Project = {
+      ...base,
+      analyses: [{ ...speech, speech: [...speech.speech, {
+        id: "fala:fecho", sourceId: "fala", start: 1.6, end: 2.6, text: "fecho",
+      }] }, catalog],
+      assembly: {
+        ...base.assembly,
+        sources: base.assembly.sources.map((source) =>
+          source.id === "apoio" ? { ...source, hasAudio: false } : source),
+      },
+    };
+    initial.scenes = validateProposal({
+      id: "montagem inicial", baseRevision: base.revision, changedSceneIds: ["abertura", "fecho"],
+      scenes: [
+        { id: "abertura", speechIds: ["fala:u0"], visualEvidenceIds: [support.id],
+          support: [{ visualId: support.id, offsetFrames: 0, durationFrames: 10 }] },
+        { id: "fecho", speechIds: ["fala:fecho"] },
+      ],
+    }, initial).scenes;
+    initial.assembly = compileScenes(initial, initial.scenes);
+    await saveProject(dir, base.revision, () => initial);
+    const v2 = (p: Project) => p.assembly.tracks.find((track) => track.name === "V2")!.clips;
+    expect(v2(initial)).toHaveLength(1);
+
+    await runPreparation(
+      dir, initial.revision,
+      { mode: "adjust", request: "ajustar", modelOptIn: true, visualOptIn: true },
+      fakes.deps, ctrl(),
+    );
+    const reopened = await loadProject(dir);
+    expect(reopened.preparation?.status).toBe("interrupted");
+    expect(reopened.preparation?.sources.apoio).toMatchObject({ audio: "ready", visual: visualState });
+    expect(fakes.calls.propose).toBe(0);
+    expect(v2(reopened)).toEqual(v2(initial));
+    expect.soft(visualCatalog(reopened).get(support.id)).toEqual(support);
+    expect.soft(reopened.analyses.find((item) => item.sourceId === "apoio")?.visualCoverage)
+      .toEqual(visualState === "error" ? catalog.visualCoverage : {
+        requested: catalog.visualCoverage.requested, returned: [{ start: 1, end: 2 }], missing,
+      });
+
+    if (visualState === "pending") {
+      expect(brollCandidates(reopened)).toMatchObject([
+        { start: 1, end: 2, description: "outro intervalo" },
+      ]);
+    }
+
+    const moved = recordUndo(reopened, applyEdit(reopened, {
+      type: "move-scene", sceneId: "abertura", direction: "down",
+    }), "Mover cena");
+    expect(moved.scenes.map((scene) => scene.id)).toEqual(["fecho", "abertura"]);
+    expect(v2(moved)).toEqual([{ ...v2(initial)[0], startFrame: v2(initial)[0]!.startFrame + 25 }]);
+    await writeHistorySnapshot(dir, reopened);
+    await saveProject(dir, reopened.revision, () => moved);
+
+    const snapshot = await readHistorySnapshot(dir, reopened.revision);
+    await saveProject(dir, moved.revision, (p) => popUndo(p, applyHistorySnapshot(p, snapshot)));
+    const restored = await loadProject(dir);
+    expect(restored.scenes).toEqual(initial.scenes);
+    expect(v2(restored)).toEqual(v2(initial));
   });
 
   it("falha visual para antes da proposta e retomada conclui (R1)", async () => {
