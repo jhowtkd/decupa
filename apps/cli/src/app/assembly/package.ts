@@ -96,7 +96,7 @@ export async function writePackage(project: Project, tmp: string, instructions: 
   }
   for (const source of sources) await entry(sourcePaths[source.id]!, resolve(source.path), source.sha256);
   const manifest: PackageManifest = { version: 1, revision: project.revision, sources: publicManifest.sources, entries };
-  await writeFile(join(tmp, "package-manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+  await writeFile(join(tmp, "package-manifest.json"), JSON.stringify(manifest, null, 2) + "\n", { flag: "wx" });
 }
 
 type PackageCheck = { verifyHashes?: boolean; artifactDir?: string; statOnly?: boolean };
