@@ -10,6 +10,7 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 spec = importlib.util.spec_from_file_location('sidecar', Path(__file__).with_name('davinci-sidecar.py'))
 s = importlib.util.module_from_spec(spec)
@@ -355,6 +356,33 @@ class Checks(unittest.TestCase):
         self.assertEqual(desk.view()['erro'], failed['error'])
         self.assertEqual(self.preparation_log(output, desk, media)[-1],
                          '"Vinocrático": erro na preparação: Falha no acesso: {"senha": "[oculto]"}; senha [oculto]; URL [oculto].')
+
+    def test_preparation_logs_upload_422_without_server_path(self):
+        upload_id = '00000000-0000-4000-8000-000000000001'
+        route = f'/api/uploads/{upload_id}'
+        for path in (f'/srv/Mídias privadas/.tmp/{upload_id}/data',
+                     fr'D:\Mídias privadas\.tmp\{upload_id}\data',
+                     '/srv/Mídias privadas/proxy.mp4'):
+            with self.subTest(path=path):
+                desk, media = self.preparation_desk({'status': 'ready'})
+                cause = f'ffprobe falhou em {path}'
+                def open_http(request, **_):
+                    if request.get_method() == 'PATCH' and request.selector == route:
+                        raise HTTPError(request.full_url, 422, 'Unprocessable Entity', {},
+                                        io.BytesIO(json.dumps({'error': cause}).encode()))
+                    responses = {'/api/projects': [], '/api/media': [],
+                                 '/api/uploads': {'id': upload_id, 'tamanhoParte': 100}}
+                    return io.BytesIO(json.dumps(responses[request.selector]).encode())
+                output = io.StringIO()
+                with redirect_stdout(output), patch.object(s, 'tool', return_value=None), patch.object(s, 'build_opener') as opener:
+                    opener.return_value.open.side_effect = open_http
+                    desk.call = s.http_caller(desk.config['url'])
+                    desk.tick(); self.settle()
+                    desk.start([0]); self.settle()
+                prefix = f'O Decupa respondeu 422 em {route}: ffprobe falhou em '
+                self.assertEqual((desk.view()['fase'], desk.view()['erro']), ('erro', prefix + path + '.'))
+                self.assertEqual(self.preparation_log(output, desk, media)[-1],
+                                 f'"Vinocrático": erro na preparação: {prefix}[oculto].')
 
     def settle(self):
         for thread in s.threading.enumerate():
