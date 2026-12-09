@@ -151,11 +151,13 @@ it("preparação pronta com cenas segue Revisar prévia e navega sem chamar o pr
   expect(button?.dataset.action).toBe("revisar");
   button?.click();
   expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "decupa:set-stage", detail: "revisao" }));
+  await new Promise(resolve => setImmediate(resolve));
+  expect(api.call.mock.calls.map((call) => call[0])).not.toContain("project/prepare");
 
   state.set("project", { ...project, finalApprovedRevision: project.revision });
   expect(button?.dataset.action).toBe("entregar");
   button?.click();
   expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "decupa:set-stage", detail: "entrega" }));
-  await Promise.resolve();
+  await new Promise(resolve => setImmediate(resolve));
   expect(api.call.mock.calls.map((call) => call[0])).not.toContain("project/prepare");
 });
