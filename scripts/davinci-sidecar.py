@@ -72,9 +72,13 @@ LOCK = CONFIG.parent / 'decupa.lock'
 WINDOW = CONFIG.parent / 'janela.json'
 # Etapas da preparação no servidor, na ordem (rail.js).
 STAGES = ('media', 'audio', 'visual', 'proposal', 'preview')
+STAGE_LABELS = ('preparando os vídeos', 'ouvindo as falas', 'olhando as imagens', 'sugerindo os cortes', 'montando a prévia')
 # shortcut: só extensões que o ffmpeg do servidor lê com certeza; ampliar quando alguém precisar de outra.
 MEDIA = {'.mp4', '.mov', '.m4v', '.mkv', '.mxf', '.avi', '.wav', '.mp3', '.m4a'}
 AUDIO = {'.wav', '.mp3', '.m4a'}
+LOG_MEDIA_PATH = re.compile(
+    r"""(?<![\w/\\])(?:file://)?(?:[a-z]:[/\\]|[/\\]|[\w.%~+-]+[/\\])[^"'<>\r\n]*?"""
+    + '(?:' + '|'.join(map(re.escape, sorted(MEDIA))) + r')\b', re.IGNORECASE)
 # Qual mídia do servidor corresponde a cada original já enviado em versão leve (sha256 do original -> id).
 SENT = CONFIG.parent / 'enviados.json'
 
@@ -738,6 +742,25 @@ class Desk:
         self.thumbs = threading.Lock()  # um ffmpeg por vez: a janela pede todas as miniaturas de uma vez
         self.s = {'fase': 'espera'}
 
+    def log(self, s, message, error=None):
+        def clean(value):
+            for secret in (self.token, (self.config or {}).get('senha')):
+                if secret:
+                    value = value.replace(secret, '[oculto]').replace(quote(secret, safe=''), '[oculto]')
+            return ' '.join(value.splitlines())
+
+        if error is not None:
+            for path in sorted(map(str, s.get('arquivos', [])), key=len, reverse=True):
+                for form in ('NFC', 'NFD'):
+                    local = unicodedata.normalize(form, path)
+                    error = error.replace(local, '[oculto]').replace(quote(local), '[oculto]')
+            message += ': ' + clean(LOG_MEDIA_PATH.sub('[oculto]', error))
+        print(f'[{time.strftime("%H:%M:%S")}] "{clean(s.get("projeto", ""))}": {message}', flush=True)
+
+    def log_stage(self, s):
+        stage = s['etapa']
+        self.log(s, f'{STAGE_LABELS[stage]} ({stage + 1}/{len(STAGES)}).')
+
     def api(self, *args, **kwargs):
         """Chamada ao servidor. A sessão expira: um 401 refaz o login uma vez."""
         try:
@@ -815,8 +838,9 @@ class Desk:
                 s['fase'] = 'midias'  # sem conexão ainda: a janela pede a conta e depois mostra as mídias
             print(f'Janela aberta para "{name}": {len(s["arquivos"])} mídia(s).', flush=True)
         except Exception as exc:
-            s.update(fase='erro', erro=str(exc), arquivos=[])
-            print(f'Janela aberta para "{name}" com aviso: {exc}', flush=True)
+            error = str(exc)
+            self.log(s, 'erro ao abrir a janela', error)
+            s.update(fase='erro', erro=error, arquivos=[])
         if WINDOWS:
             win.discard(request)
         else:
@@ -863,6 +887,7 @@ class Desk:
     def work(self, s, files):
         """Do clique em "Decupar" até os cortes sugeridos. Mexe só na sessão em que começou."""
         try:
+            self.log_stage(s)
             media = send_media(self.api, files, lambda done: s.update(detalhe=f'{done + 1} de {len(files)}'))
             # Tentar de novo com as mesmas mídias reaproveita o projeto desta sessão, em vez de criar outro no servidor.
             if s.get('criado', {}).get('midias') != media:
@@ -880,13 +905,20 @@ class Desk:
                 stopped = preparation.get('status') in ('interrupted', 'cancelled') or operation.get('stage') in ('error', 'cancelled')
                 require(not stopped, preparation.get('error') or operation.get('error') or 'A preparação parou no Decupa.')
                 if preparation.get('stage') in STAGES:
-                    s['etapa'] = STAGES.index(preparation['stage'])
+                    stage = STAGES.index(preparation['stage'])
+                    if stage != s['etapa']:
+                        s['etapa'] = stage
+                        self.log_stage(s)
             if preparation['status'] == 'attention':
                 s['aviso'] = 'O Decupa terminou com ressalvas. Confira em "Revisar em detalhe" antes de aplicar.'
             self.checked = time.time()
             s.update(cortes=cut_view(state['project']), fase='cortes')
         except Exception as exc:
-            s.update(fase='erro', erro=str(exc))
+            error = str(exc)
+            s.update(fase='erro', erro=error)
+            self.log(s, 'erro na preparação', error)
+        else:
+            self.log(s, 'preparação concluída com ressalvas.' if preparation['status'] == 'attention' else 'preparação concluída.')
 
     def apply(self):
         """Grava o Lua de cortes da revisão atual; o script à espera no Resolve executa."""
@@ -921,6 +953,7 @@ class Desk:
         partial.write_text(lua_script(plan), encoding='utf-8')
         partial.replace(target)
         s.update(cortes=cut_view(project), aplicar={'estado': 'aplicando', 'desde': time.time(), 'timeline': plan['name']})
+        self.log(s, 'aplicação dos cortes solicitada.')
 
     def feedback(self, kind, text, item=None, context=None):
         require(self.config, 'Conecte ao Decupa primeiro.')
