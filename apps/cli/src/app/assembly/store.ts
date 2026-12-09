@@ -368,6 +368,9 @@ function validateAnalysis(value: unknown, sources: Map<string, Source>, seen: Se
     words,
     wordsStatus: wordsStatus as Analysis["wordsStatus"],
     visualCoverage: validateCoverage(value.visualCoverage, `análise ${sourceId}.visualCoverage`),
+    ...(Array.isArray(value.retainedVisualIds) ? {
+      retainedVisualIds: value.retainedVisualIds.map((id) => nonEmptyString(id, "id de evidência visual retida")),
+    } : {}),
     ...(voiceReference ? { voiceReference } : {}),
   };
 }
@@ -820,7 +823,7 @@ export async function readHistorySnapshot(dir: string, revision: number): Promis
 export async function saveProject(
   dir: string,
   expectedRevision: number,
-  nextOrFn: Project | LegacyProject | ((current: Project) => Project),
+  nextOrFn: Project | LegacyProject | ((current: Project) => Project | Promise<Project>),
   base?: Project,
 ): Promise<void> {
   await enqueue(dir, async () => {
@@ -833,7 +836,7 @@ export async function saveProject(
       current.lifecycle = await deriveLifecycle(dir, current.lifecycle, { project: current });
       let next: Project;
       if (typeof nextOrFn === "function") {
-        next = nextOrFn(current);
+        next = await nextOrFn(current);
       } else {
         if (current.revision !== expectedRevision) {
           throw new Error(

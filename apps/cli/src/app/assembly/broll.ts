@@ -8,7 +8,8 @@ export type BrollCandidate={id:string;sourceId:string;visualIds:string[];start:n
 export function brollCandidates(project:Project):BrollCandidate[] {
   const fps=project.assembly.fps.num/project.assembly.fps.den;
   const result:BrollCandidate[]=[];
-  const visual=[...visualCatalog(project).values()];
+  const retained=new Set(project.analyses.flatMap(analysis=>analysis.retainedVisualIds??[]));
+  const visual=[...visualCatalog(project).values()].filter(span=>!retained.has(span.id));
   for(const source of [...project.assembly.sources].sort((a,b)=>a.id.localeCompare(b.id))) {
     if(!source.included || !source.hasVideo || source.role==="speech") continue;
     const spans=visual.filter(s=>s.sourceId===source.id && s.confidence==="observed" && Number.isFinite(s.start) && Number.isFinite(s.end) && s.start>=0 && s.end<=source.durationSeconds && Math.round(s.end*fps)>Math.round(s.start*fps)).sort((a,b)=>a.start-b.start||a.id.localeCompare(b.id));
