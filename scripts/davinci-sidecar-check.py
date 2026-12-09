@@ -1,4 +1,5 @@
 """Offline behavior checks; never talks to Resolve or to a real server."""
+import errno
 import importlib.util
 import io
 import json
@@ -44,6 +45,19 @@ def server(projects, listing):
             return json.dumps(listing)
         return json.dumps({'project': projects[path]})
     return call, calls
+
+
+class FullLog(io.StringIO):
+    def __init__(self, line):
+        super().__init__()
+        self.line = line
+        self.failures = 0
+
+    def write(self, text):
+        if self.line in text:
+            self.failures += 1
+            raise OSError(errno.ENOSPC, 'Sem espaço no disco')
+        return super().write(text)
 
 
 class Checks(unittest.TestCase):
@@ -383,6 +397,40 @@ class Checks(unittest.TestCase):
                 self.assertEqual((desk.view()['fase'], desk.view()['erro']), ('erro', prefix + path + '.'))
                 self.assertEqual(self.preparation_log(output, desk, media)[-1],
                                  f'"Vinocrático": erro na preparação: {prefix}[oculto].')
+
+    def test_open_keeps_its_result_when_stdout_fails(self):
+        failure = OSError(errno.EACCES, 'Acesso negado')
+        for error, line in ((None, 'Janela aberta para'), (failure, 'erro ao abrir a janela')):
+            with self.subTest(line=line):
+                desk, _ = self.preparation_desk({'status': 'ready'})
+                output = FullLog(line)
+                with redirect_stdout(output), patch.object(s, 'media_seconds', return_value=None, side_effect=error):
+                    desk.tick(); self.settle()
+                self.assertEqual(desk.view()['fase'], 'erro' if error else 'midias')
+                self.assertEqual(desk.view().get('erro'), str(error) if error else None)
+                self.assertFalse(list(desk.bridge.glob('*.csv')))
+                self.assertEqual(output.failures, 1)
+
+    def test_preparation_and_apply_keep_their_results_when_stdout_fails(self):
+        ready = {'status': 'ready'}
+        failed = {'status': 'interrupted', 'error': 'O servidor interrompeu a preparação.'}
+        for state, line in ((ready, 'preparando os vídeos'), (ready, 'preparação concluída'),
+                            (failed, 'erro na preparação'), (ready, 'aplicação dos cortes solicitada')):
+            with self.subTest(line=line):
+                desk, media = self.preparation_desk(state)
+                output = FullLog(line)
+                with redirect_stdout(output), patch.object(s, 'tool', return_value=None), patch.object(desk, 'call', wraps=desk.call) as call:
+                    desk.tick(); self.settle()
+                    desk.s.update(fase='decupando', etapa=0, enviados=[media])
+                    desk.work(desk.s, [media])
+                    self.assertIn('/projects/p/project/prepare', [args[0] for args, _ in call.call_args_list])
+                    self.assertEqual(desk.view()['fase'], 'erro' if state == failed else 'cortes')
+                    self.assertEqual(desk.view().get('erro'), state.get('error'))
+                    if line == 'aplicação dos cortes solicitada':
+                        desk.apply()
+                        self.assertEqual(desk.view()['aplicar']['estado'], 'aplicando')
+                        self.assertTrue((desk.bridge / '1795 aplicar 1.lua').is_file())
+                self.assertEqual(output.failures, 1)
 
     def settle(self):
         for thread in s.threading.enumerate():

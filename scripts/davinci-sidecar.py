@@ -729,6 +729,13 @@ def cut_view(project):
     }
 
 
+def print_log(message):
+    try:
+        print(message, flush=True)
+    except OSError:
+        pass
+
+
 class Desk:
     """A janela do Decupa: uma sessão por vez, aberta pelo script "Decupa" do Resolve."""
 
@@ -762,7 +769,7 @@ class Desk:
                     error = error.replace(clean(local), '[oculto]').replace(clean(quote(local)), '[oculto]')
             message += ': ' + ' '.join((prefix + LOG_MEDIA_PATH.sub('[oculto]', error)).splitlines())
         name = ' '.join(clean(s.get('projeto', '')).splitlines())
-        print(f'[{time.strftime("%H:%M:%S")}] "{name}": {message}', flush=True)
+        print_log(f'[{time.strftime("%H:%M:%S")}] "{name}": {message}')
 
     def log_stage(self, s):
         stage = s['etapa']
@@ -843,11 +850,12 @@ class Desk:
                 threading.Thread(target=self.resume, args=(s,), daemon=True).start()
             else:
                 s['fase'] = 'midias'  # sem conexão ainda: a janela pede a conta e depois mostra as mídias
-            print(f'Janela aberta para "{name}": {len(s["arquivos"])} mídia(s).', flush=True)
+            print_log(f'Janela aberta para "{name}": {len(s["arquivos"])} mídia(s).')
         except Exception as exc:
             error = str(exc)
-            self.log(s, 'erro ao abrir a janela', error)
+            context = s.copy()
             s.update(fase='erro', erro=error, arquivos=[])
+            self.log(context, 'erro ao abrir a janela', error)
         if WINDOWS:
             win.discard(request)
         else:
