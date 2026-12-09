@@ -1,13 +1,26 @@
+import { cpSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, mkdtemp, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 
-const inject = vi.hoisted(() => ({ failOnce: false }));
+const inject = vi.hoisted(() => ({ failPath: "", swap: undefined as ((phase: "antes" | "depois") => void) | undefined }));
+vi.mock("node:fs", async importOriginal => {
+  const original = await importOriginal<typeof import("node:fs")>();
+  return { ...original, renameSync: (...args: Parameters<typeof original.renameSync>) => {
+    const swap = basename(String(args[0])) === ".current" && inject.swap;
+    if (swap) swap("antes");
+    original.renameSync(...args);
+    if (swap) swap("depois");
+  } };
+});
 vi.mock("@decupa/cache", async importOriginal => {
   const original = await importOriginal<typeof import("@decupa/cache")>();
   return { ...original, publishAtomic: async (...args: Parameters<typeof original.publishAtomic>) => {
-    if (inject.failOnce && args[0].endsWith("fillers.json")) { inject.failOnce = false; throw Error("EIO simulado"); }
+    if (basename(args[0]) === inject.failPath) {
+      inject.failPath = ""; throw Object.assign(Error("ENOSPC simulado"), { code: "ENOSPC" });
+    }
     return original.publishAtomic(...args);
   } };
 });
@@ -21,7 +34,7 @@ import { startApp } from "./server.ts";
 import type { Review } from "./review.ts";
 
 let close: (() => Promise<void>) | undefined;
-afterEach(async () => { inject.failOnce = false; await close?.(); close = undefined; });
+afterEach(async () => { inject.failPath = ""; inject.swap = undefined; await close?.(); close = undefined; });
 async function boot(extra?: Parameters<typeof cleanupFixture>[1]) { const f = await cleanupFixture(true, extra); close = f.app.close; return f; }
 const reviewOf = async (response: Response): Promise<Review> => { expect(response.status).toBe(200); return (await response.json() as { review: Review }).review; };
 const success = () => vi.fn<typeof fetch>(async (_url, init) => {
@@ -77,29 +90,93 @@ it.each([true, false])("confidence ausente usa hard; null explícito conserva su
   }
 });
 
-it("E/S da sessão mantém novo review/plano, par anterior e aviso de ingestão; próxima ação persiste o estado em memória", async () => {
-  const f = await boot(); await f.app.close();
-  const app = await startApp({ ...f.options, autoStart: true }); close = app.close;
+async function restart(f: Awaited<ReturnType<typeof boot>>, workDir = f.dir, autoStart = false) {
+  const app = await startApp({ ...f.options, workDir, autoStart }); close = app.close;
   const base = `http://127.0.0.1:${app.port}/jobs/${app.jobId}`;
-  await vi.waitFor(async () => expect((await jobOf(base)).stage).toBe("ready"));
-  const first = (await jobOf(base)).review, candidate = first.fillers.groups[0]!.items[0]!;
-  const previous = { keep: await readFile(join(f.dir, "keep.txt"), "utf8"), fillers: await readFile(join(f.dir, "fillers.json"), "utf8") };
-  inject.failOnce = true;
-  const post = (path: string, body: object) => fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  const next = await reviewOf(await post("/fillers", { kept: [{ candidateId: candidate.id, wordIds: candidate.wordIds }] }));
-  expect(next.generation).toBe(2); expect(next.fillers.groups[0]!.items[0]!.status).toBe("kept");
-  expect(f.spans.at(-1)).toEqual([]);
-  expect(JSON.parse(await readFile(join(f.dir, "out", "condense_plan.json"), "utf8")).removed.filler_items).toEqual([]);
-  expect(await readFile(join(f.dir, "keep.txt"), "utf8")).toBe(previous.keep);
-  expect(await readFile(join(f.dir, "fillers.json"), "utf8")).toBe(previous.fillers);
-  const current = await jobOf(base);
-  expect(current.review).toEqual(next); expect(current.stage).toBe("ready");
+  if (autoStart) await vi.waitFor(async () => expect((await jobOf(base)).stage).toBe("ready"));
+  return { app, base };
+}
+
+async function downloadableCut(base: string): Promise<{ ids: string[]; cutsFiller: boolean }> {
+  const res = await fetch(base + "/download/transcript");
+  expect(res.status).toBe(200);
+  return res.json() as Promise<{ ids: string[]; cutsFiller: boolean }>;
+}
+
+function markTranscript(f: Awaited<ReturnType<typeof boot>>) {
+  const exec = f.options.executor, run = exec.run.bind(exec);
+  exec.run = async call => {
+    const result = await run(call), out = call.env?.DECUPA_CONDENSE_PLAN_OUT;
+    if (out && result.code === 0) {
+      const plan = JSON.parse(await readFile(join(out, "condense_plan.json"), "utf8"));
+      await writeFile(join(out, "condensed_transcript.json"), JSON.stringify({
+        ids: plan.clips[0].unit_ids, cutsFiller: Boolean(plan.removed.filler_items.length),
+      }));
+    }
+    return result;
+  };
+}
+
+const edits = [
+  { path: "keep.txt", route: "/keep", ids: ["u001"], cutsFiller: true },
+  { path: "fillers.json", route: "/fillers", ids: ["u001", "u002"], cutsFiller: false },
+];
+const oldCut = { ids: ["u001", "u002"], cutsFiller: true };
+
+function editBody(route: string, review: Review) {
+  const candidate = review.fillers.groups[0]!.items[0]!;
+  return route === "/keep" ? { keepList: "u001" } : { kept: [{ candidateId: candidate.id, wordIds: candidate.wordIds }] };
+}
+
+it.each(edits)("ENOSPC em $path recusa o save e reabre o mesmo corte baixável", async ({ path, route }) => {
+  const f = await boot(); markTranscript(f);
+  const first = await reviewOf(await f.post("/keep", { keepList: "u001-u002" }));
+  expect(await downloadableCut(f.base)).toEqual(oldCut);
+
+  inject.failPath = path;
+  const response = await f.post(route, editBody(route, first));
+  expect.soft(inject.failPath).toBe("");
+  expect.soft(response.status).toBe(500);
+  expect.soft((await jobOf(f.base)).review).toEqual(first);
+  await f.app.close();
+
+  const outputOnly = await restart(f);
+  const beforeEditor = await downloadableCut(outputOnly.base);
+  expect.soft(beforeEditor).toEqual(oldCut);
+  await outputOnly.app.close();
+
+  const reopened = await restart(f, f.dir, true);
+  const current = await jobOf(reopened.base);
   expect(current.warning).toContain("aviso original da ingestão");
-  expect(current.fillerWarning).toBe("não consegui gravar a sessão; ela não será retomada com esta mudança");
-  const third = await reviewOf(await post("/keep", { keepList: "u001" }));
-  expect(third.fillers.groups[0]!.items[0]!.status).toBe("kept"); expect(f.spans.at(-1)).toEqual([]);
-  expect((await jobOf(base)).warning).toBe("aviso original da ingestão");
-  expect(JSON.parse(await readFile(join(f.dir, "fillers.json"), "utf8")).kept).toHaveLength(1);
+  expect(current.review.units.filter(u => u.kept).map(u => u.id)).toEqual(oldCut.ids);
+  expect(current.review.fillers.groups[0]!.items[0]!.status).toBe("cut");
+  expect(await downloadableCut(reopened.base)).toEqual(beforeEditor);
+});
+
+it.each(edits)("reinício antes e depois da troca publica $path junto ao corte baixável", async ({ route, ids, cutsFiller }) => {
+  const f = await boot(); markTranscript(f);
+  const first = await reviewOf(await f.post("/keep", { keepList: "u001-u002" }));
+  const snapshots = await mkdtemp(join(tmpdir(), "decupa-cleanup-swap-"));
+  try {
+    inject.swap = phase => cpSync(f.dir, join(snapshots, phase), { recursive: true, verbatimSymlinks: true });
+    await reviewOf(await f.post(route, editBody(route, first)));
+    inject.swap = undefined;
+    await f.app.close();
+
+    for (const phase of ["antes", "depois"]) {
+      const workDir = join(snapshots, phase), expected = phase === "antes" ? oldCut : { ids, cutsFiller };
+      const outputOnly = await restart(f, workDir);
+      expect.soft(await downloadableCut(outputOnly.base)).toEqual(expected);
+      await outputOnly.app.close();
+
+      const reopened = await restart(f, workDir, true);
+      const review = (await jobOf(reopened.base)).review;
+      expect.soft(review.units.filter(u => u.kept).map(u => u.id)).toEqual(expected.ids);
+      expect.soft(review.fillers.groups[0]!.items[0]!.status).toBe(expected.cutsFiller ? "cut" : "kept");
+      expect.soft(await downloadableCut(reopened.base)).toEqual(expected);
+      await reopened.app.close();
+    }
+  } finally { await close?.(); await rm(snapshots, { recursive: true, force: true }); }
 });
 
 it.each(["sem cliente", "429"])("reabrir com Jev configurado pontua depois de sessão %s", async previous => {
