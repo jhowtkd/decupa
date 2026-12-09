@@ -225,6 +225,26 @@ it.each([...edits, { path: "fillers-spans-2.json", route: "/keep" }])("save apó
   expect(await readFile(join(f.dir, "keep.txt"), "utf8")).toBe(changedKeep ? "u001\n" : "u001-u002\n");
 });
 
+it("save só de cacoetes após ENOSPC na troca final mantém apenas o trecho publicado", async () => {
+  const f = await boot(); markTranscript(f);
+  const first = await reviewOf(await f.post("/keep", { keepList: "u001" }));
+  const published = { ids: ["u001"], cutsFiller: true };
+  expect(await downloadableCut(f.base)).toEqual(published);
+
+  inject.swap = phase => {
+    if (phase === "antes") {
+      inject.swap = undefined;
+      throw Object.assign(Error("ENOSPC simulado"), { code: "ENOSPC" });
+    }
+  };
+  expect((await f.post("/keep", { keepList: "u001-u002" })).status).toBe(500);
+  expect(inject.swap).toBeUndefined();
+  expect(await downloadableCut(f.base)).toEqual(published);
+
+  await reviewOf(await f.post("/fillers", editBody("/fillers", first)));
+  expect(await downloadableCut(f.base)).toEqual({ ids: ["u001"], cutsFiller: false });
+});
+
 it.each([
   { phase: "prepared", timing: "na preparação" },
   { phase: "removing", timing: "na remoção da pasta temporária" },
