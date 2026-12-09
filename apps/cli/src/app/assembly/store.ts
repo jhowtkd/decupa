@@ -798,12 +798,19 @@ export async function writeHistorySnapshot(dir: string, project: Project): Promi
   await publishAtomic(historyPath(dir, project.revision), `${JSON.stringify(snapshot, null, 2)}\n`, { durable: true });
 }
 
-export async function readHistorySnapshot(dir: string, revision: number): Promise<EditorialSnapshot> {
+export function readHistorySnapshot(dir: string, revision: number): Promise<EditorialSnapshot>;
+export function readHistorySnapshot(
+  dir: string, revision: number, options: { allowMissing: true },
+): Promise<EditorialSnapshot | null>;
+export async function readHistorySnapshot(
+  dir: string, revision: number, options?: { allowMissing: true },
+): Promise<EditorialSnapshot | null> {
   let raw: unknown;
   try {
     raw = JSON.parse(await readFile(historyPath(dir, revision), "utf8"));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error(`histórico inválido para a revisão ${revision}`);
+    if (options?.allowMissing) return null;
     throw new Error(`sem histórico para a revisão ${revision}`);
   }
   if (!isRecord(raw) || raw.revision !== revision) {

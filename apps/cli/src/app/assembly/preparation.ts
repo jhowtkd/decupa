@@ -179,11 +179,15 @@ function needsAttention(project: Project): boolean {
 
 async function referencedVisualIds(dir: string, project: Project): Promise<Set<string>> {
   const undo = project.undo?.head === project.revision ? project.undo : undefined;
-  const snapshots = await Promise.all([...(undo?.steps ?? []), ...(undo?.redo ?? [])]
-    .map(({ revision }) => readHistorySnapshot(dir, revision).catch(() => null)));
+  const revisions = new Set([...(undo?.steps ?? []), ...(undo?.redo ?? [])].map(({ revision }) => revision));
+  const snapshots = await Promise.all([...revisions].map((revision) => readHistorySnapshot(dir, revision)));
+  const previewRevision = project.previewArtifact?.revision;
+  if (previewRevision !== undefined && previewRevision < project.revision && !revisions.has(previewRevision)) {
+    const preview = await readHistorySnapshot(dir, previewRevision, { allowMissing: true });
+    if (preview) snapshots.push(preview);
+  }
   const ids = new Set<string>();
   for (const state of [project, ...snapshots]) {
-    if (!state) continue;
     const proposed = state.proposal?.scenes;
     for (const scene of [...state.scenes, ...(Array.isArray(proposed) ? proposed : [])]) {
       if (Array.isArray(scene?.visualEvidenceIds)) {
@@ -203,9 +207,9 @@ async function replaceVisualCatalog(
   previous: Analysis | undefined,
   fresh: VisualSpan[],
 ): Promise<Pick<Analysis, "visual" | "retainedVisualIds">> {
+  const references = await referencedVisualIds(dir, project);
   if (!previous?.visual.length) return { visual: fresh };
 
-  const references = await referencedVisualIds(dir, project);
   const retained = new Map(previous.visual.filter(span => references.has(span.id)).map(span => [span.id, span]));
   const taken = new Set(fresh.map(span => span.id));
   const visual = fresh.map(span => {

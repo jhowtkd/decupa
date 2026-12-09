@@ -34,7 +34,7 @@ import { ensurePlayback, ensureThumbnail, verifySourceIdentity } from "./media.t
 import { visualCoverage } from "./visual.ts";
 import { confirmImportVerification, exportApproved, readVerification } from "./export.ts";
 import { applySpeechProposal, proposeSpeechAdjustment, type SpeechProposal } from "./speech-proposal.ts";
-import { applySupportSwap, buildSupportSwapProposal, type SupportSwapProposal } from "./support-swap.ts";
+import { applySupportSwap, buildSupportSwapProposal, SupportSwapCandidateChangedError, type SupportSwapProposal } from "./support-swap.ts";
 import {
   applyRhythmProposal, buildRhythmProposal, rhythmProfile, rhythmSampleAssembly,
   RHYTHM_PROFILES, type RhythmProposal,
@@ -1598,11 +1598,17 @@ export function createAssemblyRuntime(dir: string, deps: AssemblyDeps) {
         }
         let project: Project;
         try {
-          project = await mutate(baseRevision, async (loaded) => {
+          await saveProject(dir, baseRevision, async (loaded) => {
+            if (loaded.revision !== baseRevision) {
+              throw new HttpError(409, `revisão desatualizada: base ${baseRevision}, atual ${loaded.revision}`);
+            }
+            const next = applySupportSwap(loaded, proposal, candidateId);
             await writeHistorySnapshot(dir, loaded);
-            return recordUndo(loaded, applySupportSwap(loaded, proposal, candidateId), "Troca de apoio");
+            return recordUndo(loaded, next, "Troca de apoio");
           });
+          project = await loadProject(dir);
         } catch (err) {
+          if (err instanceof SupportSwapCandidateChangedError) throw new HttpError(409, err.message);
           const message = err instanceof Error ? err.message : String(err);
           if (/não é elegível|fora da proposta|não existe mais|não encontrada|inexistente/.test(message)) {
             throw new HttpError(400, message);
