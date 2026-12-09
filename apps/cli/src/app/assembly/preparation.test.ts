@@ -6,6 +6,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cp, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
+import * as store from "./store.ts";
 import { createProject, loadProject, readHistorySnapshot, saveProject, writeHistorySnapshot } from "./store.ts";
 import { blankProject, createAssemblyRuntime, publishCorrection } from "./routes.ts";
 import { fixtureAssembly } from "./fixture.ts";
@@ -486,7 +487,7 @@ function partialVisual(start: number, model = "fake-visual") {
 
 const adjustRequest = { mode: "adjust", request: "ajustar", modelOptIn: true, visualOptIn: true } as const;
 
-async function postSwap(
+async function postProject(
   runtime: ReturnType<typeof createAssemblyRuntime>,
   path: string,
   body: object,
@@ -781,31 +782,52 @@ describe("runPreparation", () => {
     });
   });
 
-  it("C14: aceitar troca aberta recusa o ID reaproveitado por outro intervalo", async () => {
+  it("C14: aceitar troca aberta recusa a opção alterada antes de entrar na fila de gravação", async () => {
     const deps = partialVisual(1);
-    const { initial, support } = await seedVisualEdit(dir, deps.exec);
+    const { initial } = await seedVisualEdit(dir, deps.exec);
     const first = await runPreparation(dir, initial.revision, adjustRequest, deps, ctrl());
     expect(first.preparation?.sources.apoio?.visual).toBe("pending");
     const runtime = createAssemblyRuntime(dir, { exec: deps.exec, port: () => 0 });
-    const opened = await postSwap(runtime, "support-swap", {
+    const opened = await postProject(runtime, "support-swap", {
       baseRevision: first.revision, sceneId: "abertura", supportIndex: 0, request: "outra imagem",
     });
     expect(opened.status).toBe(200);
     const proposal = opened.supportSwap!;
     const option = proposal.candidates[0]!;
-    expect(option).toMatchObject({ start: 1, end: 2, visualIds: [`${support.id}~1`] });
+    expect(option).toMatchObject({ start: 1, end: 2 });
     expect(v2(applySupportSwap(first, proposal, option.id))).toMatchObject([{ sourceStartSeconds: 1 }]);
 
-    const second = await runPreparation(dir, first.revision, adjustRequest, partialVisual(2, "outro-modelo"), ctrl());
-    expect(second.preparation?.sources.apoio?.visual).toBe("pending");
-    expect(second.revision).toBe(first.revision);
-    expect(brollCandidates(second)).toMatchObject([{ id: option.id, start: 2, end: 3 }]);
-    const accepted = await postSwap(runtime, "support-swap-accept", {
-      baseRevision: second.revision, proposalId: proposal.id, candidateId: option.id,
+    const span = visualCatalog(first).get(option.visualIds[0]!)!;
+    const updatedSpan = { ...span, start: 2, end: 3, text: "imagem aos 2s" };
+    const save = store.saveProject;
+    const beforeQueue = vi.spyOn(store, "saveProject").mockImplementationOnce(async (...args) => {
+      await save(dir, first.revision, (p) => ({
+        ...p,
+        analyses: p.analyses.map((analysis) => analysis.sourceId !== updatedSpan.sourceId ? analysis : {
+          ...analysis,
+          visual: analysis.visual.map((item) => item.id === span.id ? updatedSpan : item),
+          visualCoverage: visualCoverage([updatedSpan], 3),
+        }),
+      }));
+      return save(...args);
     });
-    expect(accepted).toMatchObject({ status: 409, error: expect.stringContaining("abra a troca novamente") });
-    expect((await loadProject(dir)).revision).toBe(second.revision);
-    expect(v2(await loadProject(dir))).toEqual(v2(first));
+    try {
+      const accepted = await postProject(runtime, "support-swap-accept", {
+        baseRevision: first.revision, proposalId: proposal.id, candidateId: option.id,
+      });
+      const saved = await loadProject(dir);
+      expect({
+        status: accepted.status, error: accepted.error, revision: saved.revision,
+        v2Starts: v2(saved).map((clip) => clip.sourceStartSeconds),
+        candidates: brollCandidates(saved),
+      }).toMatchObject({
+        status: 409, error: expect.stringContaining("abra a troca novamente"), revision: first.revision,
+        v2Starts: [0], candidates: [{ id: option.id, start: 2, end: 3 }],
+      });
+      expect(saved.assembly).toEqual(first.assembly);
+    } finally {
+      beforeQueue.mockRestore();
+    }
   });
 
   it("falha visual para antes da proposta e retomada conclui (R1)", async () => {
