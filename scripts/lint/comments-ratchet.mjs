@@ -6,7 +6,7 @@ import { commentId } from "./decupa-plugin.mjs";
 const baselinePath = path.join(import.meta.dirname, "comments-baseline.json");
 const repoRoot = path.resolve(import.meta.dirname, "../..");
 if (!fs.existsSync(baselinePath)) {
-  console.error("Baseline de comentários ausente. Na raiz do repositório, rode: git restore -- scripts/lint/comments-baseline.json");
+  console.error("Baseline de comentários ausente. Na raiz do repositório, rode: git restore -- scripts/lint/comments-baseline.json\nSe a remoção já foi preparada para commit, rode: git restore --source=HEAD --staged --worktree -- scripts/lint/comments-baseline.json");
   process.exit(1);
 }
 const previous = JSON.parse(fs.readFileSync(baselinePath, "utf8"));

@@ -24,6 +24,7 @@ it("o ratchet aceita remoções, mas não rearma o baseline com comentários nov
     const missing = run("--init");
     expect(missing.status).toBe(1);
     expect(missing.stderr).toContain("git restore -- scripts/lint/comments-baseline.json");
+    expect(missing.stderr).toContain("git restore --source=HEAD --staged --worktree -- scripts/lint/comments-baseline.json");
     await expect(readFile(baseline)).rejects.toMatchObject({ code: "ENOENT" });
 
     await writeFile(baseline, previous);
