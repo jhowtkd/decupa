@@ -743,19 +743,22 @@ class Desk:
         self.s = {'fase': 'espera'}
 
     def log(self, s, message, error=None):
+        forms = {form for secret in (self.token, (self.config or {}).get('senha')) if secret
+                 for form in (secret, quote(secret, safe=''), json.dumps(secret)[1:-1])}
+        pattern = '|'.join(map(re.escape, sorted(forms, key=len, reverse=True)))
+
         def clean(value):
-            for secret in (self.token, (self.config or {}).get('senha')):
-                if secret:
-                    value = value.replace(secret, '[oculto]').replace(quote(secret, safe=''), '[oculto]')
-            return ' '.join(value.splitlines())
+            return re.sub(pattern, '[oculto]', value) if pattern else value
 
         if error is not None:
+            error = clean(error)
             for path in sorted(map(str, s.get('arquivos', [])), key=len, reverse=True):
                 for form in ('NFC', 'NFD'):
                     local = unicodedata.normalize(form, path)
                     error = error.replace(local, '[oculto]').replace(quote(local), '[oculto]')
-            message += ': ' + clean(LOG_MEDIA_PATH.sub('[oculto]', error))
-        print(f'[{time.strftime("%H:%M:%S")}] "{clean(s.get("projeto", ""))}": {message}', flush=True)
+            message += ': ' + ' '.join(LOG_MEDIA_PATH.sub('[oculto]', error).splitlines())
+        name = ' '.join(clean(s.get('projeto', '')).splitlines())
+        print(f'[{time.strftime("%H:%M:%S")}] "{name}": {message}', flush=True)
 
     def log_stage(self, s):
         stage = s['etapa']

@@ -341,6 +341,21 @@ class Checks(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         self.assertTrue(lines[0].startswith('"Vinocrático": erro ao abrir a janela: [Errno 13] Acesso negado: '))
 
+    def test_preparation_logs_error_without_json_escaped_password(self):
+        failed = {'status': 'interrupted'}
+        desk, media = self.preparation_desk(failed)
+        password = desk.config['senha'] = r'segredo"com\barra'
+        escaped = json.dumps(password)[1:-1]
+        encoded = s.quote(password, safe='')
+        failed['error'] = f'Falha no acesso: {{"senha": "{escaped}"}}; senha {password}; URL {encoded}.'
+        output = io.StringIO()
+        with redirect_stdout(output), patch.object(s, 'tool', return_value=None):
+            desk.tick(); self.settle()
+            desk.start([0]); self.settle()
+        self.assertEqual(desk.view()['erro'], failed['error'])
+        self.assertEqual(self.preparation_log(output, desk, media)[-1],
+                         '"Vinocrático": erro na preparação: Falha no acesso: {"senha": "[oculto]"}; senha [oculto]; URL [oculto].')
+
     def settle(self):
         for thread in s.threading.enumerate():
             if thread is not s.threading.current_thread():
