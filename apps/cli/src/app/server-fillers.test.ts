@@ -63,7 +63,7 @@ it("decisões conflitantes em pedidos sucessivos usam a última", async () => {
   expect((await f.post("/fillers", { cut: [d], kept: [d] })).status).toBe(400);
 });
 
-it("falha mesmo depois de escrever plano preserva review e par; próxima ação conserva o estado desejado", async () => {
+it("falha mesmo depois de escrever plano preserva review e par; próxima ação não reaplica a decisão recusada", async () => {
   const f = await boot(); const first = await reviewOf(await f.post("/keep", { keepList: "u001-u002" })), before = await saved(f.dir);
   f.setFail(true); expect((await f.post("/fillers", { kept: [decision(first)] })).status).toBe(500);
   expect(await saved(f.dir)).toEqual(before);
@@ -71,7 +71,7 @@ it("falha mesmo depois de escrever plano preserva review e par; próxima ação 
   expect(current.review).toEqual(first); expect(current.stage).toBe("ready"); expect(current.warning).toContain("última mudança não foi aplicada");
   expect(current.planning).toBe(false);
   f.setFail(false); const next = await reviewOf(await f.post("/keep", { keepList: "u001" }));
-  expect(next.generation).toBe(3); expect(f.spans.at(-1)).toEqual([]);
+  expect(next.generation).toBe(3); expect(f.spans.at(-1)).toEqual(f.spans[0]);
 });
 
 it("texto persistido divergente descarta decisão e mostra aviso", async () => {

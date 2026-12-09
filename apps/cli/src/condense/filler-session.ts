@@ -35,11 +35,12 @@ export async function stageFillerSession(dir: string, state: CleanupState, trans
 
 export class CleanupPlanQueue {
   desired: CleanupState;
+  private published: CleanupState;
   private flight: Promise<void> | null = null;
-  private readonly execute: (state: CleanupState, current: () => boolean) => Promise<void>;
+  private readonly execute: (state: CleanupState, current: () => boolean, markPublished: () => void) => Promise<void>;
   get planning(): boolean { return this.flight !== null; }
-  constructor(initial: CleanupState, execute: (state: CleanupState, current: () => boolean) => Promise<void>) {
-    this.desired = structuredClone(initial); this.execute = execute;
+  constructor(initial: CleanupState, execute: CleanupPlanQueue["execute"]) {
+    this.published = this.desired = structuredClone(initial); this.execute = execute;
   }
   update(patch: { keepList?: string; fillers?: Partial<FillerDecisions> }): Promise<void> {
     this.desired = { generation: this.desired.generation + 1,
@@ -49,11 +50,16 @@ export class CleanupPlanQueue {
       const flight = Promise.resolve().then(async () => {
         for (;;) {
           const state = structuredClone(this.desired);
-          try { await this.execute(state, () => state.generation === this.desired.generation); }
+          const current = () => state.generation === this.desired.generation;
+          try { await this.execute(state, current, () => { this.published = state; }); }
           catch (error) {
-            if (state.generation === this.desired.generation) { this.flight = null; throw error; }
+            if (current()) {
+              this.desired = { ...this.published, generation: state.generation };
+              this.flight = null;
+              throw error;
+            }
           }
-          if (state.generation === this.desired.generation) { this.flight = null; return; }
+          if (current()) { this.flight = null; return; }
         }
       }).finally(() => { if (this.flight === flight) this.flight = null; });
       this.flight = flight;

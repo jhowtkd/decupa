@@ -2,20 +2,42 @@ import { cpSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readlink, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, relative, sep } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 
 const inject = vi.hoisted(() => ({
   failPath: "", rejectLink: false,
   swap: undefined as ((phase: "antes" | "depois") => void) | undefined,
   prepared: undefined as (() => Promise<void>) | undefined,
+  removing: undefined as (() => Promise<void>) | undefined,
+  separateOut: "",
 }));
+function failWrite(path: string) {
+  if (basename(path) === inject.failPath) {
+    inject.failPath = ""; throw Object.assign(Error("ENOSPC simulado"), { code: "ENOSPC" });
+  }
+}
 vi.mock("node:fs/promises", async importOriginal => {
   const original = await importOriginal<typeof import("node:fs/promises")>();
   return { ...original,
     link: async (...args: Parameters<typeof original.link>) => {
       if (inject.rejectLink) throw Object.assign(Error("EPERM simulado"), { code: "EPERM" });
       await original.link(...args);
+    },
+    writeFile: async (...args: Parameters<typeof original.writeFile>) => {
+      failWrite(String(args[0]));
+      await original.writeFile(...args);
+    },
+    rm: async (...args: Parameters<typeof original.rm>) => {
+      if (basename(String(args[0])).startsWith("generation-")) await inject.removing?.();
+      await original.rm(...args);
+    },
+    rename: async (...args: Parameters<typeof original.rename>) => {
+      const inOut = (path: unknown) => !relative(inject.separateOut, String(path)).startsWith(`..${sep}`);
+      if (inject.separateOut && inOut(args[0]) !== inOut(args[1])) {
+        throw Object.assign(Error("EXDEV simulado"), { code: "EXDEV" });
+      }
+      await original.rename(...args);
     },
     symlink: async (...args: Parameters<typeof original.symlink>) => {
       await original.symlink(...args);
@@ -35,9 +57,7 @@ vi.mock("node:fs", async importOriginal => {
 vi.mock("@decupa/cache", async importOriginal => {
   const original = await importOriginal<typeof import("@decupa/cache")>();
   return { ...original, publishAtomic: async (...args: Parameters<typeof original.publishAtomic>) => {
-    if (basename(args[0]) === inject.failPath) {
-      inject.failPath = ""; throw Object.assign(Error("ENOSPC simulado"), { code: "ENOSPC" });
-    }
+    failWrite(args[0]);
     return original.publishAtomic(...args);
   } };
 });
@@ -53,6 +73,7 @@ import type { Review } from "./review.ts";
 let close: (() => Promise<void>) | undefined;
 afterEach(async () => {
   inject.failPath = ""; inject.rejectLink = false; inject.swap = undefined; inject.prepared = undefined;
+  inject.removing = undefined; inject.separateOut = "";
   await close?.(); close = undefined;
 });
 async function boot(extra?: Parameters<typeof cleanupFixture>[1]) { const f = await cleanupFixture(true, extra); close = f.app.close; return f; }
@@ -148,12 +169,12 @@ function editBody(route: string, review: Review) {
   return route === "/keep" ? { keepList: "u001" } : { kept: [{ candidateId: candidate.id, wordIds: candidate.wordIds }] };
 }
 
-function pausePreparation(error?: Error) {
+function pauseAt(phase: "prepared" | "removing", error?: Error) {
   let markPrepared!: () => void, release!: () => void;
   const prepared = new Promise<void>(resolve => { markPrepared = resolve; });
   const gate = new Promise<void>(resolve => { release = resolve; });
-  inject.prepared = async () => {
-    inject.prepared = undefined;
+  inject[phase] = async () => {
+    inject[phase] = undefined;
     markPrepared(); await gate;
     if (error) throw error;
   };
@@ -187,12 +208,13 @@ it.each(edits)("ENOSPC em $path recusa o save e reabre o mesmo corte baixável",
   expect(await downloadableCut(reopened.base)).toEqual(beforeEditor);
 });
 
-it.each(edits)("save após ENOSPC em $path não reaplica a edição recusada", async ({ path, route }) => {
+it.each([...edits, { path: "fillers-spans-2.json", route: "/keep" }])("save após ENOSPC em $path não reaplica a edição recusada", async ({ path, route }) => {
   const f = await boot(); markTranscript(f);
   const first = await reviewOf(await f.post("/keep", { keepList: "u001-u002" }));
   inject.failPath = path;
   expect((await f.post(route, editBody(route, first))).status).toBe(500);
   expect(inject.failPath).toBe("");
+  if (path === "fillers-spans-2.json") expect(f.spans).toHaveLength(1);
   expect(await downloadableCut(f.base)).toEqual(oldCut);
 
   const changedKeep = route === "/fillers", nextRoute = changedKeep ? "/keep" : "/fillers";
@@ -203,14 +225,20 @@ it.each(edits)("save após ENOSPC em $path não reaplica a edição recusada", a
   expect(await readFile(join(f.dir, "keep.txt"), "utf8")).toBe(changedKeep ? "u001\n" : "u001-u002\n");
 });
 
-it("falha de gravação superada não descarta pedido mais novo", async () => {
+it.each([
+  { phase: "prepared", timing: "na preparação" },
+  { phase: "removing", timing: "na remoção da pasta temporária" },
+] as const)("falha de gravação não descarta pedido mais novo que chega $timing", async ({ phase }) => {
   const f = await boot(); markTranscript(f);
   const first = await reviewOf(await f.post("/keep", { keepList: "u001-u002" }));
-  const { wait, release } = pausePreparation(Object.assign(Error("ENOSPC simulado"), { code: "ENOSPC" }));
+  const error = Object.assign(Error("ENOSPC simulado"), { code: "ENOSPC" });
+  if (phase === "removing") inject.failPath = "keep.txt";
+  const { wait, release } = pauseAt(phase, phase === "prepared" ? error : undefined);
   const pending = f.post("/keep", editBody("/keep", first));
   let newer: Promise<Response> | undefined;
   try {
     await wait(pending);
+    expect(await downloadableCut(f.base)).toEqual(oldCut);
     newer = f.post("/fillers", editBody("/fillers", first));
     await vi.waitFor(async () => expect((await jobOf(f.base)).desiredGeneration).toBe(first.generation + 2));
     release();
@@ -241,6 +269,19 @@ it("migra seleção e decisões legadas mesmo quando o volume recusa hardlinks",
   expect(await readFile(keep, "utf8")).toBe("u001-u002\n");
 });
 
+it("migra caminhos legados quando out está em outro volume", async () => {
+  const f = await boot(); markTranscript(f);
+  await writeFile(join(f.dir, "keep.txt"), "u001\n");
+  inject.separateOut = join(f.dir, "out");
+  inject.rejectLink = true;
+
+  const response = await f.post("/keep", { keepList: "u001-u002" });
+  const result = await response.json() as { error?: string };
+  expect(response.status, result.error).toBe(200);
+  expect(await readFile(join(f.dir, "keep.txt"), "utf8")).toBe("u001-u002\n");
+  expect(await downloadableCut(f.base)).toEqual(oldCut);
+});
+
 it.each(edits)("cancelar após preparar fillers.json não publica a edição em $path", async ({ route }) => {
   const f = await boot(); markTranscript(f);
   const first = await reviewOf(await f.post("/keep", { keepList: "u001-u002" }));
@@ -249,7 +290,7 @@ it.each(edits)("cancelar após preparar fillers.json não publica a edição em 
   const before = await readPublished();
   const current = join(f.dir, "out", ".cleanup-plans", "current");
   const generation = await readlink(current);
-  const { wait, release } = pausePreparation();
+  const { wait, release } = pauseAt("prepared");
 
   const pending = f.post(route, editBody(route, first));
   try {

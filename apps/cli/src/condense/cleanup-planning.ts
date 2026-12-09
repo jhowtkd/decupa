@@ -100,59 +100,54 @@ export function createCleanupPlanning(opts: { job: PipelineJob; exec: Executor; 
         publish: result => store.setFillerNotes(job.id, result), warn: message => warn("notes", message),
         pending: value => store.setFillerNotesPending(job.id, value) });
     }
-    let published: CleanupState = { generation: 0,
+    const initial: CleanupState = { generation: 0,
       keepList: initialKeepList(keepList, rawIndex.units.map(u => u.id)), fillers: saved.decisions };
-    queue = new CleanupPlanQueue(published, async (state, current) => {
-      let artifacts: Awaited<ReturnType<typeof stageCleanupArtifacts>> | undefined;
-      let writing = false;
+    queue = new CleanupPlanQueue(initial, async (state, current, markPublished) => {
       try {
         signal.throwIfAborted();
         store.setStage(job.id, "planning");
         const ids = new Set(expandKeepList(state.keepList));
-        writing = true;
-        artifacts = await stageCleanupArtifacts(job.workDir);
-        writing = false;
-        const outputDir = artifacts.dir;
-        await runPlan(job, state.keepList, { run: call => opts.exec.run({
-          ...call, env: { ...call.env, DECUPA_CONDENSE_PLAN_OUT: outputDir },
-        }) }, opts.tracer, {
-          generation: state.generation, supported, engine: opts.env.VE_PLUGIN_ROOT ?? DEFAULT_ENGINE, spans: selectedFillers(catalog, state.fillers, ids),
-        });
-        signal.throwIfAborted();
-        await access(join(outputDir, "condensed_transcript.json")).catch(error => {
-          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-          throw Error("o motor não gerou a transcrição remapeada. Confira o motor com node scripts/setup.mjs --engine-only.");
-        });
-        const review = buildReview(await json(join(outputDir, "condense_plan.json")), rawIndex, await opts.visual(), await opts.flags(), {
-          generation: state.generation, catalog, decisions: state.fillers, supported,
-        });
-        if (!current()) return;
-        writing = true;
-        const preserveFrom = catalog.legacyReason
-          ? await readCleanupGeneration(job.workDir, generation => cleanupSessionDir(job.workDir, generation))
-          : undefined;
-        await stageFillerSession(artifacts.sessionDir, state, catalog.transcriptSha256, preserveFrom);
-        await artifacts.prepare();
-        signal.throwIfAborted();
-        if (!current()) return;
-        artifacts.publish();
-        published = state;
-        writing = false;
-        store.setReview(job.id, review, state.keepList);
-        warn("plan", "");
-        noteIds = ids;
-        await refreshNotes();
+        const artifacts = await stageCleanupArtifacts(job.workDir);
+        try {
+          const outputDir = artifacts.dir;
+          await runPlan(job, state.keepList, { run: call => opts.exec.run({
+            ...call, env: { ...call.env, DECUPA_CONDENSE_PLAN_OUT: outputDir },
+          }) }, opts.tracer, {
+            generation: state.generation, supported, engine: opts.env.VE_PLUGIN_ROOT ?? DEFAULT_ENGINE, spans: selectedFillers(catalog, state.fillers, ids),
+          });
+          signal.throwIfAborted();
+          await access(join(outputDir, "condensed_transcript.json")).catch(error => {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+            throw Error("o motor não gerou a transcrição remapeada. Confira o motor com node scripts/setup.mjs --engine-only.");
+          });
+          const review = buildReview(await json(join(outputDir, "condense_plan.json")), rawIndex, await opts.visual(), await opts.flags(), {
+            generation: state.generation, catalog, decisions: state.fillers, supported,
+          });
+          if (!current()) return;
+          const preserveFrom = catalog.legacyReason
+            ? await readCleanupGeneration(job.workDir, generation => cleanupSessionDir(job.workDir, generation))
+            : undefined;
+          await stageFillerSession(artifacts.sessionDir, state, catalog.transcriptSha256, preserveFrom);
+          await artifacts.prepare();
+          signal.throwIfAborted();
+          if (!current()) return;
+          artifacts.publish();
+          markPublished();
+          store.setReview(job.id, review, state.keepList);
+          warn("plan", "");
+          noteIds = ids;
+          await refreshNotes();
+        } finally {
+          await artifacts.close();
+        }
       } catch (error) {
         if (current()) {
-          if (writing) queue!.desired = { ...published, generation: state.generation };
           if (store.get(job.id)?.review) {
             store.setStage(job.id, "ready");
             warn("plan", failedWarning);
           } else store.fail(job.id, error instanceof Error ? error.message : String(error));
         }
         throw error;
-      } finally {
-        await artifacts?.close();
       }
     });
   })().catch(error => { loaded = null; throw error; });

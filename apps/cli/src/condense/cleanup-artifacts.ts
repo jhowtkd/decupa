@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { renameSync } from "node:fs";
 import { copyFile, link, mkdir, mkdtemp, readlink, realpath, rename, rm, stat, symlink } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -62,7 +63,10 @@ export async function stageCleanupArtifacts(workDir: string) {
   await mkdir(root, { recursive: true });
   const staged = await mkdtemp(join(root, "generation-"));
   const stagedOut = join(staged, "out");
-  await mkdir(stagedOut);
+  await mkdir(stagedOut).catch(async error => {
+    await rm(staged, { recursive: true, force: true }).catch(() => {});
+    throw error;
+  });
   const current = join(root, "current");
   const pending = join(staged, ".current");
   let published = false;
@@ -74,9 +78,13 @@ export async function stageCleanupArtifacts(workDir: string) {
       if (error.code !== "EINVAL" && error.code !== "ENOENT") throw error;
     });
     if (existing !== linkTarget) {
-      const link = join(staged, `.${basename(path)}`);
-      await symlink(linkTarget, link);
-      await rename(link, path);
+      const temp = join(dirname(path), `.${basename(path)}-${randomUUID()}`);
+      await symlink(linkTarget, temp);
+      try { await rename(temp, path); }
+      catch (error) {
+        await rm(temp, { force: true }).catch(() => {});
+        throw error;
+      }
     }
   };
 
