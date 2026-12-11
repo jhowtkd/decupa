@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { publishAtomic } from "@decupa/cache";
 import { mergeFillerDecisions, type FillerDecisions } from "./fillers.ts";
 import { keepPath } from "../app/session.ts";
+import { snapshotCleanupFile } from "./cleanup-artifacts.ts";
 
 export type CleanupState = { generation: number; keepList: string; fillers: FillerDecisions };
 const absent = (error: unknown): boolean => (error as NodeJS.ErrnoException).code === "ENOENT";
@@ -22,32 +23,24 @@ export async function recoverFillerSession(dir: string): Promise<void> {
   await unlink(path);
 }
 
-export async function persistFillerSession(dir: string, state: CleanupState, transcriptSha256: string, signal?: AbortSignal,
-  opts?: { preserveFillers?: boolean }): Promise<void> {
-  signal?.throwIfAborted();
-  await recoverFillerSession(dir);
-  signal?.throwIfAborted();
-  const keep = keepPath(dir), fillers = join(dir, "fillers.json"), journal = join(dir, ".fillers-session-pending.json");
-  const previous = { keep: await read(keep), fillers: await read(fillers) };
-  await publishAtomic(journal, JSON.stringify(previous), { durable: true });
-  try {
-    await publishAtomic(keep, `${state.keepList.trim()}\n`, { durable: true });
-    if (!opts?.preserveFillers) await publishAtomic(fillers, `${JSON.stringify({ transcriptSha256, ...state.fillers }, null, 2)}\n`, { durable: true });
-    signal?.throwIfAborted();
-    await unlink(journal);
-  } catch (error) {
-    await recoverFillerSession(dir);
-    throw error;
+export async function stageFillerSession(dir: string, state: CleanupState, transcriptSha256: string, preserveFrom?: string): Promise<void> {
+  await publishAtomic(keepPath(dir), `${state.keepList.trim()}\n`, { durable: true });
+  const fillers = join(dir, "fillers.json");
+  if (preserveFrom !== undefined) {
+    await snapshotCleanupFile(join(preserveFrom, "fillers.json"), fillers);
+  } else {
+    await publishAtomic(fillers, `${JSON.stringify({ transcriptSha256, ...state.fillers }, null, 2)}\n`, { durable: true });
   }
 }
 
 export class CleanupPlanQueue {
   desired: CleanupState;
+  private published: CleanupState;
   private flight: Promise<void> | null = null;
-  private readonly execute: (state: CleanupState, current: () => boolean) => Promise<void>;
+  private readonly execute: (state: CleanupState, current: () => boolean, markPublished: () => void) => Promise<void>;
   get planning(): boolean { return this.flight !== null; }
-  constructor(initial: CleanupState, execute: (state: CleanupState, current: () => boolean) => Promise<void>) {
-    this.desired = structuredClone(initial); this.execute = execute;
+  constructor(initial: CleanupState, execute: CleanupPlanQueue["execute"]) {
+    this.published = this.desired = structuredClone(initial); this.execute = execute;
   }
   update(patch: { keepList?: string; fillers?: Partial<FillerDecisions> }): Promise<void> {
     this.desired = { generation: this.desired.generation + 1,
@@ -57,11 +50,16 @@ export class CleanupPlanQueue {
       const flight = Promise.resolve().then(async () => {
         for (;;) {
           const state = structuredClone(this.desired);
-          try { await this.execute(state, () => state.generation === this.desired.generation); }
+          const current = () => state.generation === this.desired.generation;
+          try { await this.execute(state, current, () => { this.published = state; }); }
           catch (error) {
-            if (state.generation === this.desired.generation) { this.flight = null; throw error; }
+            if (current()) {
+              this.desired = { ...this.published, generation: state.generation };
+              this.flight = null;
+              throw error;
+            }
           }
-          if (state.generation === this.desired.generation) { this.flight = null; return; }
+          if (current()) { this.flight = null; return; }
         }
       }).finally(() => { if (this.flight === flight) this.flight = null; });
       this.flight = flight;

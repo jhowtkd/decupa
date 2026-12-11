@@ -20,11 +20,11 @@ Cada seção abaixo é uma decisão independente, agrupada por área. **Onde** a
    - **Contexto:** O estágio do job descreve a preparação da Mídia; o export é uma requisição à parte e todos gravam corte.mp4.
    - **Consequências:** Mudar o estágio confunde a tela; exports paralelos corrompem corte.mp4.
 
-### 0004.29 Plano e transcrição remapeada publicados pela mesma troca
+### 0004.29 Plano, transcrição remapeada e seleção publicados pela mesma troca
 
 - **Onde:** `apps/cli/src/condense/cleanup-artifacts.ts` e `apps/cli/src/condense/cleanup-planning.ts`.
-- **Contexto:** O motor escreve a transcrição antes de terminar. Restaurar só o plano depois de um erro deixava a transcrição nova disponível para o corte anterior.
-- **Decisão:** O motor usa uma pasta por geração como raiz, inclusive para seus caminhos padrão. Ele lê o índice original por um link e recebe as mesmas opções. Os caminhos já usados pelos downloads apontam para a geração corrente. Na primeira troca, esses caminhos passam a apontar para uma cópia dos mesmos artefatos antigos. Depois de validar a geração, um único rename passa a apontar para os novos arquivos. Falha, cancelamento antes da troca ou descarte durante o cálculo deixam a versão publicada intacta.
+- **Contexto:** O motor escreve a transcrição antes de terminar. Restaurar só o plano depois de um erro deixava a transcrição nova disponível para o corte anterior. Publicar o plano antes da sessão, por sua vez, deixava a exportação e a retomada partirem de versões diferentes do corte.
+- **Decisão:** O motor usa uma pasta por geração como raiz, inclusive para seus caminhos padrão. Ele lê o índice original por um link e recebe as mesmas opções. Os caminhos já usados pelos downloads apontam para a geração corrente. Na primeira troca, esses caminhos passam a apontar para uma cópia dos mesmos artefatos antigos. A seleção e as decisões de cacoetes são preparadas na própria geração. Um único rename publica os quatro artefatos; exportação e retomada leem esse ponteiro. Os caminhos legados continuam apontando para a geração corrente, e a retomada de projetos sem sessão na geração ainda lê o par legado e recupera seu diário, se houver. Falha, cancelamento antes da troca ou descarte durante o cálculo deixam a versão publicada intacta. Falha de gravação é erro no pedido, não confirmação com aviso.
 - **Consequências:** Não mudam a URL, o nome, o conteúdo do arquivo nem o caminho devolvido pelo export. Downloads já abertos continuam lendo a geração que abriram; leituras concorrentes com a remoção da geração anterior repetem a abertura se necessário. O CLI de condense chamado diretamente mantém as saídas originais.
 
 ## export-gate

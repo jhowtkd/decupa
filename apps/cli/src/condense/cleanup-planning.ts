@@ -15,9 +15,9 @@ import { initialKeepList, readKeepList } from "../app/session.ts";
 import { expandKeepList } from "../app/keeplist.js";
 import type { CondenseTranscript } from "./prepare.ts";
 import { ambiguousItems, cleanupFillers, emptyDecisions, fillerPatch, selectedFillers, validateSavedFillers, type FillerCatalog } from "./fillers.ts";
-import { CleanupPlanQueue, persistFillerSession, recoverFillerSession } from "./filler-session.ts";
+import { CleanupPlanQueue, recoverFillerSession, stageFillerSession, type CleanupState } from "./filler-session.ts";
 import { cleanupFillerNotes } from "./filler-notes.ts";
-import { stageCleanupArtifacts } from "./cleanup-artifacts.ts";
+import { cleanupSessionDir, readCleanupGeneration, stageCleanupArtifacts } from "./cleanup-artifacts.ts";
 
 const json = async (path: string): Promise<unknown> => JSON.parse(await readFile(path, "utf8"));
 const optional = async (path: string): Promise<unknown> => json(path).catch(error => {
@@ -66,7 +66,6 @@ export function createCleanupPlanning(opts: { job: PipelineJob; exec: Executor; 
     } catch { warn("notes", "configuração de decisão inválida: notas de cacoetes indisponíveis"); }
   };
   const load = (): Promise<void> => loaded ??= (async () => {
-    await recoverFillerSession(job.workDir);
     const rawIndex = await json(indexPath(job)) as { units: { id: string }[]; transcript_sha256?: string };
     if (!Array.isArray(rawIndex?.units)) throw Error("índice sem unidades para planejar");
     if (!rawIndex.units.length) initialKeepList(null, []);
@@ -79,9 +78,14 @@ export function createCleanupPlanning(opts: { job: PipelineJob; exec: Executor; 
     };
     try { catalog = cleanupFillers(rawIndex, rawTranscript === null ? null : JSON.parse(rawTranscript) as CondenseTranscript, hash); }
     catch { unavailable("índice ou transcrição inválidos: cacoetes por palavra indisponíveis"); }
-    let savedRaw: unknown;
-    try { savedRaw = await optional(join(job.workDir, "fillers.json")); }
-    catch (error) { if (!(error instanceof SyntaxError)) throw error; catalog.warnings.push("decisões de cacoetes inválidas descartadas"); }
+    const { keepList, savedRaw } = await readCleanupGeneration(job.workDir, async generation => {
+      const dir = await cleanupSessionDir(job.workDir, generation);
+      if (dir === job.workDir) await recoverFillerSession(dir);
+      let savedRaw: unknown;
+      try { savedRaw = await optional(join(dir, "fillers.json")); }
+      catch (error) { if (!(error instanceof SyntaxError)) throw error; catalog.warnings.push("decisões de cacoetes inválidas descartadas"); }
+      return { keepList: await readKeepList(dir), savedRaw };
+    });
     const capable = await engineSupportsFillerSpans(opts.env.VE_PLUGIN_ROOT ?? DEFAULT_ENGINE);
     let decision: Awaited<ReturnType<typeof noteContext>> | undefined;
     try {
@@ -96,43 +100,46 @@ export function createCleanupPlanning(opts: { job: PipelineJob; exec: Executor; 
         publish: result => store.setFillerNotes(job.id, result), warn: message => warn("notes", message),
         pending: value => store.setFillerNotesPending(job.id, value) });
     }
-    queue = new CleanupPlanQueue({ generation: 0,
-      keepList: initialKeepList(await readKeepList(job.workDir), rawIndex.units.map(u => u.id)), fillers: saved.decisions }, async (state, current) => {
-      let artifacts: Awaited<ReturnType<typeof stageCleanupArtifacts>> | undefined;
+    const initial: CleanupState = { generation: 0,
+      keepList: initialKeepList(keepList, rawIndex.units.map(u => u.id)), fillers: saved.decisions };
+    queue = new CleanupPlanQueue(initial, async (state, current, markPublished) => {
       try {
         signal.throwIfAborted();
         store.setStage(job.id, "planning");
         const ids = new Set(expandKeepList(state.keepList));
-        artifacts = await stageCleanupArtifacts(job.workDir);
-        const outputDir = artifacts.dir;
-        await runPlan(job, state.keepList, { run: call => opts.exec.run({
-          ...call, env: { ...call.env, DECUPA_CONDENSE_PLAN_OUT: outputDir },
-        }) }, opts.tracer, {
-          generation: state.generation, supported, engine: opts.env.VE_PLUGIN_ROOT ?? DEFAULT_ENGINE, spans: selectedFillers(catalog, state.fillers, ids),
-        });
-        signal.throwIfAborted();
-        await access(join(outputDir, "condensed_transcript.json")).catch(error => {
-          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-          throw Error("o motor não gerou a transcrição remapeada. Confira o motor com node scripts/setup.mjs --engine-only.");
-        });
-        const review = buildReview(await json(join(outputDir, "condense_plan.json")), rawIndex, await opts.visual(), await opts.flags(), {
-          generation: state.generation, catalog, decisions: state.fillers, supported,
-        });
-        if (!current()) return;
-        await artifacts.prepare();
-        signal.throwIfAborted();
-        if (!current()) return;
-        artifacts.publish();
-        store.setReview(job.id, review, state.keepList);
+        const artifacts = await stageCleanupArtifacts(job.workDir);
         try {
-          await persistFillerSession(job.workDir, state, catalog.transcriptSha256, undefined, { preserveFillers: Boolean(catalog.legacyReason) });
-          warn("persistence", "");
-        } catch {
-          warn("persistence", "não consegui gravar a sessão; ela não será retomada com esta mudança");
+          const outputDir = artifacts.dir;
+          await runPlan(job, state.keepList, { run: call => opts.exec.run({
+            ...call, env: { ...call.env, DECUPA_CONDENSE_PLAN_OUT: outputDir },
+          }) }, opts.tracer, {
+            generation: state.generation, supported, engine: opts.env.VE_PLUGIN_ROOT ?? DEFAULT_ENGINE, spans: selectedFillers(catalog, state.fillers, ids),
+          });
+          signal.throwIfAborted();
+          await access(join(outputDir, "condensed_transcript.json")).catch(error => {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+            throw Error("o motor não gerou a transcrição remapeada. Confira o motor com node scripts/setup.mjs --engine-only.");
+          });
+          const review = buildReview(await json(join(outputDir, "condense_plan.json")), rawIndex, await opts.visual(), await opts.flags(), {
+            generation: state.generation, catalog, decisions: state.fillers, supported,
+          });
+          if (!current()) return;
+          const preserveFrom = catalog.legacyReason
+            ? await readCleanupGeneration(job.workDir, generation => cleanupSessionDir(job.workDir, generation))
+            : undefined;
+          await stageFillerSession(artifacts.sessionDir, state, catalog.transcriptSha256, preserveFrom);
+          await artifacts.prepare();
+          signal.throwIfAborted();
+          if (!current()) return;
+          artifacts.publish();
+          markPublished();
+          store.setReview(job.id, review, state.keepList);
+          warn("plan", "");
+          noteIds = ids;
+          await refreshNotes();
+        } finally {
+          await artifacts.close();
         }
-        warn("plan", "");
-        noteIds = ids;
-        await refreshNotes();
       } catch (error) {
         if (current()) {
           if (store.get(job.id)?.review) {
@@ -141,8 +148,6 @@ export function createCleanupPlanning(opts: { job: PipelineJob; exec: Executor; 
           } else store.fail(job.id, error instanceof Error ? error.message : String(error));
         }
         throw error;
-      } finally {
-        await artifacts?.close();
       }
     });
   })().catch(error => { loaded = null; throw error; });
