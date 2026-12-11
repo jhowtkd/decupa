@@ -1,20 +1,22 @@
-import { copyFile, mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it, vi } from "vitest";
 import { FIXTURES } from "../../../../../tests/fixtures/global-setup.ts";
 import { referenceForAssembly } from "../../../../../tests/fixtures/timeline-reference.ts";
 import { hashFile } from "@decupa/media";
-import { exportApproved } from "./export.ts";
+import { exportApproved, exportApprovedWithOtioPaths } from "./export.ts";
 import { fixtureAssembly } from "./fixture.ts";
+import { packageValid } from "./package.ts";
 import { createProject, loadProject } from "./store.ts";
 import { subtitleRecord } from "./subtitles.ts";
 import type { Project } from "./types.ts";
 
 let failNextCopy = false;
+let injectManifestLink = false;
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   return {
@@ -26,6 +28,14 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       }
       return actual.copyFile(...args);
     }) as typeof actual.copyFile,
+    link: (async (source, target) => {
+      await actual.link(source, target);
+      if (injectManifestLink) {
+        injectManifestLink = false;
+        const manifest = join(dirname(String(target)), "package-manifest.json");
+        if (target !== manifest) await actual.link(source, manifest);
+      }
+    }) as typeof actual.link,
   };
 });
 
@@ -196,6 +206,51 @@ it("desambigua duas mídias homônimas no diretório do OTIO", async () => {
   ]));
   expect(await hashFile(join(dest, "take.mp4"))).toBe(project.assembly.sources[0]!.sha256);
   expect(await hashFile(join(dest, "1-1-TAKE.mp4"))).toBe(project.assembly.sources[1]!.sha256);
+});
+
+it.each([
+  { name: "package-manifest.json", injectCollision: false },
+  { name: "portable", injectCollision: false },
+  { name: "package-manifest.json", injectCollision: true },
+])("preserva o original do acervo com nome $name (colisão em staging: $injectCollision)", async ({ name, injectCollision }) => {
+  const dir = await mkdtemp(join(tmpdir(), "assembly-export-"));
+  try {
+    const project = await projectWithMedia(dir, 14);
+    const source = project.assembly.sources[0]!;
+    const originalHash = source.sha256;
+    await mkdir(join(dir, "pool"));
+    const original = join(dir, "pool", originalHash);
+    await rename(source.path, original);
+    source.path = original;
+    source.name = name;
+    project.previewArtifact!.assemblySha256 = createHash("sha256")
+      .update(JSON.stringify(project.assembly)).digest("hex");
+    await createProject(dir, project);
+
+    injectManifestLink = injectCollision;
+    const exporting = exportApprovedWithOtioPaths(project, dir);
+    try {
+      if (injectCollision) {
+        await expect(exporting).rejects.toMatchObject({ code: "EEXIST" });
+        await expect(stat(join(dir, "exports", "14"))).rejects.toMatchObject({ code: "ENOENT" });
+      } else {
+        const { dest, sourcePaths } = await exporting;
+        const alias = join(dest, `0-1-${name}`);
+        expect(sourcePaths[source.id]).toBe(alias);
+        const doc = JSON.parse(await readFile(join(dest, "timeline.otio"), "utf8"));
+        expect(doc.tracks.children[0].children[0].media_reference.target_url).toBe(alias);
+        expect(await hashFile(alias)).toBe(originalHash);
+        const { dev, ino } = await stat(original);
+        expect(await stat(alias)).toMatchObject({ dev, ino });
+        expect(await packageValid(dest, { verifyHashes: true })).toBe(true);
+      }
+    } finally {
+      expect.soft(await hashFile(original)).toBe(originalHash);
+    }
+  } finally {
+    injectManifestLink = false;
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 it("copia exatamente o mp4 assistido sem renderizar", async () => {

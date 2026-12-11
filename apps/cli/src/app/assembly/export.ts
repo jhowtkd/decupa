@@ -283,7 +283,7 @@ async function exportApprovedOperation(project: Project, dir: string): Promise<{
     const usedExportNames = new Set([
       "timeline.otio", "reference.mp4", "manifest.json", "handoff.json",
       "handoff.md", "importar-no-resolve.txt", "verificacao.json",
-      "legendas.vtt", "legendas.srt",
+      "legendas.vtt", "legendas.srt", "package-manifest.json", "portable",
     ]);
     for (const [index, source] of snapshot.sources.entries()) {
       const resolved = await realpath(source.path);
