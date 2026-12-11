@@ -137,17 +137,27 @@ it("depois de desfazer Preparar (pronta, sem cenas) o botão volta a Montar e ch
 
 it("preparação pronta com cenas segue Revisar prévia e navega sem chamar o prepare", async () => {
   const { state, api, document } = montar();
-  state.set("project", {
+  const project = {
     ...projeto(1, 2),
     preparation: { status: "ready", sources: { a: {} } },
     assembly: {
       ...projeto(1, 2).assembly,
       tracks: [{ id: "v", clips: [{ id: "c1" }] }],
     },
-  });
+  };
+  state.set("project", project);
+  const dispatch = vi.spyOn(domWindow(), "dispatchEvent");
   const button = document.getElementById("prepare");
   expect(button?.dataset.action).toBe("revisar");
   button?.click();
-  await Promise.resolve();
-  expect(api.call.mock.calls.map((call) => call[0])).not.toContain("/project/prepare");
+  expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "decupa:set-stage", detail: "revisao" }));
+  await new Promise(resolve => setImmediate(resolve));
+  expect(api.call.mock.calls.map((call) => call[0])).not.toContain("project/prepare");
+
+  state.set("project", { ...project, finalApprovedRevision: project.revision });
+  expect(button?.dataset.action).toBe("entregar");
+  button?.click();
+  expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "decupa:set-stage", detail: "entrega" }));
+  await new Promise(resolve => setImmediate(resolve));
+  expect(api.call.mock.calls.map((call) => call[0])).not.toContain("project/prepare");
 });

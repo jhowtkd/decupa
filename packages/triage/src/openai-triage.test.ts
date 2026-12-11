@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -195,14 +195,20 @@ describe("orçamento de tokens", () => {
 });
 
 describe("OpenAiTriageModel", () => {
-  it("manda fotogramas como imagens, nunca o vídeo, e o texto com as unidades; chave só no cabeçalho", async () => {
+  function capturarPedidos(resposta?: string) {
     const calls: Array<{ url: string; headers: Record<string, string>; body: Record<string, any> }> = [];
     const fetchImpl = (async (url: string, init: RequestInit) => {
       calls.push({ url, headers: init.headers as Record<string, string>, body: JSON.parse(String(init.body)) });
-      return ok();
+      return ok(resposta);
     }) as typeof fetch;
+    return { calls, fetchImpl };
+  }
+
+  it("manda fotogramas como imagens, nunca o vídeo, e o texto com as unidades; chave só no cabeçalho", async () => {
+    const { calls, fetchImpl } = capturarPedidos();
     const model = new OpenAiTriageModel({ apiKey: KEY, fetchImpl, extractFrames: fakeFrames });
     await expect(model.structure({ unitsBlock: "u001 oi", videoPath: "/x/proxy.mp4" })).resolves.toEqual([]);
+    expect(calls).toHaveLength(1);
     const call = calls[0]!;
     expect(call.url).toBe("https://api.openai.com/v1/chat/completions");
     expect(call.headers.Authorization).toBe(`Bearer ${KEY}`);
@@ -210,11 +216,35 @@ describe("OpenAiTriageModel", () => {
     expect(call.body.reasoning_effort).toBe("none");
     expect(call.body.store).toBe(false);
     const content = call.body.messages[0].content as Array<{ type: string; text?: string }>;
-    expect(content.filter(p => p.type === "image_url")).toHaveLength(3);
-    expect(content.some(p => p.type === "video_url")).toBe(false);
+    expect(call.body.messages).toHaveLength(1);
+    expect(content).toEqual([
+      ...frames().dataUrls.map(url => ({ type: "image_url", image_url: expect.objectContaining({ url }) })),
+      { type: "text", text: expect.any(String) },
+    ]);
     expect(content.at(-1)!.text).toContain("u001 oi");
     expect(content.at(-1)!.text).toContain("3 fotogramas");
     expect(JSON.stringify(call.body)).not.toContain(KEY);
+  });
+
+  it("inspect manda apenas o fotograma JPEG e o texto da unidade", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "decupa-inspect-"));
+    try {
+      const frame = join(dir, "quadro.jpg");
+      await promisify(execFile)("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=size=16x16", "-frames:v", "1", frame]);
+      const url = `data:image/jpeg;base64,${(await readFile(frame)).toString("base64")}`;
+      const verdict = { unitId: "u020", decision: "drop", note: "olhou para o lado" };
+      const { calls, fetchImpl } = capturarPedidos(JSON.stringify(verdict));
+      const model = new OpenAiTriageModel({ apiKey: KEY, fetchImpl });
+      await expect(model.inspect({ unitId: verdict.unitId, frames: [frame] })).resolves.toEqual(verdict);
+
+      expect(calls).toHaveLength(1);
+      const messages = calls[0]!.body.messages;
+      expect(messages).toHaveLength(1);
+      expect(messages[0].content).toEqual([
+        { type: "image_url", image_url: expect.objectContaining({ url }) },
+        { type: "text", text: expect.stringContaining("unidade: u020") },
+      ]);
+    } finally { await rm(dir, { recursive: true, force: true }); }
   });
 
   it("com um único fotograma (trecho curto) o aviso ao modelo não fala em intervalo", async () => {

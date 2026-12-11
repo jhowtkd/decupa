@@ -1,4 +1,4 @@
-import { access, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -63,6 +63,21 @@ it("nunca deleta revisão atual nem entrega", async () => {
   expect(await existe(join(dir, "rev-5"))).toBe(true);
   expect(await existe(join(dir, "rev-2"))).toBe(true);
   expect(await existe(join(dir, "rev-1"))).toBe(false);
+});
+
+it("a poda padrão preserva as três recentes e cada referência antiga registrada", async () => {
+  const dir = await fixture({ revisoes: [1, 2, 3, 4, 5, 6, 7, 8, 9], atual: 9, exportadas: [1] });
+  const arquivo = join(dir, "project.json");
+  const projeto = JSON.parse(await readFile(arquivo, "utf8"));
+  await writeFile(arquivo, JSON.stringify({
+    ...projeto, previewRevision: 2, finalApprovedRevision: 3, previewArtifact: { revision: 4 },
+  }));
+
+  await pruneProject(dir);
+
+  const mantidas = ["rev-1", "rev-2", "rev-3", "rev-4", "rev-7", "rev-8", "rev-9"];
+  expect((await readdir(dir)).filter(nome => nome.startsWith("rev-")).sort()).toEqual(mantidas);
+  expect((await readdir(join(dir, "history"))).sort()).toEqual(mantidas.map(nome => `${nome}.json`));
 });
 
 it("ignora nomes fora do padrão", async () => {

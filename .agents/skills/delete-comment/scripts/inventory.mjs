@@ -23,9 +23,12 @@ const units = [];
 for (const comment of comments) {
   if (!sources.has(comment.file)) sources.set(comment.file, fs.readFileSync(comment.file));
   const source = sources.get(comment.file);
-  const text = source.subarray(comment.offset, comment.offset + comment.length).toString();
+  const end = comment.offset + comment.length;
+  const text = source.subarray(comment.offset, end).toString();
   const lineStart = comment.offset === 0 ? 0 : source.lastIndexOf(10, comment.offset - 1) + 1;
-  const ownLine = source.subarray(lineStart, comment.offset).toString().trim() === "";
+  const newline = source.indexOf(10, end);
+  const ownLine = source.subarray(lineStart, comment.offset).toString().trim() === ""
+    && source.subarray(end, newline < 0 ? source.length : newline).toString().trim() === "";
   const endLine = comment.line + text.split("\n").length - 1;
   const previous = units.at(-1);
   if (previous && previous.file === comment.file && ownLine && previous.ownLine && text.startsWith("//") && previous.text.startsWith("//") && comment.line === previous.endLine + 1) {
