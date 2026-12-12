@@ -78,9 +78,9 @@ MEDIA = {'.mp4', '.mov', '.m4v', '.mkv', '.mxf', '.avi', '.wav', '.mp3', '.m4a'}
 AUDIO = {'.wav', '.mp3', '.m4a'}
 LOG_MEDIA_PATH = re.compile(
     r'(?<=ffprobe falhou em )(?s:.+?)(?=\.?\Z)|'
-    r"""(?<![\w/\\])(?:file://)?(?=[a-z]:[/\\]|[/\\]|[\w.%~+-]+[/\\])[^"'<>\r\n]*?"""
+    r"""(?<![\w/\\])(?:file://)?(?=[a-z]:[/\\]|[/\\]|[\w.%~+-]+[/\\])(?:(?!; )[^"<>\r\n])*?"""
     + r'(?:(?<![\w.])\.tmp[/\\][\w-]+[/\\]data|(?<!\w)pool[/\\][0-9a-f]{64}|'
-    + '|'.join(map(re.escape, sorted(MEDIA))) + r')\b', re.IGNORECASE)
+    + '|'.join(map(re.escape, sorted(MEDIA))) + r')\b(?![/\\])', re.IGNORECASE)
 # Qual mídia do servidor corresponde a cada original já enviado em versão leve (sha256 do original -> id).
 SENT = CONFIG.parent / 'enviados.json'
 
