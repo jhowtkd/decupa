@@ -76,6 +76,10 @@ STAGE_LABELS = ('preparando os vídeos', 'ouvindo as falas', 'olhando as imagens
 # shortcut: só extensões que o ffmpeg do servidor lê com certeza; ampliar quando alguém precisar de outra.
 MEDIA = {'.mp4', '.mov', '.m4v', '.mkv', '.mxf', '.avi', '.wav', '.mp3', '.m4a'}
 AUDIO = {'.wav', '.mp3', '.m4a'}
+LOG_MISSING_POOL_PATH = re.compile(
+    r'(mídia ausente: fonte \S+ em )(?:(?!\): mídia ausente: fonte \S+ em ).)*?'
+    r'[/\\]pool[/\\][0-9a-f]{64}(?=; (?:\S+ \([^\r\n]*?\): |retome ou exclua a fonte para prosseguir)|\.?\Z)',
+    re.IGNORECASE | re.DOTALL)
 LOG_MEDIA_PATH = re.compile(
     r'(?<=ffprobe falhou em )(?s:.+?)(?=\.?\Z)|'
     r"""(?<![\w/\\])(?:file://)?(?=[a-z]:[/\\]|[/\\]|[\w.%~+-]+[/\\])(?:(?!; )[^"<>\r\n])*?"""
@@ -761,6 +765,7 @@ class Desk:
             return re.sub(pattern, '[oculto]', value) if pattern else value
 
         if error is not None:
+            error = LOG_MISSING_POOL_PATH.sub(r'\1[oculto]', error)
             error = clean(error)
             response = re.match(r'O Decupa respondeu \d+ em /\S+?(?=: |$)', error)
             prefix = response[0] if response else ''
