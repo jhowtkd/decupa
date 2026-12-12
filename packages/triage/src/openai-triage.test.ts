@@ -210,8 +210,11 @@ describe("OpenAiTriageModel", () => {
     expect(call.body.reasoning_effort).toBe("none");
     expect(call.body.store).toBe(false);
     const content = call.body.messages[0].content as Array<{ type: string; text?: string }>;
-    expect(content.filter(p => p.type === "image_url")).toHaveLength(3);
-    expect(content.some(p => p.type === "video_url")).toBe(false);
+    expect(call.body.messages).toHaveLength(1);
+    expect(content).toEqual([
+      ...frames().dataUrls.map(url => ({ type: "image_url", image_url: expect.objectContaining({ url }) })),
+      { type: "text", text: expect.any(String) },
+    ]);
     expect(content.at(-1)!.text).toContain("u001 oi");
     expect(content.at(-1)!.text).toContain("3 fotogramas");
     expect(JSON.stringify(call.body)).not.toContain(KEY);

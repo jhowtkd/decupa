@@ -38,7 +38,7 @@ Caminhos absolutos e com espaços funcionam — os scripts não passam por shell
 - ZIP completo do Decupa, incluindo `scripts/engine/`, ou acesso ao repositório `jhowtkd/decupa`. O motor já está incluído; não exige conta/token GitHub para o motor.
 - Pasta de instalação e pasta separada para projetos.
 - Um vídeo curto de fala PT-BR autorizado para validação local.
-- Provedor de IA: o Decupa usa só OpenAI e Jev. Na máquina do funcionário, defina `DECUPA_COMPANY_OPENAI_API_KEY` **antes** do setup — o formulário é pulado. Sem isso, a primeira abertura pede a chave da OpenAI no app. Nunca envie a chave no prompt.
+- Nenhuma chave é necessária para abrir o editor local. Para provisionar uma máquina de funcionário antes do setup, siga a seção 7; nunca envie a chave no prompt.
 - Internet para baixar dependências e modelos. Transcrição local usa CPU por padrão; GPU não é requisito do código atual. Não há mínimo de RAM/disco homologado: medir no computador antes de prometer desempenho.
 
 O agente deve instalar os pré-requisitos ausentes antes de executar o setup, conforme o prompt. Pré-requisitos de sistema — o script confere todos e **não instala nenhum deles** (sem ferramentas globais, sem administrador):
@@ -46,7 +46,7 @@ O agente deve instalar os pré-requisitos ausentes antes de executar o setup, co
 | Ferramenta | Versão/observação | Instalação oficial |
 |---|---|---|
 | Git | versão recente (aceite conferido com 2.54) | https://git-scm.com/ |
-| Node.js **com npm** | >= 22.6 (referência de CI: 22.x) | https://nodejs.org/ |
+| Node.js **com npm** | versão compatível com `engines.node` no [package.json](../../package.json) | https://nodejs.org/ |
 | uv | recente (aceite conferido com 0.11.6) | https://docs.astral.sh/uv/ |
 | FFmpeg e ffprobe | com encoders `libx264` e `aac` — o setup confere `ffmpeg -encoders` | https://ffmpeg.org/ |
 
@@ -108,7 +108,7 @@ Se encontrar um bloqueio de plataforma, registre o erro concreto e peça a decis
 
 ## 7. Provedor: chave da empresa no ambiente (funcionários)
 
-O Decupa fala com dois serviços de IA e só: **OpenAI** (análise de texto, análise de imagem e Montagem, com uma chave só) e **Jev (TypeSafe)**. Não há mais Z.ai, Gemini, MiniMax nem endpoint próprio. Um terceiro serviço é opcional e fica desligado até você autorizar: a **ElevenLabs**, que isola a voz para guiar os cortes ([Voz isolada](#voz-isolada-elevenlabs)).
+O Decupa usa **OpenAI** para análise de texto, imagem e Montagem e **Jev (TypeSafe)** para decisões de edição. O isolamento de voz pela **ElevenLabs** é opcional e fica desligado até você autorizar ([Voz isolada](#voz-isolada-elevenlabs)).
 
 Não cole a chave no chat, no Git, nem no prompt de um agente. Ela entra só no ambiente da máquina.
 
@@ -187,14 +187,24 @@ Até corrigir e testar o transporte, use o terminal do agente. Se avaliar um hos
 
 ## 9. Aceite por computador
 
-1. Registre sistema, arquitetura, commit e versões (Node/uv/FFmpeg/Python). Execute `node scripts/setup.mjs` — aguarde `doctor --local` e o carregamento dos modelos de fala/visão; explique cada erro. Rode também `pnpm typecheck`.
+1. Registre sistema, arquitetura, commit e versões (Node/uv/FFmpeg/Python). Execute `node scripts/setup.mjs` — aguarde `doctor --local` e o carregamento dos modelos de fala/visão; explique cada erro.
 2. Abra uma montagem vazia: `node scripts/start.mjs --project "<pasta nova>"`. Confira resposta HTTP (GET `/` e `/project` na montagem), interface visível, encerre com Ctrl+C, verifique a porta fechada e reabra o projeto.
 3. Com um vídeo curto autorizado, teste transcrição PT-BR local (`--input`), timestamps dentro da duração medida da mídia, prévia e exportação MP4. Registre downloads e duração; uma tela aberta não comprova esse fluxo.
 4. Prova sintética de render/OTIO: `node --experimental-strip-types scripts/assembly-proof.ts` com `DECUPA_ENGINE_PYTHON=<clone>/work/engine-venv/bin/python`; confira o MP4 com ffprobe (streams e decodificação sem erro).
 5. Se DaVinci fizer parte da entrega, importe OTIO manualmente em projeto de teste e confira mídia online, FPS, duração e cortes. Mídia precisa continuar acessível nos caminhos exportados. Não execute `davinci-proof.py` automaticamente: ele pode carregar e excluir um projeto existente chamado `Decupa-QA-Proof`.
-6. A suíte básica é portátil (fixtures gerados pelo FFmpeg/lavfi, sem `say`): `pnpm test` sem chaves reais de provedores. O gold do motor se pula sozinho quando o motor não está clonado. O CI (só Linux) roda remotamente após push autorizado; resultado local não é CI aprovado.
+6. Rode os [checks com o pnpm local](#pnpm-local) sem chaves reais de provedores. A suíte básica é portátil (fixtures gerados pelo FFmpeg/lavfi, sem `say`); o gold do motor se pula sozinho quando o motor não está clonado. O CI (só Linux) roda remotamente após push autorizado; resultado local não é CI aprovado.
 
 O doctor não comprova downloads de modelos, render nem importação no Resolve.
+
+### pnpm local
+
+Depois que o setup instalar o pnpm e as dependências JS, rode na raiz do clone. Alguns testes chamam `pnpm` por nome: a primeira linha disponibiliza o binário local só neste terminal. No PowerShell, use `$env:Path = "$PWD\work\setup-tools\node_modules\.bin;$env:Path"` no lugar do `export`; os dois comandos Node são os mesmos.
+
+```bash
+export PATH="$PWD/work/setup-tools/node_modules/.bin:$PATH"
+node work/setup-tools/node_modules/pnpm/bin/pnpm.cjs typecheck
+node work/setup-tools/node_modules/pnpm/bin/pnpm.cjs test
+```
 
 ## 10. Uso e manutenção
 

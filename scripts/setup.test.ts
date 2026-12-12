@@ -1,5 +1,5 @@
-import { execFileSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, realpath, symlink, unlink, writeFile } from "node:fs/promises";
+import { execFileSync, execSync } from "node:child_process";
+import { copyFile, cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -246,4 +246,39 @@ it("o lock do motor é nome==versão, com headless e sem opencv de GUI", async (
     expect(lines.some((line) => line.startsWith(`${name}==`)), name).toBe(true);
   }
   expect(lines.some((line) => line.startsWith("opencv-python=="))).toBe(false);
+});
+
+it("executa os dois checks do guia partindo do prompt, sem pnpm no PATH", async () => {
+  const prompt = await readFile("docs/setup/PROMPT-AGENTE.md", "utf8");
+  const guiaPath = "docs/setup/GUIA.md";
+  expect(prompt.match(/```text\n([\s\S]*?)```/)?.[1]).toContain(`${guiaPath}#pnpm-local`);
+  const guia = await readFile(guiaPath, "utf8");
+  const secao = guia.split(/^#{1,6} pnpm local\s*$/im)[1]?.split(/\n#/)[0];
+  const bloco = secao?.match(/```bash\n([\s\S]*?)```/);
+  expect(bloco, "comandos locais de verificação").toBeTruthy();
+  const root = await mkdtemp(join(tmpdir(), "decupa pnpm local "));
+  try {
+    const { packageManager } = JSON.parse(await readFile("package.json", "utf8"));
+    await writeFile(join(root, "package.json"), JSON.stringify({ packageManager, scripts: {
+      localizar: "node -p process.env.npm_execpath", typecheck: "echo ok > typecheck.ok",
+      test: "pnpm run interno", interno: "echo ok > test.ok",
+    } }));
+    const bin = process.env.npm_execpath ?? execSync("pnpm --silent run localizar", { cwd: root, encoding: "utf8" }).trim();
+    const { findNpmCli } = await import("./setup.mjs");
+    execFileSync(process.execPath, [(await findNpmCli())!, "install", "--offline", "--ignore-scripts",
+      "--no-audit", "--no-fund", "--no-package-lock", "--prefix", "work/setup-tools", dirname(dirname(await realpath(bin)))], { cwd: root });
+    const windows = process.platform === "win32";
+    if (windows) await copyFile(process.execPath, join(root, "node.exe"));
+    else await symlink(process.execPath, join(root, "node"));
+    const shell = windows ? join(process.env.SystemRoot!, "System32/WindowsPowerShell/v1.0/powershell.exe") : "/bin/sh";
+    const comandos = bloco![1]!.trim();
+    const ps = secao?.match(/`(\$env:Path = [^`]+)`/)?.[1];
+    if (windows) expect(ps).toBeTruthy();
+    const args = windows ? ["-NoProfile", "-NonInteractive", "-Command", comandos.replace(/^export .+$/m, () => ps!)] : ["-ec", comandos];
+    execFileSync(shell, args, { cwd: root, env: { PATH: root, HOME: root, SystemRoot: process.env.SystemRoot,
+      ComSpec: process.env.ComSpec, npm_config_script_shell: windows ? process.env.ComSpec : "/bin/sh" } });
+    for (const nome of ["typecheck", "test"]) expect((await readFile(join(root, `${nome}.ok`), "utf8")).trim()).toBe("ok");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

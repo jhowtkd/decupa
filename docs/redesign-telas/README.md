@@ -58,7 +58,7 @@ node work/ui-screens/serve.ts   # limpar 7791 · montar 7792 · marcar 7793
 
 ## Notas do comportamento atual (relevantes para o redesign)
 
-- **Entrega da montagem é duplamente travada**: a UI só habilita "Aprovar prévia assistida" depois de assistir a prévia até o fim, e o servidor recusa export sem aprovação (`exportApproved`).
+- **Entrega da montagem:** o servidor exige aprovação da revisão. O fluxo atual de aprovação está no [ADR 0002.39](../adr/0002-editor-da-montagem.md#000239-aprovação-exige-prévia-atual-não-prévia-assistida-até-o-fim).
 - **Exportar no limpar sempre replanifica** antes de gerar EDL/MP4/SRT/TXT.
 - **Marcar nunca mostra transcrição nem predição** — medição às cegas, para não invalidar a medida-ouro do alinhador.
 - A faixa de sequência do editor virou timeline com régua e playhead (task 7 do redesign; ver print [03-montar-editor.png](depois/03-montar-editor.png)).

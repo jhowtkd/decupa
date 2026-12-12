@@ -9,21 +9,18 @@ Você só liga o app e mostra a URL. Preparação e edição ficam no navegador.
 
 ## Se o MCP não estiver configurado
 
-Peça para copiar `docs/skills/decupa/mcp.json.example` para a config MCP do host (Claude Code / Codex / opencode). O comando é `pnpm decupa mcp` na raiz deste repo. Sem o MCP, rode o equivalente no shell:
+Para abrir uma montagem vazia com as dependências JS já instaladas, rode na raiz do clone (troque `../projeto-decupa` pela pasta do projeto):
 
 ```bash
-pnpm decupa doctor
-pnpm decupa montar --project <pasta-absoluta>
-# ou
-pnpm decupa limpar --input <vídeo-absoluto>
+node --experimental-strip-types apps/cli/src/index.ts montar --project ../projeto-decupa --port 0
 ```
 
-Imprima a URL `http://127.0.0.1:<porta>` que o CLI mostrar. **Não** dependa de `open` no navegador — o contrato é a URL.
+O editor básico abre sem os ambientes Python. Para transcrever ou renderizar, siga a [instalação completa e o launcher](../../setup/GUIA.md#1-instalar-e-abrir-dois-comandos). Entregue a URL local mostrada pelo CLI, mesmo que o navegador não abra. Se a pessoa quiser integrar o MCP, use o [exemplo de registro](mcp.json.example) e confira a [compatibilidade com o host](../../setup/GUIA.md#8-mcp-opcional-e-com-bloqueio-conhecido).
 
 ## Com o MCP
 
-1. `doctor` — se houver ERR, mostre o `fix` e pare.
-2. Se faltar chave de análise e a pessoa quiser triagem/proposta: `configure_provider` com `openaiApiKey` (e, se a pessoa usar o Jev, `typesafeApiKey`); o Decupa só usa OpenAI e Jev. A chave não deve aparecer na conversa depois.
+1. Rode `doctor`. Se faltar um requisito local, mostre o `fix` e pare. A ausência de credencial remota, por si só, não impede abrir o editor.
+2. Se a pessoa quiser triagem/proposta e faltar a chave, use `configure_provider` por um meio local seguro ou oriente o cadastro em Configurações. Não peça nem exiba chaves no chat.
 3. `start` com `mode: montar` + `project`, ou `mode: limpar` + `input`.
 4. Mostre `url` na resposta. Não chame ferramenta de browser para abrir a página, a menos que a pessoa peça.
 5. `stop` quando a pessoa encerrar.
