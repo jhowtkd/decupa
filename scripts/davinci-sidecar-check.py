@@ -393,8 +393,7 @@ class Checks(unittest.TestCase):
         self.assertEqual(self.preparation_log(output, desk, media)[-1],
                          '"Vinocrático": erro na preparação: Falha no acesso: {"senha": "[oculto]"}')
 
-    def test_preparation_logs_missing_media_without_pool_path(self):
-        path = '/srv/Mídias privadas/pool/' + 'a1' * 32
+    def assert_missing_media_log(self, path):
         prefix = 'análise necessária pendente nas fontes: a (a.mp4): mídia ausente: fonte a em '
         suffix = '; retome ou exclua a fonte para prosseguir'
         desk, media = self.preparation_desk({'status': 'interrupted', 'error': prefix + path + suffix})
@@ -404,6 +403,24 @@ class Checks(unittest.TestCase):
             desk.start([0]); self.settle()
         self.assertEqual(self.preparation_log(output, desk, media)[-1],
                          f'"Vinocrático": erro na preparação: {prefix}[oculto]{suffix}')
+        parts = PureWindowsPath(path).parts if '\\' in path else Path(path).parts
+        for part in parts[1:] if path.startswith('/') else parts:
+            self.assertNotIn(part, output.getvalue())
+
+    def test_preparation_logs_missing_media_without_pool_path(self):
+        self.assert_missing_media_log('/srv/Mídias privadas/pool/' + 'a1' * 32)
+
+    def test_preparation_logs_missing_media_without_pool_path_with_apostrophe(self):
+        self.assert_missing_media_log("/srv/Mídias d'Ana/pool/" + 'a1' * 32)
+
+    def test_preparation_logs_missing_media_without_pool_path_with_media_extension_in_folder(self):
+        self.assert_missing_media_log('/srv/Backups.mp4/pool/' + 'a1' * 32)
+
+    def test_preparation_logs_missing_media_without_windows_path_with_apostrophe(self):
+        self.assert_missing_media_log(r"D:\Mídias d'Ana\Cópias.mov\original.mxf")
+
+    def test_preparation_logs_missing_media_without_tmp_path_with_apostrophe(self):
+        self.assert_missing_media_log("/srv/Mídias d'Ana/.tmp/00000000-0000-4000-8000-000000000001/data")
 
     def test_preparation_logs_upload_422_without_server_path(self):
         upload_id = '00000000-0000-4000-8000-000000000001'
