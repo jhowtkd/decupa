@@ -410,6 +410,21 @@ class Checks(unittest.TestCase):
     def test_preparation_logs_missing_media_without_pool_path(self):
         self.assert_missing_media_log('/srv/Mídias privadas/pool/' + 'a1' * 32)
 
+    def test_preparation_logs_two_missing_sources_without_pool_paths(self):
+        first = 'análise necessária pendente nas fontes: a (a.mp4): mídia ausente: fonte a em '
+        second = '; b (b.mp4): mídia ausente: fonte b em '
+        suffix = '; retome ou exclua a fonte para prosseguir'
+        path_a = '/srv/Cliente Alfa; Evento 2026/pool/' + 'a1' * 32
+        path_b = '/srv/Backups.mp4 (Cliente Alfa)/pool/' + 'b2' * 32
+        error = first + path_a + second + path_b + suffix
+        desk, media = self.preparation_desk({'status': 'interrupted', 'error': error})
+        output = io.StringIO()
+        with redirect_stdout(output), patch.object(s, 'tool', return_value=None):
+            desk.tick(); self.settle()
+            desk.start([0]); self.settle()
+        self.assertEqual(self.preparation_log(output, desk, media)[-1],
+                         f'"Vinocrático": erro na preparação: {first}[oculto]{second}[oculto]{suffix}')
+
     def test_preparation_logs_missing_media_without_pool_path_with_apostrophe(self):
         self.assert_missing_media_log("/srv/Mídias d'Ana/pool/" + 'a1' * 32)
 
